@@ -1,5 +1,13 @@
 # Expert AI Architecture (AGENTS.md)
 
+## Latest confirmed App Store upload — Build 12 (29 November 2026)
+
+- Build 12 was produced in `ssv-asia/localtest-temporary`, branch `codex/ios-cloud-agent-build-12`, from commit `d99d56f` plus scene-lifecycle fixes `d217b32` and `b4ecac9`. App version/build is `1.5.5 (12)`; bundle ID `com.ssvasia.expertai`; Share Extension `com.ssvasia.expertai.share-extension`.
+- Proven workflow: GitHub Actions signing run `46197466142` passed on `xcode-27`; App Store Connect upload run `46199740185` reported `UPLOAD SUCCEEDED`, delivery UUID `530eb1ce-9d36-4d55-889f-403b635b6b32`. This proves upload acceptance only, not Apple processing, TestFlight assignment, review approval, or physical-device behavior. Full receipt: the archive’s `AI/Expert AI on Mobile/iOS/4-Session Handoffs/IOS-UPDATE-2026-11-29-BUILD-12.md`.
+- **This Windows checkout is not the Build 12 source.** It is branch `codex/agent-mode-stability-20261127`, HEAD `ac73e04`, with pre-existing uncommitted edits; its `app.json` says `1.5.10`, buildNumber `13`. Preserve the dirty tree and inspect/reconcile the intended branch before another build.
+- Build 11 rollback reference: `1.5.3 (11)`. Build 12 marketing version is `1.5.5`; check App Store Connect version history before changing it. TestFlight external review and App Store distribution review are separate processes; do not promise a review bypass.
+- Product releases belong in `EXPERT-AI-RELEASE-CHANGELOG.md`. The root `CHANGELOG.md` is inherited Pico history, not the iOS app release log.
+
 ## Project overview
 
 Expert AI is a cross-platform (iOS, Android, Web) client for the pi coding agent.

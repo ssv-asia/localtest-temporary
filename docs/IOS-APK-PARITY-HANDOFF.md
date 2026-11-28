@@ -1,5 +1,12 @@
 # Expert AI iOS / APK parity handoff
 
+## Build 12 parity and upload receipt — 29 November 2026
+
+- Build 12 (`1.5.5`, build 12) was signed and uploaded from `ssv-asia/localtest-temporary`, branch `codex/ios-cloud-agent-build-12`, source `d99d56f` plus lifecycle fixes `d217b32` and `b4ecac9`. Signing run `46197466142`; upload run `46199740185`; delivery UUID `530eb1ce-9d36-4d55-889f-403b635b6b32`.
+- It carries the Android parity set listed in the release changelog: unified Agent Chat runtime, managed archive offline browsing/editing, transcript persistence and response actions, Apple native speech input, custom schedule date/time and notifications, and composer/model preference fixes.
+- Upload acceptance is verified; no physical iOS runtime pass is recorded in the build receipt. Do not treat upload as TestFlight assignment, external beta approval, or App Store distribution approval.
+- Windows iOS checkout `C:\Users\Win 11\Downloads\localtest-temporary-ios` is dirty on `codex/agent-mode-stability-20261127` at `ac73e04`, and its `app.json` is `1.5.10` / build 13. It is not the Build 12 source. Check the target branch, app version, build number, remote and workflow before dispatching another build. See `EXPERT-AI-RELEASE-CHANGELOG.md` and the archive’s Build 12 receipt.
+
 ## iOS 27 startup lifecycle — 23 November 2026
 
 TestFlight feedback for production build `1.5.3 (1)` on iPhone 15 / iOS 27.2

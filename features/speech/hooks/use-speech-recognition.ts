@@ -163,7 +163,7 @@ export function useSpeechRecognition(
       chunksRef.current = [];
 
       if (!apiKey) {
-        setError('API key not configured. Go to Settings > Speech.');
+        setError('API key not configured. Go to Settings > Speech. [AGT-501]');
         return;
       }
 
@@ -228,7 +228,7 @@ export function useSpeechRecognition(
           });
 
           if (!response.ok) {
-            setError(`Transcription failed: ${response.status}`);
+            setError(`Transcription failed: ${response.status} [AGT-502]`);
             resolve();
             return;
           }
@@ -238,7 +238,7 @@ export function useSpeechRecognition(
             onFinalRef.current(data.text.trim());
           }
         } catch (e: any) {
-          setError(e.message || 'Transcription failed');
+          setError(`${e.message || 'Transcription failed'} [AGT-502]`);
         }
         resolve();
       };
@@ -253,13 +253,13 @@ export function useSpeechRecognition(
       setError(null);
 
       if (!apiKey) {
-        setError('API key not configured. Go to Settings > Speech.');
+        setError('API key not configured. Go to Settings > Speech. [AGT-501]');
         return;
       }
 
       const status = await AudioModule.requestRecordingPermissionsAsync();
       if (!status.granted) {
-        setError('Microphone permission denied');
+        setError('Microphone permission denied. Enable microphone access in system settings. [AGT-501]');
         return;
       }
 
@@ -283,7 +283,7 @@ export function useSpeechRecognition(
 
       const uri = nativeRecorder.uri;
       if (!uri) {
-        setError('No audio recorded');
+        setError('No audio was recorded. Check microphone permission and try again. [AGT-502]');
         return;
       }
 
@@ -304,14 +304,21 @@ export function useSpeechRecognition(
       });
 
       if (!response.ok) {
-        setError(`Transcription failed: ${response.status}`);
+        const body = await response.json().catch(() => null);
+        const detail = typeof body?.error?.message === 'string'
+          ? body.error.message
+          : typeof body?.message === 'string' ? body.message : '';
+        setError(response.status === 401 || response.status === 403
+          ? 'The speech API rejected this key. Check Settings > Speech. [AGT-501]'
+          : `Transcription failed (${response.status})${detail ? `: ${detail.slice(0, 140)}` : '. Check the API URL and model in Settings > Speech.'} [AGT-502]`);
         return;
       }
 
       const data = await response.json();
-      if (data.text) onFinalRef.current(data.text.trim());
+      if (typeof data.text === 'string' && data.text.trim()) onFinalRef.current(data.text.trim());
+      else setError('The speech service returned no transcription. Try again or check the selected model. [AGT-502]');
     } catch (e: any) {
-      setError(e.message || 'Transcription failed');
+      setError(`${e.message || 'Transcription failed'} [AGT-502]`);
     }
   }, [nativeRecorder, apiBaseUrl, apiKey, model]);
 
@@ -322,7 +329,7 @@ export function useSpeechRecognition(
       setError(null);
 
       if (!apiKey) {
-        setError('API key not configured. Go to Settings > Speech.');
+        setError('API key not configured. Go to Settings > Speech. [AGT-501]');
         return;
       }
 
@@ -476,7 +483,7 @@ export function useSpeechRecognition(
       }
     } else {
       if (mode === 'builtin') {
-        setError('Built-in speech not available on mobile. Switch to API mode in Settings.');
+        setError('Mobile voice input needs API mode and a transcription key. Open Settings > Speech. [AGT-501]');
       } else {
         await startApiNative();
       }

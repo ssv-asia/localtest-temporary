@@ -219,7 +219,7 @@ export function QrScanner({ visible, onClose, onNeedNewWorkspace }: QrScannerPro
         try {
           await useServersStore.getState().addServer({
             id: serverId,
-            name: existingServer?.name || params.hostname || ip,
+            name: existingServer?.name?.trim() || params.hostname?.trim() || ip || `Computer ${serverId.slice(-4).toUpperCase()}`,
             address: usedAddress,
           });
           if (!mountedRef.current) return;
@@ -534,7 +534,7 @@ export function QrScanner({ visible, onClose, onNeedNewWorkspace }: QrScannerPro
                     disabled={scanned}
                     style={[styles.manualRow, { alignItems: 'center', justifyContent: 'space-between' }]}
                   >
-                    <Text style={[styles.cardSubtitle, { color: textPrimary }]}>{device.name}</Text>
+                    <Text style={[styles.cardSubtitle, { color: textPrimary }]}>{device.name?.trim() || `Computer ${device.deviceId.slice(-4).toUpperCase()}`}</Text>
                     <Text style={[styles.manualLabel, { color: textMuted }]}>{connected ? 'Open Agent Chat' : 'Connect'}</Text>
                   </Pressable>
                 );

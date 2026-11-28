@@ -17,6 +17,8 @@ export interface ChatJob {
   pushToken?: string;
   scheduledFor?: number;
   createdAt: number;
+  startedAt?: number;
+  turnDurationMs?: number;
   updatedAt: number;
   expiresAt: number;
   cursor: number;
@@ -36,6 +38,9 @@ export interface CreateChatJobInput {
   idempotencyKey: string;
   model: string;
   messages: ChatMessage[];
+  tools?: Record<string, unknown>[];
+  toolChoice?: 'auto' | 'none' | 'required';
+  parallelToolCalls?: boolean;
   conversationId?: string;
   pushToken?: string;
   scheduledFor?: number;
@@ -83,6 +88,9 @@ export async function createChatJob(input: CreateChatJobInput): Promise<ChatJob>
       idempotencyKey: input.idempotencyKey,
       model: input.model,
       messages: input.messages,
+      tools: input.tools,
+      tool_choice: input.toolChoice,
+      parallel_tool_calls: input.parallelToolCalls,
       conversationId: input.conversationId,
       pushToken: input.pushToken,
       scheduledFor: input.scheduledFor,
@@ -106,6 +114,18 @@ export async function cancelChatJob(token: string, jobId: string): Promise<ChatJ
     headers: { Authorization: `Bearer ${token}` },
   });
   return readJson(response);
+}
+
+/** Permanently delete a Gateway job and its retained request/result after owner validation. */
+export async function deleteChatJob(token: string, jobId: string): Promise<void> {
+  const response = await resilientFetch(`/v1/chat/jobs?jobId=${encodeURIComponent(jobId)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  // Deletion is intentionally idempotent from the device. A previous partial
+  // delete may have removed this job before another job in the same chat failed.
+  if (response.status === 404) return;
+  await readJson(response);
 }
 
 export async function pauseChatJob(token: string, jobId: string): Promise<ChatJob> {

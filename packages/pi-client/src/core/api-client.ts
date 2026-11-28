@@ -708,11 +708,10 @@ export class ApiClient {
     return unwrapResult<AgentSessionInfo>(result);
   }
 
-  // Same reasoning as listChatSessions() above: /api/chat/sessions's own
-  // DELETE doesn't touch the real session store either, so this deletes via
-  // the /api/agent/sessions/{id} route (sdk.killSession) instead.
+  // The chat DELETE route removes the persisted session file. The similarly
+  // named /api/agent/sessions/{id} route only stops the running process.
   async deleteChatSession(sessionId: string): Promise<void> {
-    const result = await sdk.killSession({
+    const result = await sdk.deleteSession({
       path: { session_id: sessionId },
     });
     unwrapResult(result);

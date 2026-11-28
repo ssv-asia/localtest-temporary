@@ -62,7 +62,13 @@ export const useSpeechSettingsStore = create<SpeechSettingsState>((set, get) => 
 
   load: async () => {
     const stored = await readFromStore();
-    set({ ...DEFAULTS, ...stored, loaded: true });
+    // Native builds do not provide the browser Web Speech API. Migrate the
+    // unusable native default to API mode so the mic gives a useful key/setup
+    // error instead of silently selecting a mode that cannot run on device.
+    const mode = Platform.OS === 'web'
+      ? stored.mode ?? DEFAULTS.mode
+      : stored.mode === 'builtin' || !stored.mode ? 'api' : stored.mode;
+    set({ ...DEFAULTS, ...stored, mode, loaded: true });
   },
 
   update: async (partial) => {

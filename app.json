@@ -2,7 +2,7 @@
   "expo": {
     "name": "Expert AI",
     "slug": "expert-ai",
-    "version": "1.5.3",
+    "version": "1.5.10",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "expertai",
@@ -10,7 +10,7 @@
     "newArchEnabled": true,
     "ios": {
       "bundleIdentifier": "com.ssvasia.expertai",
-      "buildNumber": "11",
+      "buildNumber": "13",
       "usesAppleSignIn": true,
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
@@ -57,7 +57,7 @@
     },
     "android": {
       "package": "com.ssvasia.expertai",
-      "versionCode": 57,
+    "versionCode": 65,
       "intentFilters": [
         {
           "action": "VIEW",

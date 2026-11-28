@@ -13,7 +13,7 @@ import {
   TextInputKeyPressEventData,
   View,
 } from "react-native";
-import { Plus, ArrowUp, Mic, Square, FolderOpen, ChevronDown } from "lucide-react-native";
+import { Plus, ArrowUp, Mic, Square, FolderOpen } from "lucide-react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { useQuery } from "@tanstack/react-query";
 
@@ -21,7 +21,6 @@ import { Fonts, WorkspaceColors } from "@/constants/theme";
 import { formatAgentModeLabel } from "@/features/agent/mode";
 import { useAgentSession, useAgentConfig, usePiClient } from "@expertai/client";
 import { useResponsiveLayout } from "@/features/navigation/hooks/use-responsive-layout";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSpeechRecognition } from "@/features/speech/hooks/use-speech-recognition";
 import { useSpeechSettingsStore } from "@/features/speech/store";
 
@@ -36,11 +35,13 @@ import { Toolbar } from "./toolbar";
 import { MobileModelSheet } from "./mobile-model-sheet";
 import { MobileEffortSheet } from "./mobile-effort-sheet";
 import { WaveformBars } from "./waveform-bars";
+import { VoiceInputButton } from "@/components/voice-input-button";
 import { ToolbarSkeleton } from "./toolbar-skeleton";
 import { ContextUsageRing } from "./context-usage-ring";
 import { useDraftStore } from "./draft-store";
 import { useWorkspaceStore } from "@/features/workspace/store";
 import { FileBrowserSheet } from "@/features/workspace/components/file-browser-sheet";
+import type { AgentConfigHandle } from "@expertai/client";
 
 const EMPTY_SLASH_COMMANDS: SlashCommand[] = [];
 const BUILTIN_COMMANDS: SlashCommand[] = [
@@ -56,6 +57,7 @@ type PromptKeyPressEventData = TextInputKeyPressEventData & {
 };
 
 type QueueBehavior = "steer" | "followUp";
+export type AgentExecutionTarget = "auto" | "cloud" | "computer";
 
 function formatQueueBehaviorLabel(behavior: QueueBehavior): string {
   return behavior === "followUp" ? "Follow up" : "Steer";
@@ -83,6 +85,18 @@ interface PromptInputProps {
    *  session while the user is still typing, so the first send isn't blocked on a
    *  cold ~2.5s backend spawn. */
   onFirstFocus?: () => void;
+  /** Share the composer with Cloud Agent while hiding paired-computer controls. */
+  cloudMode?: boolean;
+  /** Use the existing Agent Chat model/mode controls with a Gateway-backed runtime. */
+  agentConfigOverride?: AgentConfigHandle;
+  /** Cloud keeps the original composer affordances, routed to managed archives. */
+  onCloudCreateArchive?: () => void;
+  onCloudOpenArchives?: () => void;
+  runtimeTarget?: AgentExecutionTarget;
+  onRuntimeTargetChange?: (target: AgentExecutionTarget) => void;
+  computerConnected?: boolean;
+  placeholder?: string;
+  draftKey?: string;
 }
 
 export function PromptInput({
@@ -98,10 +112,18 @@ export function PromptInput({
   errorMessage,
   onClearError,
   onFirstFocus,
+  cloudMode = false,
+  agentConfigOverride,
+  onCloudCreateArchive,
+  onCloudOpenArchives,
+  runtimeTarget = "auto",
+  onRuntimeTargetChange,
+  computerConnected = false,
+  placeholder,
+  draftKey: draftKeyOverride,
 }: PromptInputProps) {
   const theme = usePromptTheme();
   const { isWideScreen } = useResponsiveLayout();
-  const insets = useSafeAreaInsets();
   const inputRef = useRef<TextInput>(null);
   const shouldAnimateEntry = !sessionId;
   const isStartingSession = !!sessionId && !sessionReady;
@@ -111,7 +133,8 @@ export function PromptInput({
   const sendDisabled = !!disabled || !readyToSend;
   const agentSession = useAgentSession(sessionId ?? null);
   const streamedMode = agentSession.mode;
-  const agentConfig = useAgentConfig(sessionReady ? (sessionId ?? null) : null);
+  const localAgentConfig = useAgentConfig(sessionReady && !cloudMode ? (sessionId ?? null) : null);
+  const agentConfig = agentConfigOverride ?? localAgentConfig;
 
   // Context usage: input + output + cacheRead + cacheWrite against context window
   const contextUsage = useMemo(() => {
@@ -214,7 +237,7 @@ export function PromptInput({
     if (!speechLoaded) loadSpeechSettings();
   }, [speechLoaded, loadSpeechSettings]);
 
-  const draftKey = sessionId ?? "__new__";
+  const draftKey = draftKeyOverride ?? sessionId ?? "__new__";
   const prevDraftKeyRef = useRef(draftKey);
   useEffect(() => {
     const prev = prevDraftKeyRef.current;
@@ -252,6 +275,7 @@ export function PromptInput({
     }
   }, [draftKey]);
   const [showCommands, setShowCommands] = useState(false);
+  const [nativeSpeechError, setNativeSpeechError] = useState<string | null>(null);
   const [filteredCommands, setFilteredCommands] = useState<SlashCommand[]>([]);
   const [slashIndex, setSlashIndex] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -272,6 +296,10 @@ export function PromptInput({
     console.log('[UI-STT] handleSpeechFinal:', JSON.stringify({ base, final, newText }));
     setText(newText);
     textBeforeSpeechRef.current = newText;
+  }, [setText]);
+  const handleNativeSpeechTranscript = useCallback((transcript: string) => {
+    const base = textBeforeSpeechRef.current;
+    setText(base + (base ? " " : "") + transcript.trim());
   }, [setText]);
   const {
     isListening, start: startListening, stop: stopListening,
@@ -477,11 +505,7 @@ export function PromptInput({
         {
           opacity: fadeAnim,
           transform: [{ translateY: slideAnim }],
-          // KeyboardAvoidingView owns the iOS keyboard offset; keep only the
-          // resting home-indicator inset when the keyboard is closed.
-          paddingBottom: Platform.OS === "ios"
-            ? keyboardVisible ? 0 : Math.max(12, insets.bottom - 8)
-            : keyboardVisible && !isWideScreen ? 24 : 12,
+          paddingBottom: keyboardVisible && !isWideScreen ? 24 : 12,
         },
       ]}
     >
@@ -498,13 +522,16 @@ export function PromptInput({
       )}
 
       {/* Speech error */}
-      {speechError && (
+      {(Platform.OS === "web" ? speechError : nativeSpeechError) && (
         <Pressable
-          onPress={clearSpeechError}
+          onPress={() => {
+            if (Platform.OS === "web") clearSpeechError();
+            else setNativeSpeechError(null);
+          }}
           style={[styles.speechError, { backgroundColor: theme.isDark ? "#3a1a1a" : "#FEE2E2" }]}
         >
           <Text style={[styles.speechErrorText, { color: theme.isDark ? "#FCA5A5" : "#DC2626" }]}>
-            {speechError}
+            {Platform.OS === "web" ? speechError : nativeSpeechError}
           </Text>
         </Pressable>
       )}
@@ -552,7 +579,7 @@ export function PromptInput({
         >
         <TextInput
           ref={inputRef}
-          placeholder="Ask anything..."
+          placeholder={placeholder ?? "Ask anything..."}
           placeholderTextColor={theme.textMuted}
           style={[
             styles.input,
@@ -576,7 +603,7 @@ export function PromptInput({
         <AttachmentChips attachments={attachments} onRemove={removeAttachment} />
 
         <View style={styles.actionRow}>
-          {Platform.OS === "web" && (
+          {!cloudMode && Platform.OS === "web" && (
             <input
               ref={fileInputRef as any}
               type="file"
@@ -586,7 +613,15 @@ export function PromptInput({
               style={{ display: "none" }}
             />
           )}
-          <Pressable
+          {cloudMode ? <Pressable
+            style={styles.attachButton}
+            onPress={onCloudCreateArchive}
+            disabled={inputDisabled}
+            accessibilityRole="button"
+            accessibilityLabel="Create a private archive"
+          >
+            <Plus size={18} color={theme.textMuted} strokeWidth={1.8} />
+          </Pressable> : <Pressable
             style={styles.attachButton}
             onPress={handleFilePick}
             disabled={inputDisabled}
@@ -594,8 +629,16 @@ export function PromptInput({
             accessibilityLabel="Attach file"
           >
             <Plus size={18} color={theme.textMuted} strokeWidth={1.8} />
-          </Pressable>
-          <Pressable
+          </Pressable>}
+          {cloudMode ? <Pressable
+            style={styles.attachButton}
+            onPress={onCloudOpenArchives}
+            disabled={inputDisabled}
+            accessibilityRole="button"
+            accessibilityLabel="Browse private archives"
+          >
+            <FolderOpen size={17} color={theme.textMuted} strokeWidth={1.8} />
+          </Pressable> : <Pressable
             style={styles.attachButton}
             onPress={() => setFileBrowserOpen(true)}
             disabled={inputDisabled}
@@ -603,19 +646,16 @@ export function PromptInput({
             accessibilityLabel="Browse computer files and folders"
           >
             <FolderOpen size={17} color={theme.textMuted} strokeWidth={1.8} />
-          </Pressable>
-          {Platform.OS === "ios" && keyboardVisible && (
-            <Pressable
-              style={styles.attachButton}
-              onPress={() => Keyboard.dismiss()}
-              accessibilityRole="button"
-              accessibilityLabel="Dismiss keyboard"
-              hitSlop={6}
-            >
-              <ChevronDown size={18} color={theme.textMuted} strokeWidth={1.8} />
-            </Pressable>
-          )}
-          {isListening ? (
+          </Pressable>}
+          {Platform.OS !== "web" ? (
+            <VoiceInputButton
+              color={theme.textMuted}
+              disabled={inputDisabled}
+              onTranscript={handleNativeSpeechTranscript}
+              onStart={() => { textBeforeSpeechRef.current = text; setNativeSpeechError(null); }}
+              onError={setNativeSpeechError}
+            />
+          ) : isListening ? (
             <Pressable style={styles.micWaveRow} onPress={handleMicPress} accessibilityRole="button" accessibilityLabel="Stop recording">
               <Square size={12} color="#EF4444" strokeWidth={2} fill="#EF4444" />
               <WaveformBars audioLevel={audioLevel} />
@@ -678,7 +718,7 @@ export function PromptInput({
         </Animated.View>
       </View>
 
-      <View
+      {cloudMode && !agentConfigOverride ? null : <View
         style={[
           styles.bottomControlsWrap,
           toolbarPopoverOpen && styles.bottomControlsWrapElevated,
@@ -686,6 +726,24 @@ export function PromptInput({
           toolbarCollapsed && styles.bottomControlsCollapsed,
         ]}
       >
+        {cloudMode && agentConfigOverride && computerConnected && onRuntimeTargetChange ? (
+          <View style={styles.executionTargetRow}>
+            <Text style={{ color: theme.textMuted, fontFamily: Fonts.sans, fontSize: 11 }}>Run with</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Execution target: ${runtimeTarget === "auto" ? "Automatic" : runtimeTarget === "cloud" ? "Cloud archive" : "Paired computer"}. Change target.`}
+              onPress={() => Alert.alert("Choose where the agent works", "Automatic uses the Gateway for managed archives and your computer for local files or commands. Computer mode uses the desktop agent's configured model and workspace; a cloud archive is available there only if its matching Git checkout is already present.", [
+                { text: "Automatic", onPress: () => onRuntimeTargetChange("auto") },
+                { text: "Cloud archive", onPress: () => onRuntimeTargetChange("cloud") },
+                { text: "Paired computer", onPress: () => onRuntimeTargetChange("computer") },
+                { text: "Cancel", style: "cancel" },
+              ])}
+              style={({ pressed }) => [styles.executionTargetButton, pressed && { opacity: 0.7 }]}
+            >
+              <Text style={{ color: theme.textPrimary, fontFamily: Fonts.sansMedium, fontSize: 11 }}>{runtimeTarget === "auto" ? "Automatic" : runtimeTarget === "cloud" ? "Cloud archive" : "Paired computer"}  ▾</Text>
+            </Pressable>
+          </View>
+        ) : null}
         <Toolbar
           sessionId={sessionId}
           isWideScreen={isWideScreen}
@@ -698,10 +756,10 @@ export function PromptInput({
               ? formatAgentModeLabel(streamedMode)
               : null
           }
-          ready={!!sessionReady && !!sessionId}
+          ready={!!sessionReady && (!!sessionId || !!agentConfigOverride)}
           config={agentConfig}
         />
-      </View>
+      </View>}
 
       {sessionReady && mobileSheet === "model" && (
         <MobileModelSheet visible sessionId={sessionId} onClose={closeMobileSheet} config={agentConfig} />
@@ -709,12 +767,12 @@ export function PromptInput({
       {sessionReady && mobileSheet === "effort" && (
         <MobileEffortSheet visible sessionId={sessionId} onClose={closeMobileSheet} config={agentConfig} />
       )}
-      <FileBrowserSheet
+      {!cloudMode && <FileBrowserSheet
         visible={fileBrowserOpen}
         onClose={() => setFileBrowserOpen(false)}
         onUsePath={addPathToDraft}
         onChooseFolder={createWorkspaceFromPath}
-      />
+      />}
     </Animated.View>
   );
 }
@@ -772,7 +830,7 @@ const styles = StyleSheet.create({
   },
   actionRow: {
     flexDirection: "row",
-    alignItems: "flex-end",
+    alignItems: "center",
     paddingHorizontal: 10,
     paddingBottom: 10,
   },
@@ -820,6 +878,21 @@ const styles = StyleSheet.create({
   queueActionText: {
     fontSize: 12,
     fontFamily: Fonts.sansMedium,
+  },
+  executionTargetRow: {
+    minHeight: 28,
+    paddingHorizontal: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  executionTargetButton: {
+    minHeight: 26,
+    paddingHorizontal: 10,
+    justifyContent: "center",
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(150,150,150,0.4)",
   },
   bottomControlsWrap: {
     overflow: "visible",

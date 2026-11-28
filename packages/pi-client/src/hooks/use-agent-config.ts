@@ -119,71 +119,63 @@ export function useAgentConfig(sessionId: string | null): AgentConfigHandle {
           (model.provider ?? "unknown") === params.provider,
       );
 
-      setState((prev) =>
-        prev
-          ? {
-              ...prev,
-              model: {
-                ...prev.model,
-                id: params.modelId,
-                provider: params.provider,
-                name: selectedModel?.name ?? selectedModel?.id ?? params.modelId,
-              },
-            }
-          : prev,
-      );
-
       try {
         await client.setModel(sessionId, params);
-      } catch {
-        loadModels();
+        setError(null);
+        setState((prev) =>
+          prev
+            ? {
+                ...prev,
+                model: {
+                  ...prev.model,
+                  id: params.modelId,
+                  provider: params.provider,
+                  name: selectedModel?.name ?? selectedModel?.id ?? params.modelId,
+                },
+              }
+            : prev,
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Failed to change model";
+        setError(`${message} [AGT-301]`);
+        throw err;
       }
     },
-    [client, sessionId, loadModels, models],
+    [client, sessionId, models],
   );
 
   const setThinkingLevel = useCallback(
     async (level: string) => {
       if (!sessionId) return;
 
-      setState((prev) =>
-        prev
-          ? {
-              ...prev,
-              thinkingLevel: level,
-            }
-          : prev,
-      );
-
       try {
         await client.setThinkingLevel(sessionId, level);
-      } catch {
-        loadModels();
+        setError(null);
+        setState((prev) => prev ? { ...prev, thinkingLevel: level } : prev);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Failed to change reasoning level";
+        setError(`${message} [AGT-301]`);
+        throw err;
       }
     },
-    [client, sessionId, loadModels],
+    [client, sessionId],
   );
 
   const setMode = useCallback(
     async (mode: AgentMode) => {
       if (!sessionId) return;
 
-      setState((prev) =>
-        prev
-          ? {
-              ...prev,
-              mode,
-            }
-          : prev,
-      );
-
       try {
         await client.prompt(sessionId, mode === "plan" ? "/plan" : "/chat");
-      } catch {
-        loadModels();
+        setError(null);
+        setState((prev) => prev ? { ...prev, mode } : prev);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Failed to change agent mode";
+        setError(`${message} [AGT-301]`);
+        throw err;
       }
     },
-    [client, sessionId, loadModels],
+    [client, sessionId],
   );
 
   return {

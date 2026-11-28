@@ -206,7 +206,7 @@ export const AECKnowledgeSection: React.FC<AECKnowledgeSectionProps> = ({ sessio
             </View>
 
             <Text style={[styles.hint, { color: colors.textSecondary, marginTop: 12 }]}>
-              Use keyword "aec" in your message to search the architecture & construction Wikipedia.
+              Use keyword &quot;aec&quot; in your message to search the architecture & construction Wikipedia.
               Free queries: 10 daily. Premium queries coming in v1.1.
             </Text>
 

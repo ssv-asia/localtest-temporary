@@ -3,8 +3,9 @@
 // a file hands off to the PARENT (simple-chat.tsx), which loads it straight
 // into the chat screen as an editable, AI-editable document — this panel's
 // job ends at "here's the file the user picked."
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'expo-router';
+import { ActivityIndicator, Alert, Image, Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { Fonts } from '@/constants/theme';
@@ -18,6 +19,10 @@ import {
 } from '@/lib/github-auth';
 import { checkRepoAccessible, createFolder, deleteFile, deleteFolder, getCommit, getFile, listCommits, listContents, listMyRepos, putFile, type GithubCommit, type GithubEntry, type GithubRepo } from '@/lib/github-client';
 import { addArchive, listArchives, parseRepoFullName, removeArchive, type Archive } from '@/lib/archives-store';
+import { getSession } from '@/lib/auth';
+import { listManagedArchiveFiles, listManagedArchives, readManagedArchiveFile, type ManagedArchive, type ManagedArchiveFile } from '@/lib/cloud-agent';
+import { subscribeCloudArchivesChanged } from '@/features/agent/cloud-agent-controls';
+import { readManagedArchiveCache, writeManagedArchiveCache } from '@/lib/managed-archive-cache';
 
 interface Colors {
   background: string;
@@ -34,7 +39,9 @@ type Screen =
   | { name: 'archives' }
   | { name: 'pick-repo' }
   | { name: 'browse'; archive: Archive; path: string }
-  | { name: 'history'; archive: Archive };
+  | { name: 'history'; archive: Archive }
+  | { name: 'managed-browse'; archive: ManagedArchive }
+  | { name: 'managed-file'; archive: ManagedArchive; path: string; content: string; truncated: boolean };
 
 function isEditableFile(name: string): boolean {
   return /\.(md|mdx|markdown|txt)$/i.test(name);
@@ -59,9 +66,20 @@ export function GithubPanel({
   /** The user picked a file to open — parent loads it into the chat screen. */
   onOpenFile: (archive: Archive, path: string) => void;
 }) {
+  const router = useRouter();
   const [screen, setScreen] = useState<Screen>({ name: 'archives' });
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
   const [archives, setArchives] = useState<Archive[]>([]);
-  const [archivesError, setArchivesError] = useState<string | null>(null);
+  const [managedArchives, setManagedArchives] = useState<ManagedArchive[]>([]);
+  const [managedArchiveError, setManagedArchiveError] = useState<string | null>(null);
+  const [managedFiles, setManagedFiles] = useState<ManagedArchiveFile[]>([]);
+  const [managedFilesBusy, setManagedFilesBusy] = useState(false);
+  const [managedFilesError, setManagedFilesError] = useState<string | null>(null);
+  const [managedFilesNextOffset, setManagedFilesNextOffset] = useState<number | null>(null);
+  const [managedFilesTotal, setManagedFilesTotal] = useState(0);
+  const [managedFileBusy, setManagedFileBusy] = useState(false);
+  const [managedFileError, setManagedFileError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
 
   const [addUrlOpen, setAddUrlOpen] = useState(false);
@@ -87,16 +105,51 @@ export function GithubPanel({
   const [renamePath, setRenamePath] = useState<string | null>(null);
   const [renameName, setRenameName] = useState('');
 
-  const refresh = useCallback(() => {
-    if (Platform.OS === 'ios') {
-      listArchives().then((items) => { setArchives(items); setArchivesError(null); }).catch((err) => {
-        setArchivesError(err instanceof Error ? err.message : 'Saved archives could not be loaded.');
-      });
-    } else {
-      listArchives().then(setArchives).catch(() => setArchives([]));
+  const refreshManagedView = useCallback(async () => {
+    const active = screenRef.current;
+    if (active.name !== 'managed-browse' && active.name !== 'managed-file') return;
+    try {
+      const session = await getSession();
+      if (!session) return;
+      if (active.name === 'managed-browse') {
+        const result = await listManagedArchiveFiles(session.token, active.archive.id);
+        setManagedFiles(result.files);
+        setManagedFilesTotal(result.total);
+        setManagedFilesNextOffset(result.nextOffset);
+        setManagedFilesError(null);
+      } else {
+        const result = await readManagedArchiveFile(session.token, active.archive.id, active.path);
+        setScreen((current) => current.name === 'managed-file' && current.archive.id === active.archive.id && current.path === active.path
+          ? { ...current, content: result.content, truncated: result.truncated }
+          : current);
+        setManagedFileError(null);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not refresh archive contents. [ARCHIVE-502]';
+      if (active.name === 'managed-browse') setManagedFilesError(message);
+      else setManagedFileError(message);
     }
-    getGithubToken().then((t) => setConnected(!!t));
   }, []);
+
+  const refresh = useCallback(() => {
+    listArchives().then(setArchives).catch(() => setArchives([]));
+    getGithubToken().then((t) => setConnected(!!t));
+    getSession()
+      .then((session) => {
+        if (!session) { setManagedArchives([]); setManagedArchiveError(null); return []; }
+        const cached = readManagedArchiveCache(session.email);
+        setManagedArchives(cached ?? []);
+        return listManagedArchives(session.token).then((items) => {
+          writeManagedArchiveCache(session.email, items);
+          return items;
+        });
+      })
+      .then((items) => { setManagedArchives(items); setManagedArchiveError(null); })
+      .catch((error) => {
+        setManagedArchiveError(error instanceof Error ? error.message : 'Could not load your private cloud archives.');
+      });
+    void refreshManagedView();
+  }, [refreshManagedView]);
 
   // Case-insensitive on purpose — matches archives-store's own dedupe check,
   // so a suggested archive already joined under a different letter-casing of
@@ -107,6 +160,7 @@ export function GithubPanel({
   );
 
   useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => subscribeCloudArchivesChanged(refresh), [refresh]);
 
   const loadDir = useCallback(async (archive: Archive, path: string, force = false) => {
     setBrowseLoading(true);
@@ -140,15 +194,66 @@ export function GithubPanel({
     }
   }, []);
 
+  const openManagedArchive = useCallback(async (archive: ManagedArchive) => {
+    setScreen({ name: 'managed-browse', archive });
+    setManagedFiles([]);
+    setManagedFilesNextOffset(null);
+    setManagedFilesTotal(0);
+    setManagedFilesError(null);
+    setManagedFilesBusy(true);
+    try {
+      const session = await getSession();
+      if (!session) throw new Error('Sign in again to open your private archive. [ARCHIVE-401]');
+      const result = await listManagedArchiveFiles(session.token, archive.id);
+      setManagedFiles(result.files);
+      setManagedFilesTotal(result.total);
+      setManagedFilesNextOffset(result.nextOffset);
+    } catch (error) {
+      setManagedFilesError(error instanceof Error ? error.message : 'Could not list archive files. [ARCHIVE-502]');
+    } finally {
+      setManagedFilesBusy(false);
+    }
+  }, []);
+
+  const loadMoreManagedFiles = useCallback(async () => {
+    if (screen.name !== 'managed-browse' || managedFilesNextOffset == null || managedFilesBusy) return;
+    setManagedFilesBusy(true);
+    try {
+      const session = await getSession();
+      if (!session) throw new Error('Sign in again to open your private archive. [ARCHIVE-401]');
+      const result = await listManagedArchiveFiles(session.token, screen.archive.id, managedFilesNextOffset);
+      setManagedFiles((items) => [...items, ...result.files]);
+      setManagedFilesNextOffset(result.nextOffset);
+    } catch (error) {
+      setManagedFilesError(error instanceof Error ? error.message : 'Could not load the next page. [ARCHIVE-502]');
+    } finally {
+      setManagedFilesBusy(false);
+    }
+  }, [screen, managedFilesNextOffset, managedFilesBusy]);
+
+  const openManagedFile = useCallback(async (archive: ManagedArchive, path: string) => {
+    setManagedFileBusy(true);
+    setManagedFileError(null);
+    try {
+      const session = await getSession();
+      if (!session) throw new Error('Sign in again to read this file. [ARCHIVE-401]');
+      const result = await readManagedArchiveFile(session.token, archive.id, path);
+      setScreen({ name: 'managed-file', archive, path, content: result.content, truncated: result.truncated });
+    } catch (error) {
+      setManagedFileError(error instanceof Error ? error.message : 'Could not read this archive file. [ARCHIVE-502]');
+    } finally {
+      setManagedFileBusy(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (screen.name === 'browse') loadDir(screen.archive, screen.path);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen.name === 'browse' ? screen.archive.id : null, screen.name === 'browse' ? screen.path : null]);
 
-  const historyArchive = screen.name === 'history' ? screen.archive : null;
   useEffect(() => {
-    if (historyArchive) loadHistory(historyArchive);
-  }, [historyArchive, loadHistory]);
+    if (screen.name === 'history') loadHistory(screen.archive);
+  }, [screen.name === 'history' ? screen.archive.id : null, loadHistory]);
 
   const handleAddByUrl = useCallback(async () => {
     const repoFullName = parseRepoFullName(urlInput);
@@ -253,15 +358,7 @@ export function GithubPanel({
   const handleRemoveArchive = useCallback((archive: Archive) => {
     Alert.alert('Remove archive', `Remove "${archive.name}"? The repo itself is untouched.`, [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Remove', style: 'destructive', onPress: async () => {
-        if (Platform.OS !== 'ios') {
-          await removeArchive(archive.id);
-          refresh();
-          return;
-        }
-        try { await removeArchive(archive.id); refresh(); }
-        catch (err) { Alert.alert('Could not remove archive', err instanceof Error ? err.message : 'Please try again.'); }
-      } },
+      { text: 'Remove', style: 'destructive', onPress: async () => { await removeArchive(archive.id); refresh(); } },
     ]);
   }, [refresh]);
 
@@ -317,10 +414,39 @@ export function GithubPanel({
           someone shares with you. Open a file and it becomes editable in the chat itself: type normally to ask
           about it, or ask the AI to edit it for you.
         </Text>
+        {managedArchives.length === 0 ? (
+          <View style={{ backgroundColor: colors.surface, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: colors.border, gap: 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <View style={{ width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.tint, position: 'relative' }}>
+                <Image source={require('@/assets/images/expert-ai-owl-transparent.png')} style={{ width: 40, height: 40 }} resizeMode="contain" accessibilityLabel="Expert AI Agent" />
+                <View style={{ position: 'absolute', right: -3, bottom: -3, width: 20, height: 20, borderRadius: 10, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border }}><Ionicons name="cloud-outline" size={12} color={colors.tint} /></View>
+              </View>
+              <View style={{ flex: 1, gap: 3 }}>
+                <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.text }}>Start your first archive</Text>
+                <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 11, color: colors.tint }}>Expert AI Agent Cloud · private Markdown storage</Text>
+              </View>
+            </View>
+            <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textSecondary, lineHeight: 18 }}>
+              {managedArchiveError
+                ? 'Private Git archive setup is currently unavailable. You can still open Cloud Agent for chat, or pair a computer to work with local files.'
+                : 'Tell Expert AI Agent what you want to remember. It can organize your knowledge into private Markdown archives. You do not need Obsidian or a GitHub account.'}
+            </Text>
+            <Pressable
+              onPress={() => router.push({ pathname: '/agent-chat', params: { runtime: 'cloud' } })}
+              accessibilityRole="button"
+              accessibilityLabel="Start your first archive with Expert AI Agent Cloud"
+              style={{ minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: colors.tint, paddingHorizontal: 12 }}
+            >
+              <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.onTint }}>{managedArchiveError ? 'Open Expert AI Agent Cloud' : 'Start with Expert AI Agent Cloud'}</Text>
+            </Pressable>
+            <Pressable onPress={() => router.push('/servers?openQr=1')} accessibilityRole="button" accessibilityLabel="Pair a computer with QR code" style={{ alignSelf: 'center', padding: 5 }}>
+              <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 12, color: colors.textSecondary }}>Pair a computer with QR</Text>
+            </Pressable>
+          </View>
+        ) : null}
         <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textTertiary ?? colors.textSecondary, lineHeight: 16 }}>
           Public archives can be read without sign-in. Editing is local until you commit; GitHub only accepts a commit when your account has write access to that repository.
         </Text>
-        {Platform.OS === 'ios' && archivesError ? <Text accessibilityRole="alert" style={{ fontFamily: Fonts.sans, fontSize: 12, color: '#FF3B30' }}>{archivesError}</Text> : null}
 
         {device ? (
           <View style={{ backgroundColor: colors.background, borderRadius: 12, padding: 16, borderWidth: 1, borderColor: colors.border, gap: 10, alignItems: 'center' }}>
@@ -445,7 +571,69 @@ export function GithubPanel({
             </Pressable>
           ))
         )}
+
+        <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.4, marginTop: 8 }}>
+          Your private cloud archives
+        </Text>
+        {managedArchiveError ? (
+          <Text accessibilityLiveRegion="polite" style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textTertiary ?? colors.textSecondary }}>
+            Cloud archives could not be loaded: {managedArchiveError}
+          </Text>
+        ) : managedArchives.length === 0 ? (
+          <Text style={{ fontFamily: Fonts.sans, fontSize: 13, color: colors.textSecondary }}>
+            Your Expert AI cloud archives will appear here.
+          </Text>
+        ) : managedArchives.map((archive) => (
+          <View key={archive.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.background, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: colors.border }}>
+            <Ionicons name="cloud-outline" size={18} color={colors.tint} />
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.text }} numberOfLines={1}>{archive.name}</Text>
+              <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textSecondary }} numberOfLines={1}>{archive.subject || 'Private Expert AI archive'}</Text>
+            </View>
+            <Pressable onPress={() => void openManagedArchive(archive)} accessibilityRole="button" accessibilityLabel={`Browse files in ${archive.name}`} style={{ paddingHorizontal: 9, paddingVertical: 7, borderRadius: 8, borderWidth: 1, borderColor: colors.border }}>
+              <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 11, color: colors.text }}>Browse</Text>
+            </Pressable>
+            <Pressable onPress={() => router.push({ pathname: '/agent-chat', params: { runtime: 'cloud', archiveId: archive.id } })} accessibilityRole="button" accessibilityLabel={`Open ${archive.name} in Expert AI Agent Cloud`} style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, backgroundColor: colors.tint }}>
+              <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 11, color: colors.onTint }}>Agent</Text>
+            </Pressable>
+          </View>
+        ))}
       </ScrollView>
+    );
+  }
+
+  if (screen.name === 'managed-browse') {
+    return (
+      <View style={{ flex: 1 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+          <Pressable onPress={() => setScreen({ name: 'archives' })} accessibilityRole="button" accessibilityLabel="Back to archives" style={{ padding: 5 }}><Ionicons name="chevron-back" size={18} color={colors.textSecondary} /></Pressable>
+          <View style={{ flex: 1 }}><Text numberOfLines={1} style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.text }}>{screen.archive.name}</Text><Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textSecondary }}>{managedFilesTotal} Markdown/text files</Text></View>
+          <Pressable onPress={() => router.push({ pathname: '/agent-chat', params: { runtime: 'cloud', archiveId: screen.archive.id } })} style={{ paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, backgroundColor: colors.tint }}><Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 11, color: colors.onTint }}>Open agent</Text></Pressable>
+        </View>
+        {!!managedFilesError && <Text accessibilityLiveRegion="polite" style={{ padding: 12, color: colors.textTertiary ?? colors.textSecondary, fontFamily: Fonts.sans, fontSize: 12 }}>{managedFilesError}</Text>}
+        <ScrollView contentContainerStyle={{ padding: 12, gap: 6 }}>
+          {managedFilesBusy && managedFiles.length === 0 ? <ActivityIndicator color={colors.tint} style={{ marginTop: 24 }} /> : null}
+          {!managedFilesBusy && !managedFilesError && managedFiles.length === 0 ? <Text style={{ padding: 14, color: colors.textSecondary, fontFamily: Fonts.sans }}>No Markdown or text files yet. Ask Expert AI Agent to create your starter notes.</Text> : null}
+          {managedFiles.map((file) => <Pressable key={file.path} onPress={() => void openManagedFile(screen.archive, file.path)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderWidth: 1, borderRadius: 10, borderColor: colors.border, backgroundColor: colors.background }}><Ionicons name="document-text-outline" size={17} color={colors.tint} /><View style={{ flex: 1 }}><Text numberOfLines={1} style={{ fontFamily: Fonts.sansMedium, fontSize: 13, color: colors.text }}>{file.path.split('/').pop()}</Text><Text numberOfLines={1} style={{ fontFamily: Fonts.sans, fontSize: 10, color: colors.textSecondary }}>{file.path}</Text></View><Text style={{ fontFamily: Fonts.sans, fontSize: 10, color: colors.textSecondary }}>{Math.max(1, Math.ceil(file.size / 1024))} KB</Text></Pressable>)}
+          {managedFilesNextOffset != null ? <Pressable onPress={() => void loadMoreManagedFiles()} disabled={managedFilesBusy} style={{ minHeight: 42, alignItems: 'center', justifyContent: 'center' }}>{managedFilesBusy ? <ActivityIndicator color={colors.tint} /> : <Text style={{ color: colors.tint, fontFamily: Fonts.sansSemiBold }}>Load more files</Text>}</Pressable> : null}
+          {!!managedFileError && <Text accessibilityLiveRegion="polite" style={{ color: colors.textTertiary ?? colors.textSecondary, fontFamily: Fonts.sans, fontSize: 12 }}>{managedFileError}</Text>}
+          {managedFileBusy ? <ActivityIndicator color={colors.tint} /> : null}
+        </ScrollView>
+      </View>
+    );
+  }
+
+  if (screen.name === 'managed-file') {
+    return (
+      <View style={{ flex: 1 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+          <Pressable onPress={() => setScreen({ name: 'managed-browse', archive: screen.archive })} accessibilityRole="button" accessibilityLabel={`Back to ${screen.archive.name} files`} style={{ padding: 5 }}><Ionicons name="chevron-back" size={18} color={colors.textSecondary} /></Pressable>
+          <View style={{ flex: 1 }}><Text numberOfLines={1} style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.text }}>{screen.path.split('/').pop()}</Text><Text numberOfLines={1} style={{ fontFamily: Fonts.sans, fontSize: 10, color: colors.textSecondary }}>{screen.archive.name} · {screen.path}</Text></View>
+          <Pressable onPress={() => router.push({ pathname: '/agent-chat', params: { runtime: 'cloud', archiveId: screen.archive.id } })} style={{ paddingHorizontal: 9, paddingVertical: 7, borderRadius: 8, backgroundColor: colors.tint }}><Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 11, color: colors.onTint }}>Ask agent</Text></Pressable>
+        </View>
+        {screen.truncated ? <Text style={{ padding: 10, color: colors.textSecondary, fontFamily: Fonts.sans, fontSize: 11 }}>Showing the first 240,000 characters. Ask Agent Cloud to search or read a specific section.</Text> : null}
+        <ScrollView contentContainerStyle={{ padding: 14 }}><Text selectable style={{ color: colors.text, fontFamily: Fonts.mono ?? Fonts.sans, fontSize: 13, lineHeight: 20 }}>{screen.content}</Text></ScrollView>
+      </View>
     );
   }
 

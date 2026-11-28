@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { Mic, Globe, Key, Bot, Radio } from 'lucide-react-native';
 
 import { Colors, Fonts } from '@/constants/theme';
@@ -27,10 +27,11 @@ export function SpeechSettings() {
   const borderColor = isDark ? '#2a2a2a' : 'rgba(0,0,0,0.08)';
   const activeBorder = isDark ? '#555' : '#CCC';
 
-  const modes: { key: SpeechMode; label: string; desc: string }[] = [
+  const allModes: { key: SpeechMode; label: string; desc: string }[] = [
     { key: 'builtin', label: 'Built-in', desc: 'Browser/device speech' },
     { key: 'api', label: 'API', desc: 'Whisper or compatible' },
   ];
+  const modes = Platform.OS === 'web' ? allModes : allModes.filter((item) => item.key === 'api');
 
   return (
     <View style={styles.section}>
@@ -137,8 +138,8 @@ export function SpeechSettings() {
             </View>
           </FieldRow>
 
-          {/* Realtime toggle */}
-          <View style={[styles.toggleRow, { borderTopColor: borderColor }]}>
+          {/* Realtime streaming is web-only; native uses the recorded-audio API. */}
+          {Platform.OS === 'web' && <View style={[styles.toggleRow, { borderTopColor: borderColor }]}>
             <View style={styles.toggleInfo}>
               <Radio size={14} color={textMuted} strokeWidth={1.8} />
               <View style={{ flex: 1 }}>
@@ -153,10 +154,10 @@ export function SpeechSettings() {
               onValueChange={(v) => update({ useRealtimeWs: v })}
               trackColor={{ false: isDark ? '#3b3a39' : '#E0E0E0', true: '#D71921' }}
             />
-          </View>
+          </View>}
 
           {/* WS Model */}
-          {useRealtimeWs && (
+          {Platform.OS === 'web' && useRealtimeWs && (
             <FieldRow
               icon={Bot}
               label="Realtime Model"

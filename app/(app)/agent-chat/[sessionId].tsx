@@ -25,7 +25,7 @@ import { useWorkspaceStore } from '@/features/workspace/store';
 import { useThemeStore } from '@/lib/theme-store';
 import type { PendingExtensionUiRequest as LegacyPendingUiRequest } from '@/features/agent/extension-ui';
 import type { Attachment } from '@/features/workspace/components/prompt-input/constants';
-import { agentErrorMessage } from '@/features/agent/connection-error';
+import { agentErrorMessage, AGENT_ERROR_CODES } from '@/features/agent/connection-error';
 
 export default function ChatSessionScreen() {
   const { sessionId, workspaceId, sessionFile } = useLocalSearchParams<{
@@ -123,7 +123,7 @@ export default function ChatSessionScreen() {
           timeoutRef.current = setTimeout(() => invalidateChatSessions(), 2000) as any;
         }
       } catch (error) {
-        setAlertMessage(agentErrorMessage(error, 'Failed to send prompt'));
+        setAlertMessage(agentErrorMessage(error, 'Your message could not be sent.', AGENT_ERROR_CODES.send));
         throw error;
       }
     },
