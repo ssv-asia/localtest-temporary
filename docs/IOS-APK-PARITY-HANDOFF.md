@@ -768,3 +768,73 @@ use this iOS repository as a behavioral reference.
   status, price, localization, territory, and Sandbox storefront. The UI now
   shows localized StoreKit products and explains a missing configured product;
   confirm all products in App Store Connect and on device.
+
+# iOS APK parity — Build 12 (29 November 2026)
+
+## Release record
+
+- iOS checkout: `C:\expert-ai-ios-localtest-temporary`, branch
+  `codex/ios-cloud-agent-build-12`.
+- App version/build: `1.5.5 (12)`, production bundle
+  `com.ssvasia.expertai`; share extension
+  `com.ssvasia.expertai.share-extension`.
+- Source commit before successful build: `b4ecac9` (parity implementation
+  `d99d56f`; later commits restored and corrected the verified iOS scene
+  lifecycle path).
+- TypeScript check passed; ESLint completed with 0 errors and existing
+  warnings; changed-file whitespace check passed.
+- Signed production workflow
+  [46197466142](https://github.com/ssv-asia/localtest-temporary/actions/runs/46197466142)
+  passed on `xcode-27`. It verified the production config and signed app,
+  extension, APNs, Apple Sign-In, app group, associated domain, and IPA.
+- App Store Connect upload workflow
+  [46199740185](https://github.com/ssv-asia/localtest-temporary/actions/runs/46199740185)
+  reports `UPLOAD SUCCEEDED with no errors`; Delivery UUID
+  `530eb1ce-9d36-4d55-889f-403b635b6b32`.
+- The IPA upload is accepted. Apple processing and TestFlight group availability
+  still need confirmation in App Store Connect; this workflow did not perform
+  runtime iPhone/iPad acceptance testing.
+
+## APK parity carried into iOS
+
+- Cloud and paired-device access stay in the original Agent Chat route and
+  shared renderer, composer, model/mode toolbar, and history. The cloud runtime
+  uses the Gateway; paired-computer handoff remains available from that chat.
+- Managed Git archives now have account-scoped cloud metadata, cached/offline
+  file access, hierarchical browsing, editor save queue/retry, and refresh when
+  returning to the archive. Gateway mutations use the same Agent Chat visuals.
+- Paired Agent Chat transcript is cached locally. Message actions include
+  regenerate, save to Daily Notes, save to workspace, read aloud, schedule a
+  follow-up, and report.
+- iOS voice input uses Apple Speech Recognition by default through the existing
+  native speech module; API transcription remains selectable.
+- Task extraction and scheduling include custom date/time; natural-language
+  scheduling opens the existing task sheet with the prompt prefilled. The
+  durable iOS task store remains authoritative. “Run now” uses the Gateway
+  queued-job endpoint and updates the stored due time.
+- Notification preference now controls scheduled reminders, completion/failure
+  notices, and general tips; general tips use a three-hour cadence. Taps route
+  back into the relevant chat/task flow.
+- APK onboarding layout fixes, prompt/microphone alignment, model preference
+  persistence, and Gateway archive refresh behavior are included where the iOS
+  components share the same implementation.
+
+## Build pipeline and correction notes
+
+- Continue using the proven two-workflow sequence: dispatch
+  `ios-app-store-signed.yml` on `xcode-27`, verify its signed artifact, then
+  dispatch `ios-app-store-upload.yml` with that build run ID. Do not use a local
+  Xcode build for this release path.
+- Build 11's signed workflow expected the iOS scene lifecycle config plugin, but
+  the iOS checkout did not contain the plugin registration. The first run's
+  preflight caught that missing migration before native compilation. The exact
+  plugin from the verified Build 11 source was restored and registered.
+- The first archive then caught a Swift access-control issue: the quick-action
+  scene delegate writes `routedQuickActionDuringLaunch`, so the AppDelegate
+  property must be internal rather than `private`. This was corrected before
+  the successful build 12 run.
+- The cancelled duplicate upload run `46199779692` did not upload; the only
+  successful upload was run `46199740185`.
+- Prior signed Build 11 remains available as the rollback build. Revert the
+  Build 12 source commits on the release branch if runtime issues are found;
+  do not overwrite or delete Build 11 in App Store Connect.

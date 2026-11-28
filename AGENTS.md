@@ -165,3 +165,21 @@ yarn build:prod         # Both
 - **API client:** @hey-api/client-fetch (auto-generated)
 - **Backend:** Rust (in `backend/`)
 - **Package manager:** Yarn 4 (Berry) with workspaces
+
+## App Store release workflow
+
+- For signed iOS releases, use the proven GitHub Actions sequence on `xcode-27`:
+  dispatch `.github/workflows/ios-app-store-signed.yml`, verify its signed IPA
+  artifact and `BUILD-INFO.txt`, then dispatch
+  `.github/workflows/ios-app-store-upload.yml` with the successful build run ID.
+  Do not substitute a local Xcode build for this release path.
+- Build 11 (version `1.5.3`, build `11`) is the verified rollback release. Build
+  12 is version `1.5.5`, build `12`; signed workflow run `46197466142` succeeded
+  and upload run `46199740185` reported `UPLOAD SUCCEEDED with no errors`.
+- The Build 12 CI migration restored `plugins/withIosSceneLifecycle.js` and its
+  `app.json` registration from the verified Build 11 source. Keep the scene
+  lifecycle plugin enabled before `withIosQuickActions.js`; its scene delegate
+  needs internal access to `routedQuickActionDuringLaunch`.
+- Successful App Store upload does not confirm Apple processing, TestFlight
+  availability, or on-device behavior. Record those as separate verification
+  gates.
