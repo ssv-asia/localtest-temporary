@@ -166,6 +166,7 @@
       "./plugins/withAndroidKeyboard.js",
       "./plugins/withAndroidStaticShortcuts.js",
       "./plugins/withAndroidBilling.js",
+      "./plugins/withIosSceneLifecycle.js",
       "./plugins/withIosQuickActions.js",
       "./plugins/withIosPodDeploymentTarget.js",
       "@react-native-google-signin/google-signin",
