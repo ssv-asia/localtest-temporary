@@ -51,6 +51,7 @@ interface ScheduledTasksState {
   markRemoteJobLost: (id: string, reason: string) => Promise<void>;
   markRun: (id: string, status: 'completed' | 'failed' | 'exhausted', resultPreview?: string, run?: { conversationId?: string; assistantMessageId?: string }) => Promise<void>;
   markPending: (id: string) => Promise<void>;
+  markRunNow: (id: string) => Promise<void>;
   removeTask: (id: string) => Promise<void>;
 }
 
@@ -483,6 +484,23 @@ export const useScheduledTasksStore = create<ScheduledTasksState>((set, get) => 
         throw error;
       }
       if (existing?.reminderId) await NotificationsService.cancelScheduled(existing.reminderId);
+    },
+
+    markRunNow: async (id) => {
+      const existing = get().tasks.find((task) => task.id === id);
+      if (!existing) return;
+      const previousTasks = get().tasks;
+      const tasks = previousTasks.map((task) => task.id === id
+        ? { ...task, scheduledFor: Date.now(), status: 'pending' as const, reminderId: null }
+        : task);
+      set({ tasks });
+      try {
+        await persistTasks(tasks);
+      } catch (error) {
+        set({ tasks: previousTasks });
+        throw error;
+      }
+      await NotificationsService.cancelScheduled(existing.reminderId);
     },
 
     removeTask: async (id) => {

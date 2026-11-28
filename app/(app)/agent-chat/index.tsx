@@ -17,8 +17,10 @@ import { useChatStore } from '@/features/chat/store';
 import { useWorkspaceStore } from '@/features/workspace/store';
 import { useThemeStore } from '@/lib/theme-store';
 import { FolderOpen, MessageSquare } from 'lucide-react-native';
-import { agentErrorMessage } from '@/features/agent/connection-error';
+import { agentErrorMessage, AGENT_ERROR_CODES } from '@/features/agent/connection-error';
 import { agentThemeColors } from '@/features/agent/agent-colors';
+import { setAgentSessionTitle } from '@/lib/agent-session-titles';
+import GatewayAgentChatRuntime from '@/features/agent/components/agent-chat-gateway-runtime';
 
 type PreparedChatSession = {
   sessionId: string;
@@ -27,6 +29,12 @@ type PreparedChatSession = {
 };
 
 export default function AgentChatScreen() {
+  const { runtime } = useLocalSearchParams<{ runtime?: string }>();
+  if (runtime === 'cloud') return <GatewayAgentChatRuntime />;
+  return <ComputerAgentChatScreen />;
+}
+
+function ComputerAgentChatScreen() {
   useThemeStore((s) => s.settings);
   const themeState = useThemeStore.getState();
   const colors = agentThemeColors(themeState.getColors(), themeState.settings.preset);
@@ -45,28 +53,32 @@ export default function AgentChatScreen() {
 
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [pendingPrompt, setPendingPrompt] = useState('');
   const [preSessionId, setPreSessionId] = useState<string | null>(null);
   const [preSessionFile, setPreSessionFile] = useState<string | null>(null);
   const [preSessionWorkspaceId, setPreSessionWorkspaceId] = useState<string | null>(null);
   const pendingRef = useRef<Promise<PreparedChatSession> | null>(null);
   const preparedSessionRef = useRef<PreparedChatSession | null>(null);
+  const generationRef = useRef(0);
   const connectionLabel = runtimeReady && preSessionId
     ? 'Computer ready'
     : runtimeReady && alertMessage
       ? 'Tap send to retry agent setup'
       : runtimeReady
-        ? 'Preparing agent…'
+        ? 'Connected · start a chat'
         : connection.status === 'reconnecting'
           ? 'Reconnecting to your computer…'
           : connection.status === 'disconnected'
             ? 'Computer offline'
             : 'Connecting to your computer…';
   useEffect(() => {
+    generationRef.current += 1;
     setPreSessionId(null);
     setPreSessionFile(null);
     setPreSessionWorkspaceId(null);
     setAlertMessage(null);
     setSending(false);
+    setPendingPrompt('');
     pendingRef.current = null;
     preparedSessionRef.current = null;
   }, [draft]);
@@ -79,6 +91,7 @@ export default function AgentChatScreen() {
     if (!runtimeReady) return null;
     if (pendingRef.current) return pendingRef.current;
 
+    const generation = generationRef.current;
     const promise = client.createChatSession({
       noTools,
       systemPrompt: systemPrompt ?? undefined,
@@ -88,6 +101,9 @@ export default function AgentChatScreen() {
         sessionFile: info.session_file,
         workspaceId: info.workspace_id,
       };
+      // A new draft can be opened while session creation is still in flight.
+      // Do not let that old request populate the new draft's state.
+      if (generation !== generationRef.current) return prepared;
       preparedSessionRef.current = prepared;
       registerSessionWorkspace(info.session_id, info.workspace_id ?? '__chat__');
       setPreSessionId(info.session_id);
@@ -100,51 +116,62 @@ export default function AgentChatScreen() {
     try {
       return await promise;
     } catch (e) {
-      setAlertMessage(agentErrorMessage(e, 'Failed to create chat session'));
+      if (generation === generationRef.current) {
+        setAlertMessage(agentErrorMessage(e, 'Could not start a new chat.', AGENT_ERROR_CODES.sessionStart));
+      }
       throw e;
     } finally {
-      pendingRef.current = null;
+      if (generation === generationRef.current && pendingRef.current === promise) {
+        pendingRef.current = null;
+      }
     }
   }, [preSessionId, preSessionFile, preSessionWorkspaceId, runtimeReady, noTools, systemPrompt, client, registerSessionWorkspace]);
-
-  // Prepare the paired agent as soon as Agent Chat opens. Session creation is
-  // idempotent through ensureSession; once the ID arrives PromptInput starts
-  // loading model/config state and slash commands while the user composes.
-  // This keeps session startup and model discovery off the first-send path.
-  useEffect(() => {
-    if (runtimeReady) void ensureSession().catch(() => undefined);
-  }, [ensureSession, runtimeReady]);
 
   const handleSend = useCallback(
     async (text: string) => {
       if (sending) return;
+      const generation = generationRef.current;
       setAlertMessage(null);
       setSending(true);
+      setPendingPrompt(text);
 
       try {
         const prepared = await ensureSession();
+        if (generation !== generationRef.current) return;
         if (!prepared) { setSending(false); throw new Error('Failed to create chat session'); }
         const sid = prepared.sessionId;
 
         await client.prompt(sid, text);
+        const chatTitle = text.replace(/\s+/g, ' ').trim().slice(0, 72);
+        if (chatTitle) {
+          void client.api.setSessionName(sid, chatTitle).catch((error) => console.warn('[AGT-402] Could not save chat title on computer:', error));
+          void setAgentSessionTitle(sid, chatTitle).catch((error) => console.warn('[AGT-402] Could not save chat title on this device:', error));
+        }
         selectSession(sid);
         invalidateChatSessions();
-        router.replace({
-          pathname: '/agent-chat/[sessionId]',
+        const sessionRoute = {
+          pathname: '/agent-chat/[sessionId]' as const,
           params: {
             sessionId: sid,
             sessionFile: prepared.sessionFile,
             workspaceId: prepared.workspaceId && prepared.workspaceId !== '__chat__' ? prepared.workspaceId : undefined,
           },
-        });
+        };
+        // Preserve the Agent Chat root on a first conversation so Back returns
+        // to chat history. A draft opened from an existing chat replaces itself
+        // so Back returns to the conversation the user came from.
+        if (draft) router.replace(sessionRoute);
+        else router.push(sessionRoute);
       } catch (e) {
-        const message = agentErrorMessage(e, 'Failed to send prompt');
+        if (generation !== generationRef.current) return;
+        const message = agentErrorMessage(e, 'Your message could not be sent.', AGENT_ERROR_CODES.send);
         setAlertMessage(message);
+        setPendingPrompt('');
         setSending(false);
         throw e;
       }
     },
-    [sending, ensureSession, client, selectSession, invalidateChatSessions, router],
+    [sending, ensureSession, client, selectSession, invalidateChatSessions, router, draft],
   );
 
   const clearAlert = useCallback(() => setAlertMessage(null), []);
@@ -159,8 +186,13 @@ export default function AgentChatScreen() {
       <View style={[styles.editorColumn, { backgroundColor: editorBg }]}>
         {sending ? (
           <View style={styles.sendingContainer}>
-            <ActivityIndicator size="small" color={colors.accent} />
-            <Text style={[styles.sendingText, { color: colors.textSecondary }]}>Connecting to your computer…</Text>
+            <View style={[styles.pendingBubble, { backgroundColor: colors.surfaceRaised, borderColor: colors.border }]}>
+              <Text style={[styles.pendingText, { color: colors.text }]}>{pendingPrompt}</Text>
+            </View>
+            <View style={styles.sendingStatus}>
+              <ActivityIndicator size="small" color={colors.accent} />
+              <Text style={[styles.sendingText, { color: colors.textSecondary }]}>Sending to your computer…</Text>
+            </View>
           </View>
         ) : (
           <View style={styles.hero}>
@@ -179,7 +211,10 @@ export default function AgentChatScreen() {
           sessionId={preSessionId}
           onSend={handleSend}
           disabled={sending}
-          readyToSend={runtimeReady && (!!preSessionId || !!alertMessage)}
+          // Let the user send as soon as the computer is connected. Session
+          // creation can finish in the background; the pending prompt is shown
+          // immediately while ensureSession resolves.
+          readyToSend={runtimeReady}
           sessionReady={!!preSessionId}
           errorMessage={alertMessage}
           onClearError={clearAlert}
@@ -198,7 +233,10 @@ export default function AgentChatScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   editorColumn: { flex: 1 },
-  sendingContainer: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
+  sendingContainer: { flex: 1, justifyContent: 'center', paddingHorizontal: 20, gap: 18 },
+  pendingBubble: { alignSelf: 'flex-end', maxWidth: '88%', borderRadius: 20, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 12 },
+  pendingText: { fontSize: 15, lineHeight: 22, fontFamily: Fonts.sans },
+  sendingStatus: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
   sendingText: { fontSize: 14, fontFamily: Fonts.sansMedium },
   hero: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, gap: 12 },
   heroMark: { width: 112, height: 112, marginBottom: 10 },

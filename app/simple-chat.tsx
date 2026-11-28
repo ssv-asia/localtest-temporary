@@ -46,7 +46,7 @@ import { authenticate, getAppLockMode } from '@/lib/app-lock';
 import { classifyMemoryTrigger, fetchMemory, hasMemorySupport, mergeMemoryFact, saveMemory } from '@/lib/memory';
 import { buildHistoryForSend, clearCompactionState } from '@/lib/compaction';
 import { speakText, stopSpeaking } from '@/lib/tts';
-import { cancelChatJob, ChatJobRequestError, createChatJob, createChatJobHandoff, getChatJob, pauseChatJob, resumeChatJob, retryChatJob } from '@/lib/chat-jobs';
+import { cancelChatJob, ChatJobRequestError, createChatJob, createChatJobHandoff, getChatJob, pauseChatJob, resumeChatJob, retryChatJob, runChatJobNow } from '@/lib/chat-jobs';
 import { forgetChatJob, forgetChatJobIntent, readChatJobHistory, reconcilePendingChatJobs, recordChatJobHistory, rememberChatJob, rememberChatJobIntent } from '@/lib/chat-job-store';
 import { buildImageContentParts, buildTextOnlyMessage, type PickedImage } from '@/lib/image-upload';
 import { analyzeImageOnDevice, describeAnalysis } from '@/lib/image-analysis';
@@ -61,7 +61,7 @@ import { AppleSubscriptions } from '@/features/billing/apple-subscriptions';
 import { acknowledgePlayPurchase, prefetchPlayProducts, queryPlayPurchases } from '@/lib/play-billing';
 import { TIER_PRODUCT_IDS } from '@/lib/plan-catalog';
 import { makeDocumentId, saveDocument } from '@/lib/documents-store';
-import { consumeGoogleRedirectSession, getActiveTier, getActiveToken, requestSsvAsiaCode, restoreSession, signOut, startFreeTrial, verifySsvAsiaCode, type EmailCodeChallenge, type Session } from '@/lib/auth';
+import { consumeGoogleRedirectSession, getActiveTier, getActiveToken, getSession, getStoredAccountEmail, requestSsvAsiaCode, restoreSession, signOut, startFreeTrial, verifySsvAsiaCode, type EmailCodeChallenge, type Session } from '@/lib/auth';
 import {
   fetchAudit,
   fetchKpis,
@@ -136,6 +136,10 @@ import { applyDocumentEditPlan, parseDocumentEditPlan, patchBlockForReply } from
 import { getFile, putFile, GithubApiError } from '@/lib/github-client';
 import { saveAutomationRecipe } from '@/lib/automation-recipes';
 import type { Archive } from '@/lib/archives-store';
+import { listManagedArchives, readManagedArchiveFile, writeManagedArchiveFile, type ManagedArchive } from '@/lib/cloud-agent';
+import { emitCloudArchivesChanged } from '@/features/agent/cloud-agent-controls';
+import { listManagedArchiveMetadataCache, readManagedArchiveFileCache, writeManagedArchiveFileCache, writeManagedArchiveMetadataCache, listPendingManagedArchiveFiles, removePendingManagedArchiveFile } from '@/lib/managed-archive-offline-store';
+import { parseScheduledTaskIntent } from '@/lib/scheduled-task-intent';
 import * as Haptics from 'expo-haptics';
 import * as Sentry from '@sentry/react-native';
 import { useShareIntent } from 'expo-share-intent';
@@ -313,7 +317,7 @@ function currentStyleOpts(messageText: string = '') {
  *  caller can leave the message text untouched (the common case). */
 async function maybeApplyDocumentEdit(
   replyText: string,
-  targetDoc: { archiveId: string; repoFullName: string; path: string } | null,
+  targetDoc: { archiveId: string; repoFullName?: string; path: string } | null,
   userRequest = '',
 ): Promise<string | null> {
   const explicitDocCommand = /^\/doc\b/i.test(userRequest.trim());
@@ -326,7 +330,7 @@ async function maybeApplyDocumentEdit(
   // while this reply was still streaming (a multi-second round trip) — apply
   // the edit only if it's still the same file the user was looking at when
   // they sent the message, never whatever happens to be open now.
-  if (!doc || doc.archiveId !== targetDoc.archiveId || doc.repoFullName !== targetDoc.repoFullName || doc.path !== targetDoc.path) {
+  if (!doc || doc.archiveId !== targetDoc.archiveId || (targetDoc.repoFullName !== undefined && doc.repoFullName !== targetDoc.repoFullName) || doc.path !== targetDoc.path) {
     return requestedEdit
       ? '⚠️ The archive document was closed or changed while this reply was being generated. Nothing was applied to the current document.'
       : replyText;
@@ -1297,6 +1301,7 @@ export default function SimpleChatScreen() {
   const [announcement, setAnnouncement] = useState<Announcement | null>(null);
   const [scheduleNewOpen, setScheduleNewOpen] = useState(false);
   const [scheduleInitialPrompt, setScheduleInitialPrompt] = useState('');
+  const [scheduleInitialTime, setScheduleInitialTime] = useState<number | undefined>();
 
   // Planner: a single sheet hosting both Daily notes and Scheduled tasks as tabs.
   const [plannerOpen, setPlannerOpen] = useState(false);
@@ -2503,7 +2508,20 @@ export default function SimpleChatScreen() {
     setSidePanelOpen(false);
   }, [conversations, handleOpenConversation]);
 
-  const { openConversationId, openJobId } = useLocalSearchParams<{ openConversationId?: string; openJobId?: string }>();
+  const { openConversationId, openJobId, openWorkspace, agentSchedulePrompt } = useLocalSearchParams<{ openConversationId?: string; openJobId?: string; openWorkspace?: string; agentSchedulePrompt?: string }>();
+  useEffect(() => {
+    const prompt = Array.isArray(agentSchedulePrompt) ? agentSchedulePrompt[0] : agentSchedulePrompt;
+    if (!prompt) return;
+    setScheduleInitialPrompt(prompt);
+    setScheduleInitialTime(undefined);
+    setScheduleNewOpen(true);
+    router.setParams({ agentSchedulePrompt: undefined });
+  }, [agentSchedulePrompt, router]);
+  useEffect(() => {
+    if (openWorkspace !== 'archive' || onboardingOpen) return;
+    setSidePanelOpen(true);
+    router.setParams({ openWorkspace: undefined });
+  }, [openWorkspace, onboardingOpen, router]);
   const { recipePrompt } = useLocalSearchParams<{ recipePrompt?: string }>();
   useEffect(() => {
     if (!recipePrompt || typeof recipePrompt !== 'string') return;
@@ -2561,6 +2579,48 @@ export default function SimpleChatScreen() {
     }
   }, [activeDocument?.path]);
   const documentChatMarkCommitted = useDocumentChatStore((s) => s.markCommitted);
+  const managedArchiveSyncing = useRef(false);
+  const flushManagedArchiveEdits = useCallback(async () => {
+    if (managedArchiveSyncing.current) return;
+    const session = await getSession();
+    if (!session?.token || !session.email) return;
+    managedArchiveSyncing.current = true;
+    try {
+      const [cachedArchives, remoteArchives] = await Promise.all([
+        listManagedArchiveMetadataCache(session.email),
+        listManagedArchives(session.token),
+      ]);
+      const remoteById = new Map(remoteArchives.map((archive) => [archive.id, archive]));
+      for (const cached of cachedArchives) {
+        const remote = remoteById.get(cached.id);
+        if (!remote) continue;
+        await writeManagedArchiveMetadataCache(session.email, remote);
+        const pending = await listPendingManagedArchiveFiles(session.email, cached.id);
+        for (const file of pending) {
+          try {
+            const result = await writeManagedArchiveFile(session.token, cached.id, file.path, file.content, file.updatedAt);
+            await writeManagedArchiveFileCache(session.email, cached.id, { path: file.path, content: file.content, updatedAt: result.fileUpdatedAt });
+            await removePendingManagedArchiveFile(session.email, cached.id, file.path, result.fileUpdatedAt);
+            emitCloudArchivesChanged();
+          } catch {
+            // Keep the local copy marked pending; a later foreground/resume retries.
+            break;
+          }
+        }
+      }
+    } catch {
+      // Offline or expired auth: retain pending files for the next foreground retry.
+    } finally {
+      managedArchiveSyncing.current = false;
+    }
+  }, []);
+  useEffect(() => {
+    void flushManagedArchiveEdits();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void flushManagedArchiveEdits();
+    });
+    return () => subscription.remove();
+  }, [flushManagedArchiveEdits]);
   // Recover an in-progress document edit that survived an app kill (see
   // document-chat-store.ts) — runs once, before the user can lose it again.
   useEffect(() => { useDocumentChatStore.getState().hydrate(); }, []);
@@ -2582,6 +2642,37 @@ export default function SimpleChatScreen() {
     if (!activeDocument) return;
     setDocCommitting(true);
     try {
+      if (activeDocument.source === 'managed') {
+        const session = await getSession();
+        const account = session?.email || activeDocument.accountEmail;
+        if (!account) throw new Error('Sign in while online once before editing this archive offline. [ARCHIVE-OFFLINE-002]');
+        const cached = await writeManagedArchiveFileCache(account, activeDocument.archiveId, {
+          path: activeDocument.path,
+          content: activeDocument.content,
+          updatedAt: activeDocument.fileUpdatedAt,
+          pendingSync: !session,
+        });
+        if (!cached) throw new Error('The local archive copy could not be saved. Free device storage and retry. [ARCHIVE-507]');
+        if (!session) {
+          documentChatMarkCommitted(undefined, activeDocument.content, { archiveId: activeDocument.archiveId, path: activeDocument.path, fileUpdatedAt: activeDocument.fileUpdatedAt, offlinePending: true });
+          Alert.alert('Saved on this device', 'This edit is queued for sync and will upload when you reconnect. [ARCHIVE-OFFLINE-001]');
+          return;
+        }
+        try {
+          const result = await writeManagedArchiveFile(session.token, activeDocument.archiveId, activeDocument.path, activeDocument.content, activeDocument.fileUpdatedAt);
+          await writeManagedArchiveFileCache(session.email, activeDocument.archiveId, { path: activeDocument.path, content: activeDocument.content, updatedAt: result.fileUpdatedAt });
+          documentChatMarkCommitted(undefined, activeDocument.content, { archiveId: activeDocument.archiveId, path: activeDocument.path, fileUpdatedAt: result.fileUpdatedAt, manifestVersion: result.manifestVersion, offlinePending: false });
+          emitCloudArchivesChanged();
+          buzz(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success));
+        } catch (error) {
+          if (!/network|timeout|fetch|offline|connection/i.test(error instanceof Error ? error.message : String(error))) throw error;
+          await writeManagedArchiveFileCache(session.email, activeDocument.archiveId, { path: activeDocument.path, content: activeDocument.content, updatedAt: activeDocument.fileUpdatedAt, pendingSync: true });
+          documentChatMarkCommitted(undefined, activeDocument.content, { archiveId: activeDocument.archiveId, path: activeDocument.path, fileUpdatedAt: activeDocument.fileUpdatedAt, offlinePending: true });
+          Alert.alert('Saved on this device', 'The Gateway is unreachable. Your edit is queued locally and will sync when the archive reconnects. [ARCHIVE-OFFLINE-001]');
+        }
+        return;
+      }
+      if (!activeDocument.repoFullName) throw new Error('This document has no connected Git repository. [ARCHIVE-409]');
       const { sha } = await putFile(
         activeDocument.repoFullName,
         activeDocument.path,
@@ -2617,19 +2708,48 @@ export default function SimpleChatScreen() {
     }
   }, [docDirty, documentChatClose]);
 
-  const handleOpenArchiveFile = useCallback(async (archive: Archive, path: string) => {
+  const handleOpenArchiveFile = useCallback(async (archive: Archive | ManagedArchive, path: string) => {
     try {
-      const file = await getFile(archive.repoFullName, path);
-      runAfterClosingDocument(() => {
-        documentChatOpen({
-          archiveId: archive.id,
-          archiveName: archive.name,
-          repoFullName: archive.repoFullName,
-          path: file.path,
-          sha: file.sha,
-          content: file.content,
-          original: file.content,
+      const usesGatewayArchive = !('repoFullName' in archive) || ('visibility' in archive && archive.source !== 'github-user');
+      if (usesGatewayArchive) {
+        const session = await getSession();
+        const account = session?.email ?? await getStoredAccountEmail();
+        const cached = account ? await readManagedArchiveFileCache(account, archive.id, path) : null;
+        if (!session && !cached) throw new Error('Sign in while online once to download this private file for offline reading. [ARCHIVE-401]');
+        const file = cached
+          ? { content: cached.content, truncated: false, manifestVersion: 0, fileUpdatedAt: cached.updatedAt }
+          : await readManagedArchiveFile(session!.token, archive.id, path);
+        if (file.truncated) throw new Error('This file is too large to edit safely. Ask Expert AI Agent to work on a specific section. [ARCHIVE-413]');
+        runAfterClosingDocument(() => {
+          documentChatOpen({
+            source: 'managed',
+            archiveId: archive.id,
+            archiveName: archive.name,
+            accountEmail: account ?? undefined,
+            path,
+            sha: '',
+            manifestVersion: file.manifestVersion,
+            fileUpdatedAt: file.fileUpdatedAt,
+            content: file.content,
+            original: file.content,
+          });
+          setSidePanelOpen(false);
         });
+        if (session) void readManagedArchiveFile(session.token, archive.id, path).then(async (latest) => {
+          if (latest.truncated) return;
+          await writeManagedArchiveFileCache(session.email, archive.id, { path, content: latest.content, updatedAt: latest.fileUpdatedAt });
+          const current = useDocumentChatStore.getState().activeDocument;
+          if (current?.archiveId === archive.id && current.path === path && current.content === current.original) {
+            documentChatOpen({ ...current, content: latest.content, original: latest.content, fileUpdatedAt: latest.fileUpdatedAt, offlinePending: false });
+          }
+        }).catch(() => {});
+        return;
+      }
+      const repoFullName = archive.repoFullName;
+      if (!repoFullName) throw new Error('This archive has no connected Git repository. [ARCHIVE-409]');
+      const file = await getFile(repoFullName, path);
+      runAfterClosingDocument(() => {
+        documentChatOpen({ source: 'github', archiveId: archive.id, archiveName: archive.name, repoFullName, path: file.path, sha: file.sha, content: file.content, original: file.content });
         setSidePanelOpen(false);
       });
     } catch (err) {
@@ -3921,6 +4041,17 @@ export default function SimpleChatScreen() {
     const baseMessages = editingMessageId
       ? currentMessages.slice(0, Math.max(0, currentMessages.findIndex((m) => m.id === editingMessageId)))
       : currentMessages;
+    const scheduleIntent = !editingMessageId && !imageToSend ? parseScheduledTaskIntent(text) : null;
+    if (scheduleIntent) {
+      setEditingMessageId(null);
+      setPendingImage(null);
+      setInput('');
+      setDraft(conversationId, '').catch(() => {});
+      setScheduleInitialPrompt(scheduleIntent.prompt);
+      setScheduleInitialTime(scheduleIntent.scheduledFor);
+      setScheduleNewOpen(true);
+      return;
+    }
     setEditingMessageId(null);
     setPendingImage(null);
 
@@ -4612,6 +4743,21 @@ export default function SimpleChatScreen() {
       // Remotely scheduled jobs are already running (or waiting) on the
       // gateway. A local reminder must never create a duplicate generation.
       if (task.jobId) {
+        if (task.status === 'pending') {
+          const token = session ? getActiveToken(session) : null;
+          if (!token) { setSignInOpen(true); return; }
+          try {
+            const remote = await getChatJob(token, task.jobId);
+            if (remote.status === 'queued') {
+              await runChatJobNow(token, task.jobId);
+              await useScheduledTasksStore.getState().markRunNow(task.id);
+              void reconcileDurableJobs().catch(() => {});
+            }
+          } catch (error) {
+            Alert.alert('Could not run task now', `${error instanceof Error ? error.message : 'Please try again.'} [TASK-504]`);
+            return;
+          }
+        }
       const taskNeedsGatewayAction = task.status === 'failed' || task.status === 'completed' || task.status === 'exhausted';
         if (Platform.OS === 'ios' && taskNeedsGatewayAction && !getActiveToken(session)) {
           setSignInOpen(true);
@@ -4851,6 +4997,7 @@ export default function SimpleChatScreen() {
 
   const openScheduleFromPlanner = useCallback(() => {
     setScheduleInitialPrompt('');
+    setScheduleInitialTime(undefined);
     scheduleOpenedFromPlannerRef.current = true;
     if (Platform.OS !== 'ios') {
       setPlannerOpen(false);
@@ -5451,6 +5598,7 @@ export default function SimpleChatScreen() {
 
   const handleScheduleFollowup = useCallback((text: string) => {
     setScheduleInitialPrompt(`Follow up on this answer and help me take the next action:\n\n${text.slice(0, 6000)}`);
+    setScheduleInitialTime(undefined);
     setScheduleNewOpen(true);
   }, []);
 
@@ -6920,6 +7068,7 @@ export default function SimpleChatScreen() {
         isDark={isDark}
         colors={colors}
         initialPrompt={scheduleInitialPrompt}
+        initialTime={scheduleInitialTime}
         onClose={handleScheduleSheetClose}
         onDismiss={handleScheduleSheetDismiss}
         onSchedule={async (prompt, scheduledFor) => {

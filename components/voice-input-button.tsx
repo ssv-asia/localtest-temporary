@@ -191,7 +191,7 @@ export function VoiceInputButton({
       hitSlop={8}
       accessibilityRole="button"
       accessibilityLabel={listening ? 'Stop voice input' : 'Voice input'}
-      style={{ opacity: disabled ? 0.4 : 1, height: 40, width: 40, alignItems: 'center', justifyContent: 'center' }}
+      style={{ opacity: disabled ? 0.4 : 1, height: 32, width: 32, alignItems: 'center', justifyContent: 'center' }}
     >
       {starting ? (
         <ActivityIndicator size="small" color={color} />

@@ -11,8 +11,9 @@ import { EditToolCall } from "./edit-tool-call";
 import { DownloadToolCall } from "./download-tool-call";
 import { SubagentToolCall } from "./subagent-tool-call";
 import { GenericToolCall } from "./generic-tool-call";
+import { ArchiveToolCall } from "./archive-tool-call";
 
-const NEVER_GROUP = new Set(["bash", "write", "edit", "subagent"]);
+const NEVER_GROUP = new Set(["bash", "write", "edit", "subagent", "archive_change", "archive_action"]);
 const MAX_VISIBLE = 5;
 
 const GROUP_LABELS: Record<string, { before: string; after: string; activeBefore?: string }> = {
@@ -96,6 +97,9 @@ function SingleToolCall({ tc, isDark, turnCompleted }: { tc: ToolCallInfo; isDar
       return <DownloadToolCall tc={tc} isDark={isDark} />;
     case "subagent":
       return <SubagentToolCall tc={tc} isDark={isDark} turnCompleted={turnCompleted} />;
+    case "archive_change":
+    case "archive_action":
+      return <ArchiveToolCall tc={tc} isDark={isDark} />;
     default:
       return <GenericToolCall tc={tc} isDark={isDark} turnCompleted={turnCompleted} />;
   }

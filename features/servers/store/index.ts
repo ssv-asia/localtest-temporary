@@ -52,7 +52,23 @@ function generateId(): string {
 }
 
 function stripTrailingSlashes(url: string): string {
-  return url.replace(/\/+$/, '');
+  return (url || '').replace(/\/+$/, '');
+}
+
+function normalizeServers(raw: unknown): { servers: Server[]; changed: boolean } {
+  const rows = Array.isArray(raw) ? raw : [];
+  let changed = !Array.isArray(raw);
+  const servers = rows.map((entry: any, index) => {
+    const { username, password, ...rest } = entry && typeof entry === 'object' ? entry : {};
+    const id = typeof rest.id === 'string' && rest.id.trim() ? rest.id : generateId();
+    const address = stripTrailingSlashes(typeof rest.address === 'string' ? rest.address : '');
+    const name = typeof rest.name === 'string' && rest.name.trim()
+      ? rest.name.trim()
+      : `Computer ${index + 1}`;
+    if (username || password || id !== rest.id || address !== rest.address || name !== rest.name) changed = true;
+    return { id, name, address };
+  });
+  return { servers, changed };
 }
 
 export const useServersStore = create<ServersState>((set, get) => ({
@@ -61,15 +77,20 @@ export const useServersStore = create<ServersState>((set, get) => ({
 
   load: async () => {
     const raw = await readFromStore();
-    const servers = raw.map(({ username, password, ...s }: any) => ({ ...s, address: stripTrailingSlashes(s.address) }));
+    const normalized = normalizeServers(raw);
+    const servers = normalized.servers;
     set({ servers, loaded: true });
-    if (raw.some((s: any) => s.username || s.password)) {
+    if (normalized.changed) {
       await writeToStore(servers);
     }
   },
 
   addServer: async (server) => {
-    const newServer: Server = { ...server, id: server.id ?? generateId(), address: stripTrailingSlashes(server.address) };
+    const id = server.id ?? generateId();
+    const name = typeof server.name === 'string' && server.name.trim()
+      ? server.name.trim()
+      : `Computer ${get().servers.length + 1}`;
+    const newServer: Server = { ...server, id, name, address: stripTrailingSlashes(server.address) };
     const existingIndex = get().servers.findIndex((entry) => entry.id === newServer.id);
     const servers =
       existingIndex >= 0

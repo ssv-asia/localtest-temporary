@@ -22,6 +22,7 @@ import { exportAsMarkdown, exportAsPdf, exportAsText, type PdfTemplate } from '@
 import { clearProjectFromAllConversations, type Conversation } from '@/lib/chat-history';
 import { createProject, deleteProject, listProjects, type Project } from '@/lib/projects-store';
 import type { Archive } from '@/lib/archives-store';
+import type { ManagedArchive } from '@/lib/cloud-agent';
 import { GithubPanel } from '@/components/github-panel';
 
 type PanelTab = 'github' | 'projects' | 'documents';
@@ -63,7 +64,7 @@ export function SidePanel({
   onOpenConversation: (id: string) => void;
   onNewChatInProject: (projectId: string) => void;
   /** A file was picked in the GitHub/Archives tab — parent loads it into chat. */
-  onOpenArchiveFile: (archive: Archive, path: string) => void;
+  onOpenArchiveFile: (archive: Archive | ManagedArchive, path: string) => void;
 }) {
   const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();

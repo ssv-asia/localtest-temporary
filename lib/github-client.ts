@@ -3,6 +3,7 @@
 // commit (create or update). All calls carry the device-flow token from
 // github-auth.ts. No SDK dependency — this is a handful of plain fetches.
 import { getGithubToken } from './github-auth';
+import * as FileSystem from 'expo-file-system/legacy';
 
 const API = 'https://api.github.com';
 
@@ -96,8 +97,45 @@ export interface GithubCommit {
 // return to a folder, while still refreshing after the TTL.
 const contentsCache = new Map<string, { at: number; value: GithubEntry[] }>();
 const CONTENTS_TTL = 30_000;
+const CONTENTS_DISK_DIR = `${FileSystem.documentDirectory ?? FileSystem.cacheDirectory ?? ''}github-contents/`;
+const FILES_DISK_DIR = `${FileSystem.documentDirectory ?? FileSystem.cacheDirectory ?? ''}github-files/`;
 
-function invalidateContents(fullName: string, path: string): void {
+function fingerprint(value: string) {
+  let first = 2166136261;
+  let second = 5381;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    first = Math.imul(first ^ code, 16777619);
+    second = Math.imul(second, 33) ^ code;
+  }
+  return `${(first >>> 0).toString(16)}${(second >>> 0).toString(16)}`;
+}
+
+async function scopedContentsKey(fullName: string, path: string) {
+  const token = await getGithubToken();
+  const scope = token ? fingerprint(token) : 'public';
+  return `${fullName}:${path}:${scope}`;
+}
+
+function contentsCacheName(key: string) {
+  return `${CONTENTS_DISK_DIR}${fingerprint(key)}.json`;
+}
+
+export async function getCachedContents(fullName: string, path: string): Promise<GithubEntry[] | null> {
+  const key = await scopedContentsKey(fullName, path);
+  const memory = contentsCache.get(key);
+  if (memory) return memory.value;
+  try {
+    const file = contentsCacheName(key);
+    if (!(await FileSystem.getInfoAsync(file)).exists) return null;
+    const saved = JSON.parse(await FileSystem.readAsStringAsync(file)) as { at?: number; value?: GithubEntry[] };
+    if (!Array.isArray(saved.value) || !Number.isFinite(saved.at)) return null;
+    contentsCache.set(key, { at: Number(saved.at), value: saved.value });
+    return saved.value;
+  } catch { return null; }
+}
+
+async function invalidateContents(fullName: string, path: string): Promise<void> {
   const normalized = path.replace(/^\/+|\/+$/g, '');
   // The changed file's own entry and every cached ancestor directory must be
   // invalidated. Otherwise a successful create/delete can remain invisible in
@@ -105,18 +143,26 @@ function invalidateContents(fullName: string, path: string): void {
   const parts = normalized ? normalized.split('/') : [];
   for (let index = parts.length; index >= 0; index -= 1) {
     const parent = parts.slice(0, index).join('/');
-    contentsCache.delete(`${fullName}:${parent}`);
+    const key = await scopedContentsKey(fullName, parent);
+    contentsCache.delete(key);
+    void FileSystem.deleteAsync(contentsCacheName(key), { idempotent: true }).catch(() => {});
   }
 }
 
 export async function listContents(fullName: string, path: string, force = false): Promise<GithubEntry[]> {
-  const key = `${fullName}:${path}`;
+  const key = await scopedContentsKey(fullName, path);
   const cached = contentsCache.get(key);
   if (!force && cached && Date.now() - cached.at < CONTENTS_TTL) return cached.value;
   const res = await apiFetch(`/repos/${fullName}/contents/${encodeURIComponent(path).replace(/%2F/g, '/')}`);
   const data = await res.json();
   const value = (Array.isArray(data) ? data : [data]) as GithubEntry[];
   contentsCache.set(key, { at: Date.now(), value });
+  void (async () => {
+    try {
+      await FileSystem.makeDirectoryAsync(CONTENTS_DISK_DIR, { intermediates: true });
+      await FileSystem.writeAsStringAsync(contentsCacheName(key), JSON.stringify({ at: Date.now(), value }));
+    } catch { /* The live GitHub result remains usable when device cache storage fails. */ }
+  })();
   return value;
 }
 
@@ -153,6 +199,24 @@ export interface GithubFile {
   encoding: 'text';
 }
 
+export async function getCachedFile(fullName: string, path: string): Promise<GithubFile | null> {
+  const key = await scopedContentsKey(fullName, path);
+  try {
+    const localPath = `${FILES_DISK_DIR}${fingerprint(key)}.json`;
+    if (!(await FileSystem.getInfoAsync(localPath)).exists) return null;
+    const saved = JSON.parse(await FileSystem.readAsStringAsync(localPath)) as GithubFile;
+    return saved?.path === path && typeof saved.content === 'string' && typeof saved.sha === 'string' ? saved : null;
+  } catch { return null; }
+}
+
+export async function setCachedFile(fullName: string, file: GithubFile) {
+  const key = await scopedContentsKey(fullName, file.path);
+  try {
+    await FileSystem.makeDirectoryAsync(FILES_DISK_DIR, { intermediates: true });
+    await FileSystem.writeAsStringAsync(`${FILES_DISK_DIR}${fingerprint(key)}.json`, JSON.stringify(file));
+  } catch { /* Live GitHub reads stay usable if local storage is full. */ }
+}
+
 /** Text files only — this feature is for notes (Markdown/plain text), not a
  *  general binary editor. GitHub's contents API returns base64; anything
  *  that doesn't decode as clean UTF-8 text is out of scope here. */
@@ -161,7 +225,9 @@ export async function getFile(fullName: string, path: string): Promise<GithubFil
   const data = await res.json();
   if (Array.isArray(data) || data.type !== 'file') throw new GithubApiError('Not a file.');
   const content = decodeBase64Utf8(data.content);
-  return { path: data.path, sha: data.sha, content, encoding: 'text' };
+  const file = { path: data.path, sha: data.sha, content, encoding: 'text' as const };
+  await setCachedFile(fullName, file);
+  return file;
 }
 
 export async function deleteFile(fullName: string, path: string, sha: string, message: string): Promise<void> {
@@ -170,7 +236,7 @@ export async function deleteFile(fullName: string, path: string, sha: string, me
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ message, sha }),
   }, true);
-  invalidateContents(fullName, path);
+  await invalidateContents(fullName, path);
 }
 
 /** GitHub folders are implicit; remove every file below the folder so the
@@ -185,7 +251,7 @@ export async function deleteFolder(fullName: string, path: string, message: stri
       await deleteFile(fullName, child.path, file.sha, message);
     }
   }
-  invalidateContents(fullName, path);
+  await invalidateContents(fullName, path);
 }
 
 /** GitHub represents folders implicitly. Creating a Markdown placeholder
@@ -216,7 +282,7 @@ export async function putFile(
     }),
   }, true);
   const data = await res.json();
-  invalidateContents(fullName, path);
+  await invalidateContents(fullName, path);
   return { sha: data.content.sha };
 }
 

@@ -60,7 +60,18 @@ export interface ToolCallInfo {
   diff?: string;
   previousId?: string;
   contentIndex?: number;
+  archiveChanges?: { path: string; action: "created" | "updated"; added: number; removed: number; diff?: string }[];
+  archiveFiles?: string[];
+  archiveName?: string;
 }
+
+export type AgentMessageAction =
+  | "regenerate"
+  | "save-to-note"
+  | "read-aloud"
+  | "save-to-workspace"
+  | "schedule-follow-up"
+  | "report";
 
 export interface MessageUsageInfo {
   input?: number;

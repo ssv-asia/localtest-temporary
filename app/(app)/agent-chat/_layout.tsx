@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, BackHandler, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { Stack, usePathname, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, usePathname, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, FolderOpen, History, Monitor, Plus, Settings2, X } from 'lucide-react-native';
 
@@ -15,6 +15,7 @@ import { useWorkspaceStore } from '@/features/workspace/store';
 import { NewWorkspaceDialog } from '@/features/workspace/components/new-workspace-dialog';
 import { useChatSessions, useConnection, usePiClient } from '@expertai/client';
 import { useChatStore } from '@/features/chat/store';
+import { emitCloudAgentAction } from '@/features/agent/cloud-agent-controls';
 
 function AgentConnectionChip({ colors }: { colors: ThemeColors }) {
   const connection = useConnection();
@@ -30,6 +31,10 @@ function AgentConnectionChip({ colors }: { colors: ThemeColors }) {
 }
 
 export default function AgentChatLayout() {
+  return <ComputerAgentChatLayout />;
+}
+
+function ComputerAgentChatLayout() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const topInset = Platform.OS === 'web' ? 0 : insets.top;
@@ -39,6 +44,9 @@ export default function AgentChatLayout() {
   const [showWorkspaces, setShowWorkspaces] = useState(false);
   const [showNewWorkspace, setShowNewWorkspace] = useState(false);
   const pathname = usePathname();
+  const { runtime, returnTo } = useLocalSearchParams<{ runtime?: string; returnTo?: string }>();
+  const isCloudRoute = pathname === '/agent-chat/cloud' || (pathname === '/agent-chat' && runtime === 'cloud');
+  const returnToArchive = isCloudRoute && returnTo === 'archive';
   useThemeStore((s) => s.settings);
   const themeState = useThemeStore.getState();
   const agentColors = agentThemeColors(themeState.getColors(), themeState.settings.preset);
@@ -54,6 +62,7 @@ export default function AgentChatLayout() {
   const workspaceError = useWorkspaceStore((s) => s.error);
   const fetchWorkspaces = useWorkspaceStore((s) => s.fetchWorkspaces);
   const client = usePiClient();
+  const localConnection = useConnection();
   const selectSession = useChatStore((s) => s.selectSession);
   const { invalidate: invalidateChatSessions } = useChatSessions();
   const [openingWorkspaceId, setOpeningWorkspaceId] = useState<string | null>(null);
@@ -66,13 +75,17 @@ export default function AgentChatLayout() {
       if (showNewWorkspace) { setShowNewWorkspace(false); return true; }
       if (showWorkspaces) { setShowWorkspaces(false); return true; }
       if (showHistory) { setShowHistory(false); return true; }
-      // Servers is a sibling of the Agent Chat stack. dismissTo only searches
-      // the current nested stack and could skip this screen on Android.
-      router.replace('/servers');
+      // The Archive sheet is local state owned by Simple Chat, not a route.
+      // Restore that screen explicitly; the nested (app) stack can otherwise
+      // send Back to Servers even when a prior route exists.
+      if (returnToArchive) {
+        router.replace({ pathname: '/simple-chat', params: { openWorkspace: 'archive' } });
+      } else if (router.canGoBack()) router.back();
+      else router.replace('/servers');
       return true;
     });
     return () => subscription.remove();
-  }, [pathname, router, showHistory, showNewWorkspace, showWorkspaces]);
+  }, [pathname, returnToArchive, router, showHistory, showNewWorkspace, showWorkspaces]);
 
   useEffect(() => {
     if (showWorkspaces && activeServerId && accessToken) void fetchWorkspaces(activeServerId);
@@ -81,12 +94,16 @@ export default function AgentChatLayout() {
   const newChat = useCallback(() => {
     setShowHistory(false);
     useDraftStore.getState().clearDraft('__new__');
-    if (pathname === '/agent-chat') {
-      router.replace({ pathname: '/agent-chat', params: { draft: String(Date.now()) } });
-    } else {
-      router.replace('/agent-chat');
+    const target = { pathname: '/agent-chat' as const, params: { draft: String(Date.now()) } };
+    // Keep the chat list/session in the stack so Back from a new chat returns
+    // to the conversation the user came from.
+    if (isCloudRoute) {
+      emitCloudAgentAction('new-chat');
+      return;
     }
-  }, [router, pathname]);
+    if (pathname !== '/agent-chat') router.push(target);
+    else router.replace(target);
+  }, [router, pathname, isCloudRoute]);
 
   const openSession = useCallback(async (sessionId: string, sessionFile?: string, cwd?: string) => {
     setShowHistory(false);
@@ -98,15 +115,18 @@ export default function AgentChatLayout() {
       : undefined;
     if (!workspaceId && cwd) {
       workspaceId = findWorkspace() ?? null;
-      if (!workspaceId && activeServerId && accessToken) {
-        // Workspace history is loaded lazily. Resolve the session's cwd before
-        // mounting it so prompts carry the correct workspace and file context.
-        await fetchWorkspaces(activeServerId);
-        workspaceId = findWorkspace() ?? null;
-      }
       if (workspaceId) workspaceStore.registerSessionWorkspace(sessionId, workspaceId);
+      else if (activeServerId && accessToken) {
+        // Never hold chat navigation behind a workspace fetch. Restore the
+        // conversation immediately, then attach its workspace context if the
+        // lazy list resolves in the background.
+        void fetchWorkspaces(activeServerId).then(() => {
+          const discovered = findWorkspace();
+          if (discovered) useWorkspaceStore.getState().registerSessionWorkspace(sessionId, discovered);
+        }).catch(() => {});
+      }
     }
-    router.replace({
+    router.push({
       pathname: '/agent-chat/[sessionId]',
       params: {
         sessionId,
@@ -127,7 +147,7 @@ export default function AgentChatLayout() {
       registerSessionWorkspace(info.session_id, workspaceId);
       setShowWorkspaces(false);
       invalidateChatSessions();
-      router.replace({ pathname: '/agent-chat/[sessionId]', params: { sessionId: info.session_id, sessionFile: info.session_file, workspaceId } });
+      router.push({ pathname: '/agent-chat/[sessionId]', params: { sessionId: info.session_id, sessionFile: info.session_file, workspaceId } });
     } catch (error) {
       setWorkspaceOpenError(error instanceof Error ? error.message : 'Could not open this workspace in Agent Chat.');
     } finally {
@@ -139,19 +159,30 @@ export default function AgentChatLayout() {
   const border = agentColors.border;
   const foreground = agentColors.text;
   const muted = agentColors.textSecondary;
+  const cloudSubtitle = !isCloudRoute
+    ? ''
+    : server?.name
+      ? `Gateway ready · ${server.name} ${localConnection.status === 'connected' ? 'ready' : localConnection.status === 'reconnecting' ? 'reconnecting' : 'offline'}`
+      : 'Gateway ready · computer optional';
 
-  if (!authLoaded || !serversLoaded) {
+  // Cloud Agent uses the Gateway and must be enterable while paired-computer
+  // discovery is still loading or offline. Only local Pi Agent routes wait for
+  // the saved computer list.
+  if (!authLoaded || (!isCloudRoute && !serversLoaded)) {
     return <View style={[styles.center, { backgroundColor: background }]}><ActivityIndicator /></View>;
   }
 
-  if (!server || !accessToken) {
+  if ((!server || !accessToken) && !isCloudRoute) {
     return (
       <View style={[styles.center, { backgroundColor: background }]}>
         <Monitor size={32} color={muted} />
-        <Text style={[styles.emptyTitle, { color: foreground }]}>Connect your computer</Text>
-        <Text style={[styles.emptyText, { color: muted }]}>Pair Expert AI Agent to use Agent Chat.</Text>
+        <Text style={[styles.emptyTitle, { color: foreground }]}>Start with Cloud Agent</Text>
+        <Text style={[styles.emptyText, { color: muted }]}>Your private archive agent is ready without a computer. Pair a computer only when you need its local files or commands.</Text>
+        <Pressable onPress={() => router.replace({ pathname: '/agent-chat', params: { runtime: 'cloud' } })} style={styles.primaryButton}>
+          <Text style={styles.primaryText}>Open Cloud Agent</Text>
+        </Pressable>
         <Pressable onPress={() => router.replace('/servers')} style={styles.primaryButton}>
-          <Text style={styles.primaryText}>Open connections</Text>
+          <Text style={styles.primaryText}>Connect a computer</Text>
         </Pressable>
       </View>
     );
@@ -160,26 +191,33 @@ export default function AgentChatLayout() {
   return (
     <View style={[styles.root, { backgroundColor: background }]}>
       <View style={[styles.header, { borderBottomColor: border, backgroundColor: agentColors.surfaceRaised, paddingTop: topInset, minHeight: 64 + topInset }]}>
-        <Pressable onPress={() => pathname.endsWith('/settings') ? router.back() : router.replace('/servers')} style={styles.headerButton} accessibilityLabel={pathname.endsWith('/settings') ? 'Back to Agent Chat' : 'Back to your computers'}>
+        <Pressable
+          onPress={() => {
+            if (pathname.endsWith('/settings')) { router.back(); return; }
+            if (returnToArchive) {
+              router.replace({ pathname: '/simple-chat', params: { openWorkspace: 'archive' } });
+            } else if (router.canGoBack()) router.back();
+            else router.replace('/servers');
+          }}
+          style={styles.headerButton}
+          accessibilityLabel={pathname.endsWith('/settings') ? 'Back to Agent Chat' : returnToArchive ? 'Back to Archive' : 'Back to computers and cloud'}
+        >
           <ArrowLeft size={18} color={foreground} />
-          {isWide && <Text style={[styles.headerLink, { color: foreground }]}>Your computers</Text>}
+          {isWide && <Text style={[styles.headerLink, { color: foreground }]}>Computers</Text>}
         </Pressable>
         <View style={styles.heading}>
           <Text style={[styles.title, { color: foreground }]}>Expert AI <Text style={{ color: agentColors.accent }}>Agent</Text></Text>
-          <Text numberOfLines={1} style={[styles.subtitle, { color: muted }]}>{server.name} · Your computer</Text>
+          <Text numberOfLines={1} style={[styles.subtitle, { color: muted }]}>{isCloudRoute ? cloudSubtitle : `${server?.name ?? 'Computer'} · Your computer`}</Text>
         </View>
-        {isWide && <AgentConnectionChip colors={agentColors} />}
-        <Pressable onPress={() => router.push('/servers')} style={styles.headerButton} accessibilityLabel="Connections">
-          <Monitor size={18} color={foreground} />
-        </Pressable>
-        <Pressable onPress={() => setShowWorkspaces(true)} style={styles.headerButton} accessibilityLabel="Computer workspaces and files">
+        {isWide && !isCloudRoute && <AgentConnectionChip colors={agentColors} />}
+        <Pressable onPress={() => isCloudRoute ? emitCloudAgentAction('archives') : setShowWorkspaces(true)} style={styles.headerButton} accessibilityLabel={isCloudRoute ? 'Managed archives' : 'Computer workspaces and files'}>
           <FolderOpen size={18} color={foreground} />
         </Pressable>
         <Pressable onPress={() => router.push('/agent-chat/settings')} style={styles.headerButton} accessibilityLabel="Agent settings">
           <Settings2 size={18} color={foreground} />
         </Pressable>
-        {!isWide && (
-          <Pressable onPress={() => setShowHistory((value) => !value)} style={styles.headerButton} accessibilityLabel="Agent chat history">
+        {(isCloudRoute || !isWide) && (
+          <Pressable onPress={() => isCloudRoute ? emitCloudAgentAction('history') : setShowHistory((value) => !value)} style={styles.headerButton} accessibilityLabel="Agent chat history">
             <History size={18} color={foreground} />
           </Pressable>
         )}
@@ -188,7 +226,7 @@ export default function AgentChatLayout() {
         </Pressable>
       </View>
       <View style={styles.body}>
-        {isWide && (
+        {isWide && !isCloudRoute && (
           <View style={[styles.sidebar, { borderRightColor: border }]}>
             <AgentChatSidebar title="Agent chats" routePrefix="agent-chat" onNewSession={newChat} onSelectSession={openSession} />
           </View>
@@ -206,7 +244,7 @@ export default function AgentChatLayout() {
         <View style={styles.modalOverlay}>
           <View style={[styles.workspaceCard, { backgroundColor: agentColors.sheetBackground, borderColor: border }]}>
             <View style={styles.workspaceHeader}>
-              <View style={{ flex: 1 }}><Text style={[styles.workspaceTitle, { color: foreground }]}>Computer workspaces</Text><Text style={[styles.workspaceHint, { color: muted }]}>Choose a folder to chat and browse files on {server.name}.</Text></View>
+              <View style={{ flex: 1 }}><Text style={[styles.workspaceTitle, { color: foreground }]}>Computer workspaces</Text><Text style={[styles.workspaceHint, { color: muted }]}>Choose a folder to chat and browse files on {server?.name ?? 'your computer'}.</Text></View>
               <Pressable onPress={() => setShowWorkspaces(false)} accessibilityLabel="Close workspaces"><X size={20} color={foreground} /></Pressable>
             </View>
             <ScrollView style={styles.workspaceList}>

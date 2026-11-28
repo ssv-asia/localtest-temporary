@@ -39,6 +39,7 @@ import { fetchMemory, hasMemorySupport, saveMemory, MEMORY_MAX_CHARS } from '@/l
 import { deleteAutomationRecipe, listAutomationRecipes, type AutomationRecipe } from '@/lib/automation-recipes';
 import * as Clipboard from 'expo-clipboard';
 import { buildSafeDiagnosticText } from '@/lib/diagnostics';
+import { NotificationsService } from '@/lib/notifications-service';
 const { version: getVersion } = sdk;
 
 // â”€â”€â”€ Shared components â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -443,12 +444,17 @@ export default function SettingsScreen() {
         <SettingsSection title="Notifications" icon={Bell} isDark={isDark} textPrimary={textPrimary}>
           <SettingsRow
             label="Push Notifications"
-            description="Receive alerts for session updates"
+            description="Task results, reminders, and occasional Expert AI tips"
             isDark={isDark}
             right={
               <Switch
                 value={pushNotifications}
-                onValueChange={(v) => update({ pushNotifications: v })}
+                onValueChange={(v) => {
+                  void update({ pushNotifications: v }).then(async () => {
+                    if (v) await NotificationsService.init();
+                    await NotificationsService.scheduleByTheWayNotifications(v);
+                  });
+                }}
                 trackColor={{ false: isDark ? '#3b3a39' : '#E0E0E0', true: '#D71921' }}
               />
             }

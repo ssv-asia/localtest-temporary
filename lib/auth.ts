@@ -170,6 +170,25 @@ export async function getSession(): Promise<Session | null> {
   return cached;
 }
 
+/** Return the previously signed-in account identity for partitioning local-only archive caches.
+ *  This never returns a bearer token and must not be used to authorize Gateway requests. */
+export async function getStoredAccountEmail(): Promise<string | null> {
+  const session = await getSession();
+  if (session?.email) return session.email.trim().toLowerCase();
+  try {
+    const raw = Platform.OS === 'web'
+      ? localStorage.getItem(STORE_KEY)
+      : await SecureStore.getItemAsync(STORE_KEY);
+    if (!raw) return null;
+    const stored = JSON.parse(raw) as { email?: unknown };
+    return typeof stored.email === 'string' && stored.email.includes('@')
+      ? stored.email.trim().toLowerCase()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Empty string when signed out — never sent, since every call site gates on `session` first. */
 export function getActiveToken(session: Session | null): string {
   return session?.token ?? '';

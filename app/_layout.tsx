@@ -147,7 +147,12 @@ function RootLayout() {
   // arrive before that route mounts (including a cold-start notification tap).
   useEffect(() => {
     if (Platform.OS !== 'ios') return;
-    NotificationsService.init().catch(() => {});
+    void (async () => {
+      await NotificationsService.init();
+      const settings = useAppSettingsStore.getState();
+      if (!settings.loaded) await settings.load();
+      await NotificationsService.scheduleByTheWayNotifications(useAppSettingsStore.getState().pushNotifications);
+    })().catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -203,6 +208,10 @@ function RootLayout() {
       lastResponseKey = responseKey;
       if (d?.kind === "scheduled_task" && d.taskId) {
         router.navigate({ pathname: "/simple-chat", params: { runTaskId: d.taskId, runTaskAt: d.scheduledFor } });
+      } else if (d?.kind === 'by_the_way') {
+        router.navigate('/simple-chat');
+      } else if ((d?.type === 'cloud_response_ready' || d?.type === 'cloud_task_failed') && d.conversationId) {
+        router.navigate({ pathname: '/agent-chat', params: { runtime: 'cloud', notificationConversationId: d.conversationId, notificationJobId: d.jobId || undefined } });
       } else if (d?.type === "response_ready" && d.conversationId) {
         router.navigate({ pathname: "/simple-chat", params: { openConversationId: d.conversationId, openJobId: d.jobId || undefined } });
       } else if (d?.type === "response_failed" && d.conversationId) {

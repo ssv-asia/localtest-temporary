@@ -1,6 +1,7 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
+import { useAppSettingsStore } from '@/features/settings/store';
 import * as SecureStore from 'expo-secure-store';
 
 // Curated "by the way" notifications — rotated through the month at a calm cadence.
@@ -123,6 +124,7 @@ export class NotificationsService {
 
   static async init() {
     if (Platform.OS === 'web') return;
+    if (!useAppSettingsStore.getState().pushNotifications) return;
 
     // Preserve Android's existing startup permission behavior. iOS requests
     // permission contextually when the user schedules work or enables alerts.
@@ -213,6 +215,7 @@ export class NotificationsService {
    * scheduling flows request it contextually before attempting reminders. */
   static async getPushToken(): Promise<string | undefined> {
     if (Platform.OS === 'web') return undefined;
+    if (!useAppSettingsStore.getState().pushNotifications) return undefined;
     if (Platform.OS === 'android' && cachedAndroidPushToken !== undefined) {
       return cachedAndroidPushToken || undefined;
     }
@@ -247,7 +250,7 @@ export class NotificationsService {
     }
   }
 
-  // Schedule rotating by-the-way notifications at a 20-minute cadence
+  // Schedule rotating by-the-way notifications every three hours.
   static async scheduleByTheWayNotifications(enabled: boolean = true): Promise<boolean> {
     return (await this.scheduleByTheWayNotificationsWithResult(enabled)).ok;
   }
@@ -264,27 +267,31 @@ export class NotificationsService {
     }
 
     // Remove only this feature's scheduled tips. A global cancel would also
-    // delete response-ready and task-completion notifications that are the
-    // delivery guarantee for durable background jobs.
+    // delete task reminders and other app-owned local notifications.
     const scheduled = await Notifications.getAllScheduledNotificationsAsync().catch(() => []);
-    await Promise.all(scheduled
-      .filter((item) => item.content.data && (item.content.data as Record<string, unknown>).kind === 'by_the_way')
-      .map((item) => Notifications.cancelScheduledNotificationAsync(item.identifier).catch(() => {})));
+    const tips = scheduled.filter((item) => item.content.data && (item.content.data as Record<string, unknown>).kind === 'by_the_way');
 
-    if (!enabled) return { ok: true, scheduled: 0 };
+    if (!enabled) {
+      await Promise.all(tips.map((item) => Notifications.cancelScheduledNotificationAsync(item.identifier).catch(() => {})));
+      return { ok: true, scheduled: 0 };
+    }
+    if (!useAppSettingsStore.getState().pushNotifications) return { ok: false, reason: 'permission-denied' };
+    const permission = await Notifications.getPermissionsAsync().catch(() => ({ status: 'undetermined' as const }));
+    if (permission.status !== 'granted' && !(await this.requestPermission())) return { ok: false, reason: 'permission-denied' };
+    // Do not reset the notification clock every time the app opens. Refill the
+    // rolling queue only after half of its three-hour reminders have fired.
+    if (tips.length >= 8) return { ok: true, scheduled: tips.length };
+    await Promise.all(tips.map((item) => Notifications.cancelScheduledNotificationAsync(item.identifier).catch(() => {})));
 
-    // Keep iOS tip requests sparse so they cannot crowd out user-scheduled
-    // task reminders in the system's finite pending-notification queue.
-    const intervalMinutes = Platform.OS === 'ios' ? 120 : 20;
-    const maxNotifications = Math.floor((30 * 24 * 60) / intervalMinutes);
-    const notificationCount = Platform.OS === 'ios'
-      ? Math.min(16, NOTIFICATION_MESSAGES.length * 6)
-      : Math.min(maxNotifications, NOTIFICATION_MESSAGES.length * 6);
+    // Keep a short rolling queue so reminders do not crowd out scheduled-task
+    // notifications in iOS's finite pending-notification queue.
+    const intervalSeconds = 3 * 60 * 60;
+    const notificationCount = 16;
 
     let scheduledCount = 0;
     for (let i = 0; i < notificationCount; i++) {
       const message = NOTIFICATION_MESSAGES[i % NOTIFICATION_MESSAGES.length];
-      const triggerSeconds = intervalMinutes * 60 * i + 60; // Start 1 min from now
+      const triggerSeconds = intervalSeconds * (i + 1);
 
       try {
         await Notifications.scheduleNotificationAsync({
@@ -314,6 +321,7 @@ export class NotificationsService {
   // Send immediate system notification (e.g., task completed, agent ready)
   static async sendSystemNotification(notification: SystemNotification): Promise<boolean> {
     if (Platform.OS === 'web') return false;
+    if (!useAppSettingsStore.getState().pushNotifications) return false;
 
     try {
       // A response completing is not itself a consent gesture. Request access
@@ -413,6 +421,7 @@ export class NotificationsService {
     whenMs: number,
   ): Promise<string | null> {
     if (Platform.OS === 'web') return null;
+    if (!useAppSettingsStore.getState().pushNotifications) return null;
     const when = new Date(whenMs);
     if (when.getTime() <= Date.now() + 5000) return null; // too soon / in the past
     try {

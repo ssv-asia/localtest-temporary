@@ -62,7 +62,14 @@ export const useSpeechSettingsStore = create<SpeechSettingsState>((set, get) => 
 
   load: async () => {
     const stored = await readFromStore();
-    set({ ...DEFAULTS, ...stored, loaded: true });
+    // iOS built-in mode is Apple's Speech framework. Android uses the API
+    // transcription path; the browser keeps Web Speech as its built-in mode.
+    const mode = Platform.OS === 'ios'
+      ? stored.mode ?? 'builtin'
+      : Platform.OS === 'web'
+        ? stored.mode ?? DEFAULTS.mode
+        : stored.mode === 'builtin' || !stored.mode ? 'api' : stored.mode;
+    set({ ...DEFAULTS, ...stored, mode, loaded: true });
   },
 
   update: async (partial) => {

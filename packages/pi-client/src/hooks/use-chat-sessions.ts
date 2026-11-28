@@ -26,6 +26,7 @@ function shouldRefreshChatSessions(event: StreamEventEnvelope): boolean {
 
 export interface ChatSessionsState {
   sessions: SessionListItem[];
+  error: string | null;
   total: number;
   isLoading: boolean;
   isFetchingNextPage: boolean;
@@ -39,6 +40,7 @@ interface InternalState extends ChatSessionsState {
 
 const INITIAL_STATE: InternalState = {
   sessions: [],
+  error: null,
   total: 0,
   isLoading: true,
   isFetchingNextPage: false,
@@ -49,9 +51,9 @@ const INITIAL_STATE: InternalState = {
 
 export interface ChatSessionsHandle extends ChatSessionsState {
   fetchNextPage: () => void;
-  refetch: () => void;
+  refetch: () => Promise<void>;
   deleteSession: (sessionId: string) => Promise<void>;
-  invalidate: () => void;
+  invalidate: () => Promise<void>;
 }
 
 export function useChatSessions(): ChatSessionsHandle {
@@ -59,6 +61,7 @@ export function useChatSessions(): ChatSessionsHandle {
   const { api } = client;
   const state$ = useRef(new BehaviorSubject<InternalState>(INITIAL_STATE));
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestIdRef = useRef(0);
 
   const emit = useCallback(
     (patch: Partial<InternalState>) =>
@@ -68,12 +71,17 @@ export function useChatSessions(): ChatSessionsHandle {
 
   const loadPage = useCallback(
     async (page: number, append: boolean) => {
+      const requestId = ++requestIdRef.current;
       try {
         const data = await api.listChatSessions({ page, limit: PAGE_SIZE });
+        // A slower prior refresh must not replace a newer result (for example,
+        // after delete + retry, or when a stream event triggers a refresh).
+        if (requestId !== requestIdRef.current) return;
         const items = data.items ?? [];
         const prev = append ? state$.current.value.sessions : [];
         emit({
           sessions: [...prev, ...items],
+          error: null,
           total: data.total,
           page: data.page,
           hasNextPage: data.has_more,
@@ -81,8 +89,10 @@ export function useChatSessions(): ChatSessionsHandle {
           isFetchingNextPage: false,
           isRefetching: false,
         });
-      } catch {
+      } catch (error) {
+        if (requestId !== requestIdRef.current) return;
         emit({
+          error: `Could not load chats. Check the computer connection and retry. [AGT-401]${error instanceof Error ? ` ${error.message}` : ''}`,
           isLoading: false,
           isFetchingNextPage: false,
           isRefetching: false,
@@ -108,9 +118,9 @@ export function useChatSessions(): ChatSessionsHandle {
     loadPage(s.page + 1, true);
   }, [loadPage, emit]);
 
-  const refetch = useCallback(() => {
+  const refetch = useCallback(async () => {
     emit({ isRefetching: true });
-    loadPage(1, false);
+    await loadPage(1, false);
   }, [loadPage, emit]);
 
   const scheduleRefetch = useCallback(() => {
@@ -134,7 +144,7 @@ export function useChatSessions(): ChatSessionsHandle {
   const deleteSession = useCallback(
     async (sessionId: string) => {
       await api.deleteChatSession(sessionId);
-      refetch();
+      await refetch();
     },
     [api, refetch],
   );
@@ -160,6 +170,7 @@ export function useChatSessions(): ChatSessionsHandle {
   const publicState = useMemo<ChatSessionsState>(
     () => ({
       sessions: snapshot.sessions,
+      error: snapshot.error,
       total: snapshot.total,
       isLoading: snapshot.isLoading,
       isFetchingNextPage: snapshot.isFetchingNextPage,

@@ -11,20 +11,25 @@ import {
   type NativeSyntheticEvent,
 } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
-import { ArrowDown } from "lucide-react-native";
+import { ArrowDown, RotateCw } from "lucide-react-native";
 import { useAgentSession } from "@expertai/client";
 import { Colors, Fonts } from "@/constants/theme";
 import { MessageRenderBoundary } from "@/components/message-render-boundary";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { usePathname } from 'expo-router';
 import { useThemeStore } from '@/lib/theme-store';
-import type { ChatMessage, ToolCallInfo, TurnFileStats } from "../../types";
+import type { AgentMessageAction, ChatMessage, ToolCallInfo, TurnFileStats } from "../../types";
 import { UserMessage } from "./user-message";
 import { AssistantMessage } from "./assistant-message";
 import { SystemMessage } from "./system-message";
 
 interface MessageListProps {
-  sessionId: string;
+  sessionId: string | null;
+  /** Optional Gateway messages rendered with the same Agent Chat surface. */
+  messagesOverride?: ChatMessage[];
+  isStreamingOverride?: boolean;
+  onRetryMessage?: (messageId: string) => void;
+  onMessageAction?: (action: AgentMessageAction, message: ChatMessage) => void;
 }
 
 interface VisibleMessageItem {
@@ -87,6 +92,10 @@ const WINDOW_SIZE = 7;
 
 export const MessageList = memo(function MessageList({
   sessionId,
+  messagesOverride,
+  isStreamingOverride,
+  onRetryMessage,
+  onMessageAction,
 }: MessageListProps) {
   const colorScheme = useColorScheme() ?? "light";
   const pathname = usePathname();
@@ -99,8 +108,8 @@ export const MessageList = memo(function MessageList({
   const [autoFollow, setAutoFollow] = useState(true);
 
   const session = useAgentSession(sessionId);
-  const messages = session.messages as ChatMessage[];
-  const isStreaming = session.isStreaming;
+  const messages = messagesOverride ?? session.messages as ChatMessage[];
+  const isStreaming = isStreamingOverride ?? session.isStreaming;
 
   const prevMessageCountRef = useRef(messages.length);
 
@@ -149,13 +158,14 @@ export const MessageList = memo(function MessageList({
 
   const handleLoadMore = useCallback(() => {
     const s = sessionRef.current;
-    if (s.hasMoreMessages && !s.isLoadingOlderMessages) {
+    if (!messagesOverride && s.hasMoreMessages && !s.isLoadingOlderMessages) {
       s.loadOlderMessages();
     }
-  }, []);
+  }, [messagesOverride]);
 
   const renderItem = useCallback(
     ({ item }: ListRenderItemInfo<VisibleMessageItem>) => (
+      <View>
       <MessageItem
         message={item.message}
         toolCalls={item.toolCalls}
@@ -163,16 +173,24 @@ export const MessageList = memo(function MessageList({
         turnDurationMs={item.turnDurationMs}
         turnFileStats={item.turnFileStats}
         sessionStreaming={isStreaming}
+        onMessageAction={onMessageAction}
       />
+      {item.message.role === 'assistant' && item.message.errorMessage && onRetryMessage ? (
+        <Pressable onPress={() => onRetryMessage(item.message.id)} accessibilityRole="button" accessibilityLabel="Retry agent response" style={styles.retryButton}>
+          <RotateCw size={14} color={colors.tint} />
+          <Text style={[styles.retryText, { color: colors.tint }]}>Retry</Text>
+        </Pressable>
+      ) : null}
+      </View>
     ),
-    [isDark, isStreaming],
+    [isDark, isStreaming, onRetryMessage, onMessageAction, colors.tint],
   );
 
   const keyExtractor = useCallback((item: VisibleMessageItem) => item.key, []);
 
   const listFooter = (
     <View style={styles.historyLoaderWrap}>
-      {session.isLoadingOlderMessages ? (
+      {!messagesOverride && session.isLoadingOlderMessages ? (
         <Animated.View
           entering={FadeIn.duration(180)}
           exiting={FadeOut.duration(180)}
@@ -180,7 +198,7 @@ export const MessageList = memo(function MessageList({
         >
           <ActivityIndicator size="small" color={colors.textTertiary} />
         </Animated.View>
-      ) : session.hasMoreMessages ? (
+      ) : !messagesOverride && session.hasMoreMessages ? (
         <Pressable onPress={handleLoadMore} style={styles.loadMoreBtn}>
           <Text style={[styles.loadMoreText, { color: colors.textTertiary }]}>
             Load earlier messages
@@ -209,9 +227,7 @@ export const MessageList = memo(function MessageList({
         updateCellsBatchingPeriod={50}
         windowSize={WINDOW_SIZE}
         removeClippedSubviews={false}
-        // Tapping the conversation dismisses the keyboard; toolbar actions are
-        // outside this list and continue to respond normally.
-        keyboardShouldPersistTaps="never"
+        keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         showsVerticalScrollIndicator={false}
         maintainVisibleContentPosition={{
@@ -326,6 +342,7 @@ const MessageItem = memo(function MessageItem({
   turnDurationMs,
   turnFileStats,
   sessionStreaming,
+  onMessageAction,
 }: {
   message: ChatMessage;
   toolCalls?: ToolCallInfo[];
@@ -333,6 +350,7 @@ const MessageItem = memo(function MessageItem({
   turnDurationMs?: number;
   turnFileStats?: TurnFileStats;
   sessionStreaming: boolean;
+  onMessageAction?: (action: AgentMessageAction, message: ChatMessage) => void;
 }) {
   const colors = isDark ? Colors.dark : Colors.light;
   const content = (() => {
@@ -345,7 +363,7 @@ const MessageItem = memo(function MessageItem({
             fallbackText={message.text || ""}
             textStyle={{ fontFamily: Fonts.sans, fontSize: 15, lineHeight: 21, color: colors.text }}
           >
-            <AssistantMessage message={message} toolCallsOverride={toolCalls} isDark={isDark} sessionStreaming={sessionStreaming} />
+            <AssistantMessage message={message} toolCallsOverride={toolCalls} isDark={isDark} sessionStreaming={sessionStreaming} onMessageAction={onMessageAction} />
           </MessageRenderBoundary>
         );
       case "system":
@@ -383,6 +401,8 @@ const styles = StyleSheet.create({
     width: "100%",
   },
   itemWrap: { paddingVertical: 2 },
+  retryButton: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 16, paddingTop: 6 },
+  retryText: { fontSize: 12, fontFamily: Fonts.sansMedium },
   summaryWrap: {
     flexDirection: "row",
     alignItems: "center",

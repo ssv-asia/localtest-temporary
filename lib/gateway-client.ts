@@ -266,7 +266,7 @@ export function isModelUnlocked(_modelId: string, _tier: Tier): boolean {
   return true;
 }
 
-export type ChatRole = 'system' | 'user' | 'assistant';
+export type ChatRole = 'system' | 'user' | 'assistant' | 'tool';
 
 /** OpenAI-style multimodal content part — a message's `content` is either a plain
  *  string or an array of these (text + inline image_url data: URIs). The gateway's
@@ -280,6 +280,8 @@ export type ChatContentPart =
 export interface ChatMessage {
   role: ChatRole;
   content: string | ChatContentPart[];
+  tool_call_id?: string;
+  tool_calls?: StreamedToolCall[];
 }
 
 /** Carries the gateway's structured error shape (error.type / error.upgrade)

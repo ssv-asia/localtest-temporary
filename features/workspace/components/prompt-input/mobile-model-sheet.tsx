@@ -7,6 +7,8 @@ import { matchesModelSearch } from './model-search';
 import { usePromptTheme } from './use-theme-colors';
 import { ProviderIcon } from './provider-icons';
 import type { AgentConfigHandle } from '@expertai/client';
+import { useAuthStore } from '@/features/auth/store';
+import { saveAgentModelPreference } from '@/features/agent/model-preference';
 
 interface MobileModelSheetProps {
   visible: boolean;
@@ -53,17 +55,33 @@ function MobileModelSheetComponent({
     });
   };
 
-  const handleSelect = (provider: string, modelId: string) => {
-    config.setModel({ provider, modelId });
-    animateClose(() => {
-      setSearch('');
-      onClose();
-    });
+  const [selectingModel, setSelectingModel] = useState<string | null>(null);
+  const handleSelect = async (provider: string, modelId: string) => {
+    const selectionKey = `${provider}:${modelId}`;
+    if (selectingModel) return;
+    setSelectingModel(selectionKey);
+    try {
+      await config.setModel({ provider, modelId });
+      const serverId = useAuthStore.getState().activeServerId;
+      if (serverId) {
+        await saveAgentModelPreference(serverId, { provider, modelId }).catch((error) => {
+          console.warn('[AGT-302] Could not save the preferred model for new chats:', error);
+        });
+      }
+      animateClose(() => {
+        setSearch('');
+        onClose();
+      });
+    } catch {
+      // Keep the sheet open and show the server error so the user can retry.
+    } finally {
+      setSelectingModel(null);
+    }
   };
 
   const providers = (() => {
     if (!models) return [];
-    const grouped = new Map<string, Array<{ id: string; name: string; provider: string; reasoning?: boolean }>>();
+    const grouped = new Map<string, { id: string; name: string; provider: string; reasoning?: boolean }[]>();
     const order: string[] = [];
     for (const m of models) {
       const provider = m.provider ?? "unknown";
@@ -119,6 +137,7 @@ function MobileModelSheetComponent({
           </View>
           {config.isLoading && !models && <View style={styles.modelLoading}><ActivityIndicator color={theme.accentColor} /><Text style={[styles.statusText, { color: theme.textMuted }]}>Loading available models…</Text></View>}
           {config.error && !models && <Pressable onPress={config.retry} style={styles.modelLoading}><Text style={[styles.statusText, { color: theme.accentColor }]}>Model list unavailable · Tap to retry</Text></Pressable>}
+          {config.error && models && <Text accessibilityLiveRegion="polite" style={[styles.statusText, { color: '#ef4444', paddingHorizontal: 20, paddingBottom: 8 }]}>{config.error}</Text>}
           {models?.length === 0 && !config.isLoading && <Text style={[styles.statusText, { color: theme.textMuted }]}>No models are available for this computer.</Text>}
           <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             {providers.map((provider) => (
@@ -127,18 +146,20 @@ function MobileModelSheetComponent({
                   {provider.name}
                 </Text>
                 {provider.models.map((model) => {
-                  const isActive = model.id === currentModel?.id;
+                  const isActive = model.id === currentModel?.id && (model.provider ?? 'unknown') === (currentModel?.provider ?? 'unknown');
+                  const isSelecting = selectingModel === `${model.provider}:${model.id}`;
                   return (
                     <Pressable
                       key={model.id}
                       onPress={() => handleSelect(model.provider, model.id)}
+                      disabled={!!selectingModel}
                       style={({ pressed }) => [
                         styles.item,
                         pressed && { backgroundColor: theme.hoverBg },
                       ]}
                     >
                       <View style={styles.modelRow}>
-                        <ProviderIcon provider={model.provider} size={14} color={isActive ? theme.accentColor : theme.textMuted} />
+                        {isSelecting ? <ActivityIndicator size="small" color={theme.accentColor} /> : <ProviderIcon provider={model.provider} size={14} color={isActive ? theme.accentColor : theme.textMuted} />}
                         <Text style={[styles.modelName, { color: isActive ? theme.accentColor : theme.textPrimary }]}>
                           {model.name}
                         </Text>

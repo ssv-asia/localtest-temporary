@@ -1,5 +1,6 @@
 ﻿import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   ActivityIndicator,
   Animated,
   Platform,
@@ -8,7 +9,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAgentKeyboardPadding } from '@/hooks/use-agent-keyboard-padding';
 
 import { MessageList } from '@/features/agent/components/message-list';
@@ -24,9 +25,18 @@ import { useWorkspaceStore } from '@/features/workspace/store';
 import { useThemeStore } from '@/lib/theme-store';
 import type { PendingExtensionUiRequest as LegacyPendingUiRequest } from '@/features/agent/extension-ui';
 import type { Attachment } from '@/features/workspace/components/prompt-input/constants';
-import { agentErrorMessage } from '@/features/agent/connection-error';
+import { agentErrorMessage, AGENT_ERROR_CODES } from '@/features/agent/connection-error';
+import { useAuthStore } from '@/features/auth/store';
+import type { AgentMessageAction, ChatMessage } from '@/features/agent/types';
+import { getCachedAgentSession, saveCachedAgentSession, type CachedAgentSession } from '@/lib/agent-session-cache';
+import { appendToDailyNote, localDayKey } from '@/lib/daily-notes';
+import { makeDocumentId, saveDocument } from '@/lib/documents-store';
+import { getSession } from '@/lib/auth';
+import { reportMessage } from '@/lib/gateway-client';
+import { speakText, stopSpeaking } from '@/lib/tts';
 
 export default function ChatSessionScreen() {
+  const router = useRouter();
   const { sessionId, workspaceId, sessionFile } = useLocalSearchParams<{
     sessionId: string;
     workspaceId?: string;
@@ -36,6 +46,7 @@ export default function ChatSessionScreen() {
   const colors = useThemeStore.getState().getColors();
   const isDark = useThemeStore.getState().settings.preset !== 'light';
   const keyboardPadding = useAgentKeyboardPadding();
+  const activeServerId = useAuthStore((s) => s.activeServerId);
 
   const selectSession = useChatStore((s) => s.selectSession);
   const registerSessionWorkspace = useWorkspaceStore((s) => s.registerSessionWorkspace);
@@ -46,6 +57,8 @@ export default function ChatSessionScreen() {
   const resolvedWorkspaceId = workspaceId ?? rememberedWorkspaceId ?? '__chat__';
   const { invalidate: invalidateChatSessions } = useChatSessions();
   const [alertMessage, setAlertMessage] = React.useState<string | null>(null);
+  const [cachedSession, setCachedSession] = useState<CachedAgentSession | null>(null);
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
 
   const session = useAgentSession(sessionId ?? null, {
     workspaceId: resolvedWorkspaceId === '__chat__' ? undefined : resolvedWorkspaceId,
@@ -55,6 +68,36 @@ export default function ChatSessionScreen() {
   const client = usePiClient();
   const connection = useConnection();
   const inputBlocked = connection.status === 'reconnecting' || connection.status === 'disconnected';
+
+  useEffect(() => {
+    let active = true;
+    if (sessionId && activeServerId) {
+      void getCachedAgentSession(activeServerId, sessionId).then((cached) => {
+        if (active) setCachedSession(cached);
+      });
+    }
+    return () => { active = false; };
+  }, [sessionId, activeServerId]);
+
+  useEffect(() => {
+    if (!sessionId || !activeServerId || session.messages.length === 0) return;
+    const workspace = resolvedWorkspaceId !== '__chat__'
+      ? useWorkspaceStore.getState().workspaces.find((item) => item.id === resolvedWorkspaceId)
+      : undefined;
+    const firstUser = session.messages.find((message) => message.role === 'user')?.text.trim();
+    const item: CachedAgentSession = {
+      serverId: activeServerId,
+      sessionId,
+      sessionFile: sessionFile || sessionId,
+      workspaceId: resolvedWorkspaceId === '__chat__' ? undefined : resolvedWorkspaceId,
+      cwd: workspace?.path ?? '',
+      title: firstUser ? firstUser.replace(/\s+/g, ' ').slice(0, 56) : cachedSession?.title ?? 'Agent chat',
+      messages: session.messages as any,
+      updatedAt: Date.now(),
+    };
+    setCachedSession(item);
+    void saveCachedAgentSession(item);
+  }, [sessionId, activeServerId, sessionFile, resolvedWorkspaceId, session.messages, cachedSession?.title]);
 
   // "Loading forever" guard: if the session hasn't become ready and has no
   // messages after a while, stop showing an endless shimmer and offer a retry.
@@ -120,7 +163,7 @@ export default function ChatSessionScreen() {
           timeoutRef.current = setTimeout(() => invalidateChatSessions(), 2000) as any;
         }
       } catch (error) {
-        setAlertMessage(agentErrorMessage(error, 'Failed to send prompt'));
+        setAlertMessage(agentErrorMessage(error, 'Your message could not be sent.', AGENT_ERROR_CODES.send));
         throw error;
       }
     },
@@ -135,16 +178,60 @@ export default function ChatSessionScreen() {
     });
   }, [sessionId, session]);
 
+  const handleMessageAction = useCallback(async (action: AgentMessageAction, message: ChatMessage) => {
+    const text = message.text?.trim();
+    if (!text) return;
+    if (action === 'regenerate') {
+      const at = session.messages.findIndex((item) => item.id === message.id);
+      const original = session.messages.slice(0, at).reverse().find((item) => item.role === 'user')?.text?.trim();
+      if (!original) { Alert.alert('Cannot regenerate', 'The original request is no longer in this chat history.'); return; }
+      try { await session.followUp(`Please regenerate your previous answer to this request with a fresh response:\n\n${original}`); }
+      catch (error) { Alert.alert('Could not regenerate', error instanceof Error ? error.message : 'Please retry.'); }
+      return;
+    }
+    if (action === 'save-to-note') {
+      try { await appendToDailyNote(localDayKey(), text); Alert.alert('Saved', 'Added to today’s note.'); }
+      catch { Alert.alert('Could not save', 'The response could not be added to today’s note.'); }
+      return;
+    }
+    if (action === 'save-to-workspace') {
+      const title = text.split('\n')[0]?.replace(/^#+\s*/, '').slice(0, 60) || 'Agent response';
+      await saveDocument({ id: makeDocumentId(), title, kind: 'markdown', content: text, conversationId: sessionId ?? 'agent-chat', createdAt: Date.now(), updatedAt: Date.now() });
+      Alert.alert('Saved to workspace', 'The response is available in the Documents panel.');
+      return;
+    }
+    if (action === 'read-aloud') {
+      if (speakingMessageId === message.id) { stopSpeaking(); setSpeakingMessageId(null); return; }
+      stopSpeaking(); setSpeakingMessageId(message.id);
+      void speakText(text, () => setSpeakingMessageId((id) => id === message.id ? null : id), () => setSpeakingMessageId((id) => id === message.id ? null : id));
+      return;
+    }
+    if (action === 'schedule-follow-up') {
+      const prompt = `Follow up on this Agent Chat response and help me take the next action:\n\n${text.slice(0, 6000)}`;
+      router.push({ pathname: '/simple-chat', params: { agentSchedulePrompt: prompt } });
+      return;
+    }
+    if (action === 'report') {
+      const reasons = ['Offensive or harmful content', 'Factually incorrect', 'Inappropriate for my request', 'Other'];
+      Alert.alert('Report this response', 'Choose the main issue.', [
+        ...reasons.map((reason) => ({ text: reason, onPress: () => { void getSession().then((auth) => auth?.token ? reportMessage(auth.token, text, reason) : undefined).then(() => Alert.alert('Thank you', 'Your report was submitted for review.')); } })),
+        { text: 'Cancel', style: 'cancel' },
+      ]);
+    }
+  }, [session, sessionId, router, speakingMessageId]);
+
   const clearAlert = useCallback(() => setAlertMessage(null), []);
 
   const editorBg = colors.background;
-  const hasMessages = session.messages.length > 0;
+  const displayedMessages = session.messages.length > 0 ? session.messages : cachedSession?.messages ?? [];
+  const hasMessages = displayedMessages.length > 0;
 
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
     return () => {
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      stopSpeaking();
     };
   }, []);
 
@@ -162,7 +249,7 @@ export default function ChatSessionScreen() {
           </View>
         )}
         {hasMessages && sessionId ? (
-          <MessageList key={sessionId} sessionId={sessionId} />
+          <MessageList key={sessionId} sessionId={sessionId} messagesOverride={session.messages.length > 0 ? undefined : displayedMessages as any} onMessageAction={(action, message) => { void handleMessageAction(action, message); }} />
         ) : slowLoad ? (
           <View style={styles.emptyCenter}>
             <Text style={[styles.slowTitle, { color: isDark ? '#fefdfd' : colors.text }]}>

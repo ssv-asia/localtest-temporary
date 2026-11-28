@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { useAudioRecorder, useAudioRecorderState, RecordingPresets, AudioModule, setAudioModeAsync } from 'expo-audio';
+import { ExpoSpeechRecognitionModule } from 'expo-speech-recognition';
 import { useSpeechSettingsStore } from '../store';
 
 interface UseSpeechRecognitionResult {
@@ -44,6 +45,37 @@ export function useSpeechRecognition(
   useEffect(() => { onInterimRef.current = onInterim; }, [onInterim]);
   useEffect(() => { onFinalRef.current = onFinal; }, [onFinal]);
   const sessionRef = useRef(0);
+
+  // iOS uses Apple's native Speech framework. The separate API transcription
+  // option remains available for users who prefer a configured provider.
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    const resultSubscription = ExpoSpeechRecognitionModule.addListener('result', (event) => {
+      if (sessionRef.current === 0) return;
+      const transcript = event.results.at(-1)?.transcript?.trim() ?? '';
+      if (!transcript) return;
+      if (event.isFinal) {
+        onFinalRef.current(transcript);
+        onInterimRef.current('');
+      } else {
+        onInterimRef.current(transcript);
+      }
+    });
+    const errorSubscription = ExpoSpeechRecognitionModule.addListener('error', (event) => {
+      if (event.error !== 'aborted') setError(`${event.message || 'Apple speech recognition failed'} [AGT-502]`);
+      setIsListening(false);
+      sessionRef.current = 0;
+    });
+    const endSubscription = ExpoSpeechRecognitionModule.addListener('end', () => {
+      setIsListening(false);
+      sessionRef.current = 0;
+    });
+    return () => {
+      resultSubscription.remove();
+      errorSubscription.remove();
+      endSubscription.remove();
+    };
+  }, []);
 
   // Native audio recorder (hook must be called unconditionally)
   const nativeRecorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true });
@@ -163,7 +195,7 @@ export function useSpeechRecognition(
       chunksRef.current = [];
 
       if (!apiKey) {
-        setError('API key not configured. Go to Settings > Speech.');
+        setError('API key not configured. Go to Settings > Speech. [AGT-501]');
         return;
       }
 
@@ -228,7 +260,7 @@ export function useSpeechRecognition(
           });
 
           if (!response.ok) {
-            setError(`Transcription failed: ${response.status}`);
+            setError(`Transcription failed: ${response.status} [AGT-502]`);
             resolve();
             return;
           }
@@ -238,7 +270,7 @@ export function useSpeechRecognition(
             onFinalRef.current(data.text.trim());
           }
         } catch (e: any) {
-          setError(e.message || 'Transcription failed');
+          setError(`${e.message || 'Transcription failed'} [AGT-502]`);
         }
         resolve();
       };
@@ -253,13 +285,13 @@ export function useSpeechRecognition(
       setError(null);
 
       if (!apiKey) {
-        setError('API key not configured. Go to Settings > Speech.');
+        setError('API key not configured. Go to Settings > Speech. [AGT-501]');
         return;
       }
 
       const status = await AudioModule.requestRecordingPermissionsAsync();
       if (!status.granted) {
-        setError('Microphone permission denied');
+        setError('Microphone permission denied. Enable microphone access in system settings. [AGT-501]');
         return;
       }
 
@@ -276,6 +308,28 @@ export function useSpeechRecognition(
     }
   }, [apiKey, nativeRecorder]);
 
+  const startAppleNative = useCallback(async () => {
+    try {
+      setError(null);
+      const permission = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
+      if (!permission.granted) {
+        setError('Allow microphone and speech recognition access in iOS Settings. [AGT-501]');
+        return;
+      }
+      if (!ExpoSpeechRecognitionModule.isRecognitionAvailable()) {
+        setError('Apple Speech Recognition is unavailable on this device or language. [AGT-502]');
+        return;
+      }
+      sessionRef.current += 1;
+      ExpoSpeechRecognitionModule.start({ lang: 'en-US', interimResults: true, continuous: false, addsPunctuation: true });
+      setIsListening(true);
+    } catch (error) {
+      sessionRef.current = 0;
+      setIsListening(false);
+      setError(`${error instanceof Error ? error.message : 'Could not start Apple Speech Recognition'} [AGT-501]`);
+    }
+  }, []);
+
   const stopApiNative = useCallback(async () => {
     try {
       await nativeRecorder.stop();
@@ -283,7 +337,7 @@ export function useSpeechRecognition(
 
       const uri = nativeRecorder.uri;
       if (!uri) {
-        setError('No audio recorded');
+        setError('No audio was recorded. Check microphone permission and try again. [AGT-502]');
         return;
       }
 
@@ -304,14 +358,21 @@ export function useSpeechRecognition(
       });
 
       if (!response.ok) {
-        setError(`Transcription failed: ${response.status}`);
+        const body = await response.json().catch(() => null);
+        const detail = typeof body?.error?.message === 'string'
+          ? body.error.message
+          : typeof body?.message === 'string' ? body.message : '';
+        setError(response.status === 401 || response.status === 403
+          ? 'The speech API rejected this key. Check Settings > Speech. [AGT-501]'
+          : `Transcription failed (${response.status})${detail ? `: ${detail.slice(0, 140)}` : '. Check the API URL and model in Settings > Speech.'} [AGT-502]`);
         return;
       }
 
       const data = await response.json();
-      if (data.text) onFinalRef.current(data.text.trim());
+      if (typeof data.text === 'string' && data.text.trim()) onFinalRef.current(data.text.trim());
+      else setError('The speech service returned no transcription. Try again or check the selected model. [AGT-502]');
     } catch (e: any) {
-      setError(e.message || 'Transcription failed');
+      setError(`${e.message || 'Transcription failed'} [AGT-502]`);
     }
   }, [nativeRecorder, apiBaseUrl, apiKey, model]);
 
@@ -322,7 +383,7 @@ export function useSpeechRecognition(
       setError(null);
 
       if (!apiKey) {
-        setError('API key not configured. Go to Settings > Speech.');
+        setError('API key not configured. Go to Settings > Speech. [AGT-501]');
         return;
       }
 
@@ -475,13 +536,15 @@ export function useSpeechRecognition(
         await startApiWeb();
       }
     } else {
-      if (mode === 'builtin') {
-        setError('Built-in speech not available on mobile. Switch to API mode in Settings.');
+      if (Platform.OS === 'ios' && mode === 'builtin') {
+        await startAppleNative();
+      } else if (mode === 'builtin') {
+        setError('Choose API mode and configure a transcription key in Settings > Speech. [AGT-501]');
       } else {
         await startApiNative();
       }
     }
-  }, [mode, useRealtimeWs, startBuiltinWeb, startApiWeb, startWsRealtime, startApiNative]);
+  }, [mode, useRealtimeWs, startBuiltinWeb, startApiWeb, startWsRealtime, startApiNative, startAppleNative]);
 
   const stop = useCallback(async () => {
     stopMetering();
@@ -501,7 +564,9 @@ export function useSpeechRecognition(
         await stopApiWeb();
       }
     } else {
-      if (mode === 'api') {
+      if (Platform.OS === 'ios' && mode === 'builtin') {
+        ExpoSpeechRecognitionModule.stop();
+      } else if (mode === 'api') {
         await stopApiNative();
       } else {
         setIsListening(false);

@@ -7,6 +7,9 @@ export type ChatJobEvent = {
   type: string;
   label: string;
   at: number;
+  archive?: string;
+  files?: string[];
+  changes?: { path: string; action: 'created' | 'updated'; added: number; removed: number; diff?: string }[];
 };
 
 export interface ChatJob {
@@ -17,6 +20,8 @@ export interface ChatJob {
   pushToken?: string;
   scheduledFor?: number;
   createdAt: number;
+  startedAt?: number;
+  turnDurationMs?: number;
   updatedAt: number;
   expiresAt: number;
   cursor: number;
@@ -36,6 +41,9 @@ export interface CreateChatJobInput {
   idempotencyKey: string;
   model: string;
   messages: ChatMessage[];
+  tools?: Record<string, unknown>[];
+  toolChoice?: 'auto' | 'none' | 'required';
+  parallelToolCalls?: boolean;
   conversationId?: string;
   pushToken?: string;
   scheduledFor?: number;
@@ -83,6 +91,9 @@ export async function createChatJob(input: CreateChatJobInput): Promise<ChatJob>
       idempotencyKey: input.idempotencyKey,
       model: input.model,
       messages: input.messages,
+      tools: input.tools,
+      tool_choice: input.toolChoice,
+      parallel_tool_calls: input.parallelToolCalls,
       conversationId: input.conversationId,
       pushToken: input.pushToken,
       scheduledFor: input.scheduledFor,
@@ -108,6 +119,16 @@ export async function cancelChatJob(token: string, jobId: string): Promise<ChatJ
   return readJson(response);
 }
 
+/** Permanently remove a retained job and its request/result after owner validation. */
+export async function deleteChatJob(token: string, jobId: string): Promise<void> {
+  const response = await resilientFetch(`/v1/chat/jobs?jobId=${encodeURIComponent(jobId)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (response.status === 404) return;
+  await readJson(response);
+}
+
 export async function pauseChatJob(token: string, jobId: string): Promise<ChatJob> {
   const response = await resilientFetch(`/v1/chat/jobs/pause?jobId=${encodeURIComponent(jobId)}`, {
     method: 'POST',
@@ -127,6 +148,15 @@ export async function resumeChatJob(token: string, jobId: string): Promise<ChatJ
 /** Retry a failed durable job using its server-retained encrypted request. */
 export async function retryChatJob(token: string, jobId: string): Promise<ChatJob> {
   const response = await resilientFetch(`/v1/chat/jobs/retry?jobId=${encodeURIComponent(jobId)}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return readJson(response);
+}
+
+/** Start a queued scheduled job immediately from its task row. */
+export async function runChatJobNow(token: string, jobId: string): Promise<ChatJob> {
+  const response = await resilientFetch(`/v1/chat/jobs/run-now?jobId=${encodeURIComponent(jobId)}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
   });

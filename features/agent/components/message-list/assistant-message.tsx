@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
-import { Copy, Info } from "lucide-react-native";
+import { Copy, Ellipsis, Info } from "lucide-react-native";
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -16,7 +16,7 @@ import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { Portal } from "@/components/ui/portal";
 import { useStableMarkdown } from "../../hooks/use-stable-markdown";
 import { agentMarkdownOptions, markedDarkOptions, markedLightOptions } from "../../theme";
-import type { ChatMessage } from "../../types";
+import type { AgentMessageAction, ChatMessage } from "../../types";
 import { ThinkingBlock } from "./thinking-block";
 import { StreamingCursor } from "./streaming-cursor";
 import { ToolCallGroup } from "./tool-call";
@@ -28,6 +28,7 @@ interface AssistantMessageProps {
   isDark: boolean;
   toolCallsOverride?: ChatMessage["toolCalls"];
   sessionStreaming?: boolean;
+  onMessageAction?: (action: AgentMessageAction, message: ChatMessage) => void;
 }
 
 export const AssistantMessage = memo(function AssistantMessage({
@@ -35,6 +36,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   isDark,
   toolCallsOverride,
   sessionStreaming = false,
+  onMessageAction,
 }: AssistantMessageProps) {
   const colorScheme = useColorScheme() ?? "light";
   const pathname = usePathname();
@@ -128,7 +130,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       )}
 
       {showToolbar && (
-        <MessageToolbar message={message} isDark={isDark} hovered={hovered} />
+        <MessageToolbar message={message} isDark={isDark} hovered={hovered} onMessageAction={onMessageAction} />
       )}
     </View>
   );
@@ -140,10 +142,12 @@ const MessageToolbar = memo(function MessageToolbar({
   message,
   isDark,
   hovered,
+  onMessageAction,
 }: {
   message: ChatMessage;
   isDark: boolean;
   hovered: boolean;
+  onMessageAction?: (action: AgentMessageAction, message: ChatMessage) => void;
 }) {
   const pathname = usePathname();
   useThemeStore((s) => s.settings);
@@ -151,6 +155,7 @@ const MessageToolbar = memo(function MessageToolbar({
     ? { ...Colors[isDark ? 'dark' : 'light'], ...useThemeStore.getState().getColors() }
     : isDark ? Colors.dark : Colors.light;
   const [showInfo, setShowInfo] = useState(false);
+  const [showActions, setShowActions] = useState(false);
   const [copied, setCopied] = useState(false);
   const isWeb = Platform.OS === "web";
   const wrapRef = useRef<View | null>(null);
@@ -159,8 +164,8 @@ const MessageToolbar = memo(function MessageToolbar({
 
   const opacity = useSharedValue(0);
   useEffect(() => {
-    opacity.value = withTiming(hovered ? 1 : 0, FADE);
-  }, [hovered, opacity]);
+    opacity.value = withTiming(!isWeb || hovered ? 1 : 0, FADE);
+  }, [hovered, isWeb, opacity]);
   const animStyle = useAnimatedStyle(() => ({ opacity: opacity.value }));
 
   const handleCopy = useCallback(async () => {
@@ -236,6 +241,17 @@ const MessageToolbar = memo(function MessageToolbar({
             >
               <Info size={13} color={colors.textTertiary} strokeWidth={1.8} />
             </Pressable>
+            {onMessageAction ? (
+              <Pressable
+                onPress={() => setShowActions(true)}
+                style={[styles.toolbarBtn, showActions && { backgroundColor: colors.surfaceRaised }]}
+                hitSlop={4}
+                accessibilityRole="button"
+                accessibilityLabel="More Agent Chat response actions"
+              >
+                <Ellipsis size={15} color={colors.textTertiary} strokeWidth={1.8} />
+              </Pressable>
+            ) : null}
           </View>
         </Animated.View>
 
@@ -283,6 +299,28 @@ const MessageToolbar = memo(function MessageToolbar({
           ))}
         </BottomSheet>
       ) : null}
+      <BottomSheet visible={showActions} onClose={() => setShowActions(false)} title="Response actions">
+        {([
+          ["regenerate", "Regenerate response"],
+          ["save-to-note", "Save to today’s note"],
+          ["read-aloud", "Read aloud"],
+          ["save-to-workspace", "Save to workspace"],
+          ["schedule-follow-up", "Schedule a follow-up"],
+          ["report", "Report response"],
+        ] as const).map(([action, label]) => (
+          <Pressable
+            key={action}
+            onPress={() => {
+              setShowActions(false);
+              onMessageAction?.(action, message);
+            }}
+            accessibilityRole="button"
+            style={[styles.actionRow, { borderBottomColor: colors.border }]}
+          >
+            <Text style={[styles.actionLabel, { color: action === "report" ? (isDark ? "#ff6961" : "#cf222e") : colors.text }]}>{label}</Text>
+          </Pressable>
+        ))}
+      </BottomSheet>
     </>
   );
 });
@@ -366,6 +404,16 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontFamily: Fonts.mono,
     textAlign: "right",
+  },
+  actionRow: {
+    minHeight: 48,
+    justifyContent: "center",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 4,
+  },
+  actionLabel: {
+    fontSize: 15,
+    fontFamily: Fonts.sansMedium,
   },
   sheetRow: {
     flexDirection: "row",

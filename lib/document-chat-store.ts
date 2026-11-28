@@ -17,15 +17,20 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { create } from 'zustand';
 
 export interface ActiveDocument {
+  source?: 'github' | 'managed';
   archiveId: string;
   archiveName: string;
-  repoFullName: string;
+  accountEmail?: string;
+  repoFullName?: string;
   path: string;
-  sha: string;
+  sha?: string;
+  manifestVersion?: number;
+  fileUpdatedAt?: string;
   content: string;
   /** The content as of the last successful commit — compared against
    *  `content` to know whether there's anything to commit. */
   original: string;
+  offlinePending?: boolean;
 }
 
 const STORAGE_KEY = 'expert_ai_active_document_v1';
@@ -38,9 +43,9 @@ function isActiveDocument(value: unknown): value is ActiveDocument {
   const doc = value as Partial<ActiveDocument>;
   return typeof doc.archiveId === 'string'
     && typeof doc.archiveName === 'string'
-    && typeof doc.repoFullName === 'string'
+    && (doc.repoFullName === undefined || typeof doc.repoFullName === 'string')
     && typeof doc.path === 'string'
-    && typeof doc.sha === 'string'
+    && (doc.sha === undefined || typeof doc.sha === 'string')
     && typeof doc.content === 'string'
     && typeof doc.original === 'string';
 }
@@ -99,10 +104,10 @@ interface DocumentChatState {
   hydrate: () => Promise<void>;
   open: (doc: ActiveDocument) => void;
   updateContent: (content: string) => void;
-  updateContentAndVerify: (content: string, target: Pick<ActiveDocument, 'archiveId' | 'repoFullName' | 'path'>) => Promise<boolean>;
+  updateContentAndVerify: (content: string, target: Pick<ActiveDocument, 'archiveId' | 'path'> & Partial<Pick<ActiveDocument, 'repoFullName'>>) => Promise<boolean>;
   /** Called after a successful commit — the new sha becomes current and the
    *  dirty comparison resets. */
-  markCommitted: (sha: string, content: string, identity: Pick<ActiveDocument, 'archiveId' | 'repoFullName' | 'path'>) => void;
+  markCommitted: (sha: string | undefined, content: string, metadata?: Partial<Pick<ActiveDocument, 'archiveId' | 'repoFullName' | 'path' | 'manifestVersion' | 'fileUpdatedAt' | 'offlinePending'>>) => void;
   retryPersistence: () => Promise<void>;
   flushPersistence: () => Promise<void>;
   close: () => void;
@@ -169,7 +174,8 @@ export const useDocumentChatStore = create<DocumentChatState>((set, get) => {
     updateContentAndVerify: async (content, target) => {
       const current = get().activeDocument;
       if (!current || current.archiveId !== target.archiveId
-        || current.repoFullName !== target.repoFullName || current.path !== target.path) return false;
+        || (target.repoFullName !== undefined && current.repoFullName !== target.repoFullName)
+        || current.path !== target.path) return false;
       documentMutationRevision += 1;
       const updated = { ...current, content };
       set({ activeDocument: updated, persistenceError: null });
@@ -178,29 +184,29 @@ export const useDocumentChatStore = create<DocumentChatState>((set, get) => {
         await persist(updated);
         const stored = await readPersisted();
         return stored?.archiveId === target.archiveId
-          && stored.repoFullName === target.repoFullName
+          && (target.repoFullName === undefined || stored.repoFullName === target.repoFullName)
           && stored.path === target.path
           && stored.content === content;
       } catch {
         return false;
       }
     },
-    markCommitted: (sha, content, identity) => {
+    markCommitted: (sha, content, metadata) => {
       const current = get().activeDocument;
       if (!current
-        || current.archiveId !== identity.archiveId
-        || current.repoFullName !== identity.repoFullName
-        || current.path !== identity.path) return;
+        || (metadata?.archiveId !== undefined && current.archiveId !== metadata.archiveId)
+        || (metadata?.repoFullName !== undefined && current.repoFullName !== metadata.repoFullName)
+        || (metadata?.path !== undefined && current.path !== metadata.path)) return;
       documentMutationRevision += 1;
       set((state) => (state.activeDocument
         // `content` is the exact snapshot sent to GitHub. The user may keep
         // typing while that request is in flight, so update the committed
         // baseline and remote SHA without replacing the newer live draft.
-        ? { activeDocument: { ...state.activeDocument, sha, original: content }, persistenceError: null }
+        ? { activeDocument: { ...state.activeDocument, ...(sha !== undefined ? { sha } : {}), ...metadata, original: content }, persistenceError: null }
         : state));
       if (writeTimer) { clearTimeout(writeTimer); writeTimer = null; }
       const doc = get().activeDocument;
-      if (doc) void persist({ ...doc, sha, content, original: content }).catch(() => {});
+      if (doc) void persist({ ...doc, ...(sha !== undefined ? { sha } : {}), ...metadata, original: content }).catch(() => {});
     },
     retryPersistence: async () => {
       if (writeTimer) { clearTimeout(writeTimer); writeTimer = null; }

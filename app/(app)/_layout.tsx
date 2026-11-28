@@ -8,7 +8,7 @@ import {
   View,
   type AppStateStatus,
 } from 'react-native';
-import { Redirect, Slot, usePathname, useRouter, useSegments } from 'expo-router';
+import { Redirect, Slot, useLocalSearchParams, usePathname, useRouter, useSegments } from 'expo-router';
 
 import { Colors, Fonts } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
@@ -153,6 +153,7 @@ function StartupScreen({
 export default function AppLayout() {
   const segments = useSegments() as readonly string[];
   const pathname = usePathname();
+  const { runtime } = useLocalSearchParams<{ runtime?: string }>();
   const router = useRouter();
   const serversLoaded = useServersStore((s) => s.loaded);
   const servers = useServersStore((s) => s.servers);
@@ -177,6 +178,7 @@ export default function AppLayout() {
   // segment matching is stable across native/web and nested route groups.
   const isServerRoute = pathname === '/servers' || segments.includes('servers');
   const isAgentChatRoute = pathname.startsWith('/agent-chat') || segments.includes('agent-chat');
+  const isCloudAgentRoute = pathname === '/cloud-agent' || segments.includes('cloud-agent') || pathname === '/agent-chat/cloud' || (pathname === '/agent-chat' && runtime === 'cloud');
   const ensureActiveServerSession = useAuthStore((s) => s.ensureActiveServerSession);
   const refreshActiveServerSession = useAuthStore((s) => s.refreshActiveServerSession);
 
@@ -335,17 +337,16 @@ export default function AppLayout() {
     isAgentChatRoute,
   ]);
 
-  // Keep the server and Agent Chat route tree stable across pairing. Pairing
-  // first stores credentials and then saves the relay address; returning a bare
-  // Slot while either value is still arriving used to replace the nested Expo
-  // Router navigator. Always provide the client context on these routes; the
-  // provider remains idle until both URL and token are available.
-  if (isServerRoute || isAgentChatRoute) {
+  if (isServerRoute || isAgentChatRoute || isCloudAgentRoute) {
     return (
       <PiClientProvider config={piClientConfig}>
-        <TaskEventSubscriber />
-        <PreviewEventSubscriber />
-        <DesktopEventSubscriber />
+        {!isCloudAgentRoute && (
+          <>
+            <TaskEventSubscriber />
+            <PreviewEventSubscriber />
+            <DesktopEventSubscriber />
+          </>
+        )}
         <Slot />
       </PiClientProvider>
     );

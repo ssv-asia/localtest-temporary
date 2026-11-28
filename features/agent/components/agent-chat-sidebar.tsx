@@ -2,31 +2,59 @@ import { useRef, useEffect, useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  Alert,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { usePathname } from 'expo-router';
-import { SquarePen, RefreshCw, Square } from 'lucide-react-native';
+import { SquarePen, RefreshCw, Pencil, Trash2, Check, X } from 'lucide-react-native';
 
 import { Fonts } from '@/constants/theme';
-import { useChatSessions, usePiClient, useIsSessionActive } from '@expertai/client';
+import { useChatSessions, usePiClient } from '@expertai/client';
 import type { SessionListItem } from '@expertai/client';
 import { SessionActivityIndicator } from '@/features/workspace/components/session-activity-indicator';
 import { AnimatedListItem } from '@/components/ui/animated-list-item';
 import { useThemeStore } from '@/lib/theme-store';
 import { agentThemeColors } from '@/features/agent/agent-colors';
+import { AGENT_ERROR_CODES } from '@/features/agent/connection-error';
+import { getAgentSessionTitles, setAgentSessionTitle } from '@/lib/agent-session-titles';
+import { listCachedAgentSessions } from '@/lib/agent-session-cache';
+import { useAuthStore } from '@/features/auth/store';
 
 interface ChatSidebarProps {
   onNewSession: () => void;
   onSelectSession: (sessionId: string, filePath: string, cwd: string) => void;
   title?: string;
   routePrefix?: 'chat' | 'agent-chat';
+  sessionsOverride?: SessionListItem[];
+  selectedSessionIdOverride?: string | null;
+  onRenameSession?: (id: string, title: string) => Promise<void>;
+  onDeleteSession?: (id: string) => Promise<void>;
+  deleteConfirmationText?: string;
+  onRefreshSessions?: () => void;
+  onClose?: () => void;
 }
 
-export function AgentChatSidebar({ onNewSession, onSelectSession, title = 'Chat', routePrefix = 'chat' }: ChatSidebarProps) {
+export function AgentChatSidebar({
+  onNewSession,
+  onSelectSession,
+  title = 'Chat',
+  routePrefix = 'chat',
+  sessionsOverride,
+  selectedSessionIdOverride,
+  onRenameSession,
+  onDeleteSession,
+  deleteConfirmationText,
+  onRefreshSessions,
+  onClose,
+}: ChatSidebarProps) {
+  const client = usePiClient();
+  const activeServerId = useAuthStore((s) => s.activeServerId);
   useThemeStore((s) => s.settings);
   const themeState = useThemeStore.getState();
   const agentColors = agentThemeColors(themeState.getColors(), themeState.settings.preset);
@@ -34,17 +62,49 @@ export function AgentChatSidebar({ onNewSession, onSelectSession, title = 'Chat'
 
   const pathname = usePathname();
   const chatMatch = pathname.match(new RegExp(`^/${routePrefix}/([^/]+)`));
-  const selectedSessionId = chatMatch?.[1] ?? null;
+  const selectedSessionId = selectedSessionIdOverride ?? chatMatch?.[1] ?? null;
 
   const {
     sessions,
+    error: sessionsError,
     isLoading,
     isFetchingNextPage,
     hasNextPage,
     fetchNextPage,
     refetch,
     isRefetching,
+    deleteSession,
   } = useChatSessions();
+  const [sessionTitles, setSessionTitles] = useState<Record<string, string>>({});
+  const [cachedSessions, setCachedSessions] = useState<Awaited<ReturnType<typeof listCachedAgentSessions>>>([]);
+
+  useEffect(() => {
+    let mounted = true;
+    void getAgentSessionTitles().then((titles) => { if (mounted) setSessionTitles(titles); });
+    return () => { mounted = false; };
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    if (activeServerId) void listCachedAgentSessions(activeServerId).then((items) => { if (mounted) setCachedSessions(items); });
+    else setCachedSessions([]);
+    return () => { mounted = false; };
+  }, [activeServerId, sessions.length]);
+
+  const liveIds = new Set(sessions.map((item) => item.id));
+  const visibleSessions: SessionListItem[] = sessionsOverride ?? [
+    ...cachedSessions.filter((item) => !liveIds.has(item.sessionId)).map((item) => ({
+      id: item.sessionId,
+      file_path: item.sessionFile,
+      cwd: item.cwd,
+      created_at: new Date(item.updatedAt).toISOString(),
+      last_active: item.updatedAt,
+      message_count: item.messages.length,
+      version: 1,
+      display_name: item.title,
+    })),
+    ...sessions,
+  ];
 
   const bg = agentColors.background;
   const borderColor = agentColors.border;
@@ -68,19 +128,24 @@ export function AgentChatSidebar({ onNewSession, onSelectSession, title = 'Chat'
         <View style={styles.headerTitleRow}>
           <Text style={[styles.title, { color: textPrimary }]}>{title}</Text>
           <Pressable
-            onPress={() => refetch()}
-            disabled={isRefetching}
+            onPress={() => onRefreshSessions ? onRefreshSessions() : refetch()}
+            disabled={!onRefreshSessions && isRefetching}
             style={({ pressed }) => [
               styles.iconButton,
               pressed && { opacity: 0.7 },
             ]}
           >
-            {isRefetching ? (
+            {!onRefreshSessions && isRefetching ? (
               <ActivityIndicator size={13} color={textMuted} />
             ) : (
               <RefreshCw size={13} color={textMuted} strokeWidth={1.8} />
             )}
           </Pressable>
+          {onClose ? (
+            <Pressable onPress={onClose} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close chat history" style={styles.iconButton}>
+              <X size={15} color={textMuted} strokeWidth={1.8} />
+            </Pressable>
+          ) : null}
         </View>
       </View>
 
@@ -105,23 +170,46 @@ export function AgentChatSidebar({ onNewSession, onSelectSession, title = 'Chat'
         contentContainerStyle={styles.sessionListContent}
         showsVerticalScrollIndicator={false}
       >
-        {isLoading ? (
+        {!sessionsOverride && isLoading && visibleSessions.length === 0 ? (
           <ActivityIndicator style={{ marginTop: 24 }} />
-        ) : sessions.length === 0 ? (
+        ) : visibleSessions.length === 0 && !sessionsOverride && sessionsError ? (
+          <View style={styles.emptyState}>
+            <Text accessibilityLiveRegion="polite" style={[styles.emptyText, { color: '#dc2626' }]}>{sessionsError}</Text>
+            <Pressable onPress={() => refetch()} style={[styles.loadMoreButton, { backgroundColor: btnBg }]}><Text style={[styles.loadMoreText, { color: textPrimary }]}>Retry</Text></Pressable>
+          </View>
+        ) : visibleSessions.length === 0 ? (
           <Text style={[styles.emptyText, { color: textMuted }]}>
             No chats yet
           </Text>
         ) : (
           <SessionList
-            sessions={sessions}
+            sessions={visibleSessions}
+            error={sessionsOverride ? null : sessionsError}
             selectedSessionId={selectedSessionId}
             onSelect={onSelectSession}
             textPrimary={textPrimary}
             textMuted={textMuted}
+            borderColor={borderColor}
             isDark={isDark}
+            sessionTitles={sessionTitles}
+            onRename={async (id, title) => {
+              if (onRenameSession) return onRenameSession(id, title);
+              await client.api.setSessionName(id, title);
+              await setAgentSessionTitle(id, title);
+              setSessionTitles((current) => ({ ...current, [id]: title.trim() }));
+            }}
+            onDelete={async (id) => {
+              if (onDeleteSession) return onDeleteSession(id);
+              await deleteSession(id);
+              await setAgentSessionTitle(id, null);
+              setSessionTitles((current) => { const next = { ...current }; delete next[id]; return next; });
+              if (id === selectedSessionId) onNewSession();
+            }}
+            deleteConfirmationText={deleteConfirmationText}
+            confirmDelete={!onDeleteSession}
           />
         )}
-        {hasNextPage && (
+        {!sessionsOverride && hasNextPage && (
           <Pressable
             onPress={() => fetchNextPage()}
             disabled={isFetchingNextPage}
@@ -147,18 +235,32 @@ export function AgentChatSidebar({ onNewSession, onSelectSession, title = 'Chat'
 
 function SessionList({
   sessions,
+  error,
   selectedSessionId,
   onSelect,
   textPrimary,
   textMuted,
+  borderColor,
   isDark,
+  sessionTitles,
+  onRename,
+  onDelete,
+  deleteConfirmationText,
+  confirmDelete,
 }: {
   sessions: SessionListItem[];
+  error: string | null;
   selectedSessionId: string | null;
   onSelect: (id: string, filePath: string, cwd: string) => void;
   textPrimary: string;
   textMuted: string;
+  borderColor: string;
   isDark: boolean;
+  sessionTitles: Record<string, string>;
+  onRename: (id: string, title: string) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
+  deleteConfirmationText?: string;
+  confirmDelete: boolean;
 }) {
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
@@ -172,6 +274,7 @@ function SessionList({
 
   return (
     <Animated.View style={{ opacity: fadeAnim }}>
+      {error ? <Text accessibilityLiveRegion="polite" style={[styles.emptyText, { color: '#dc2626', paddingHorizontal: 12 }]}>{error}</Text> : null}
       {sessions.map((session) => (
         <AnimatedListItem key={session.id}>
           <SessionItem
@@ -180,7 +283,13 @@ function SessionList({
             onSelect={onSelect}
             textPrimary={textPrimary}
             textMuted={textMuted}
+            borderColor={borderColor}
             isDark={isDark}
+            displayName={sessionTitles[session.id] ?? session.display_name}
+            onRename={onRename}
+            onDelete={onDelete}
+            deleteConfirmationText={deleteConfirmationText}
+            confirmDelete={confirmDelete}
           />
         </AnimatedListItem>
       ))}
@@ -194,36 +303,63 @@ function SessionItem({
   onSelect,
   textPrimary,
   textMuted,
+  borderColor,
   isDark,
+  displayName,
+  onRename,
+  onDelete,
+  deleteConfirmationText,
+  confirmDelete,
 }: {
   session: SessionListItem;
   isSelected: boolean;
   onSelect: (id: string, filePath: string, cwd: string) => void;
   textPrimary: string;
   textMuted: string;
+  borderColor: string;
   isDark: boolean;
+  displayName?: string | null;
+  onRename: (id: string, title: string) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
+  deleteConfirmationText?: string;
+  confirmDelete: boolean;
 }) {
-  const client = usePiClient();
-  const isActive = useIsSessionActive(session.id);
-  const [hovered, setHovered] = useState(false);
-  const [killing, setKilling] = useState(false);
-  const title = session.display_name ?? session.id;
+  const [busy, setBusy] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [draftTitle, setDraftTitle] = useState(displayName ?? '');
+  const title = displayName ?? session.display_name ?? session.id;
   const selectedBg = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)';
 
-  const handleKill = useCallback(async () => {
-    setKilling(true);
+  const handleDelete = useCallback(() => {
+    const performDelete = async () => {
+      setBusy(true);
+      try { await onDelete(session.id); }
+      catch (error) { Alert.alert('Could not delete chat', `${error instanceof Error ? error.message : 'Please try again.'} [${AGENT_ERROR_CODES.chatDelete}]`); }
+      finally { setBusy(false); }
+    };
+    if (!confirmDelete) { void performDelete(); return; }
+    Alert.alert('Delete chat?', deleteConfirmationText ?? 'This removes the chat from the paired computer and this device.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => { void performDelete(); } },
+    ]);
+  }, [confirmDelete, deleteConfirmationText, onDelete, session.id]);
+
+  const handleRename = useCallback(async () => {
+    if (!draftTitle.trim()) return;
+    setBusy(true);
     try {
-      await client.killSession(session.id);
+      await onRename(session.id, draftTitle);
+      setRenameOpen(false);
+    } catch (error) {
+      Alert.alert('Could not rename chat', `${error instanceof Error ? error.message : 'Please try again.'} [${AGENT_ERROR_CODES.chatRename}]`);
     } finally {
-      setKilling(false);
+      setBusy(false);
     }
-  }, [client, session.id]);
+  }, [draftTitle, onRename, session.id]);
 
   return (
     <Pressable
       onPress={() => onSelect(session.id, session.file_path, session.cwd)}
-      onHoverIn={() => setHovered(true)}
-      onHoverOut={() => setHovered(false)}
       style={({ pressed }) => [
         styles.sessionItem,
         isSelected && { backgroundColor: selectedBg },
@@ -237,26 +373,17 @@ function SessionItem({
       >
         {title}
       </Text>
-      {hovered && isActive && (
-        <Pressable
-          onPress={(e) => {
-            e.stopPropagation();
-            handleKill();
-          }}
-          disabled={killing}
-          style={({ pressed }) => [
-            styles.killButton,
-            { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)' },
-            pressed && { opacity: 0.6 },
-          ]}
-        >
-          {killing ? (
-            <ActivityIndicator size={10} color={textMuted} />
-          ) : (
-            <Square size={12} color={isDark ? '#ef4444' : '#dc2626'} strokeWidth={2} fill={isDark ? '#ef4444' : '#dc2626'} />
-          )}
-        </Pressable>
-      )}
+      <Pressable accessibilityLabel={`Rename ${title}`} onPress={(e) => { e.stopPropagation(); setDraftTitle(title); setRenameOpen(true); }} style={styles.actionButton}><Pencil size={13} color={textMuted} /></Pressable>
+      <Pressable accessibilityLabel={`Delete ${title}`} onPress={(e) => { e.stopPropagation(); handleDelete(); }} disabled={busy} style={styles.actionButton}>{busy ? <ActivityIndicator size={12} color={textMuted} /> : <Trash2 size={14} color="#dc2626" />}</Pressable>
+      <Modal visible={renameOpen} transparent animationType="fade" onRequestClose={() => setRenameOpen(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.renameCard, { backgroundColor: isDark ? '#202020' : '#fff' }]}>
+            <View style={styles.renameHeader}><Text style={[styles.renameTitle, { color: textPrimary }]}>Rename chat</Text><Pressable onPress={() => setRenameOpen(false)}><X size={18} color={textMuted} /></Pressable></View>
+            <TextInput value={draftTitle} onChangeText={setDraftTitle} autoFocus maxLength={80} placeholder="Chat name" placeholderTextColor={textMuted} style={[styles.renameInput, { color: textPrimary, borderColor }]} returnKeyType="done" onSubmitEditing={() => void handleRename()} />
+            <Pressable onPress={() => void handleRename()} disabled={busy || !draftTitle.trim()} style={[styles.saveButton, { backgroundColor: agentThemeColors(useThemeStore.getState().getColors(), useThemeStore.getState().settings.preset).accent, opacity: busy || !draftTitle.trim() ? 0.6 : 1 }]}>{busy ? <ActivityIndicator size="small" color="#fff" /> : <><Check size={15} color="#fff" /><Text style={styles.saveText}>Save name</Text></>}</Pressable>
+          </View>
+        </View>
+      </Modal>
     </Pressable>
   );
 }
@@ -323,19 +450,21 @@ const styles = StyleSheet.create({
     flex: 1,
     lineHeight: 25.2,
   },
-  killButton: {
-    width: 24,
-    height: 24,
-    borderRadius: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  actionButton: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
+  modalOverlay: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: 'rgba(0,0,0,0.55)' },
+  renameCard: { width: '100%', maxWidth: 360, padding: 18, borderRadius: 14, gap: 14 },
+  renameHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  renameTitle: { fontSize: 17, fontFamily: Fonts.sansSemiBold },
+  renameInput: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14, fontFamily: Fonts.sans },
+  saveButton: { minHeight: 40, borderRadius: 8, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6 },
+  saveText: { color: '#fff', fontSize: 13, fontFamily: Fonts.sansSemiBold },
   emptyText: {
     fontSize: 13,
     fontFamily: Fonts.sans,
     textAlign: 'center',
     marginTop: 24,
   },
+  emptyState: { alignItems: 'center', gap: 6, paddingHorizontal: 12 },
   loadMoreButton: {
     alignItems: 'center',
     justifyContent: 'center',

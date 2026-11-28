@@ -36,6 +36,8 @@ import {
   QrCode,
   ArrowLeft,
   ArrowRight,
+  Cloud,
+  Monitor,
 } from "lucide-react-native";
 import { ExpertAiLogo } from "@/components/pi-logo";
 
@@ -658,9 +660,9 @@ export default function ServersScreen() {
   const [connecting, setConnecting] = useState<string | null>(null);
 
   const navigateAfterConnect = useCallback(() => {
-    // Let the newly activated server mount its Pi provider before changing
-    // routes. A same-frame push can otherwise remount the route outlet.
-    requestAnimationFrame(() => router.push('/agent-chat'));
+    // Gateway chat is ready immediately after pairing; desktop activation may
+    // finish in the background and is only needed for local tools.
+    requestAnimationFrame(() => router.push({ pathname: '/agent-chat', params: { runtime: 'cloud' } }));
   }, [router]);
 
   const handleConnect = async (server: Server) => {
@@ -668,14 +670,10 @@ export default function ServersScreen() {
       const auth = useAuthStore.getState();
       setConnecting(server.id);
 
-      let connected = false;
-
       if (auth.hasToken(server.id)) {
-        connected = await auth.activateServer(server);
-      }
-
-      if (connected) {
         navigateAfterConnect();
+        void auth.activateServer(server).catch((error) => console.warn('[AGT-101] Local computer activation failed:', error));
+        return;
       } else {
         setConnecting(null);
         setEditingServer(server);
@@ -684,6 +682,28 @@ export default function ServersScreen() {
       }
     } catch (e) {
       console.error("handleConnect error:", e);
+      Alert.alert('Could not connect', `${e instanceof Error ? e.message : 'Please retry.'} [AGT-101]`);
+    } finally {
+      setConnecting(null);
+    }
+  };
+
+  const handleOpenLocalAgent = async (server: Server) => {
+    const auth = useAuthStore.getState();
+    if (!auth.hasToken(server.id)) {
+      await handleConnect(server);
+      return;
+    }
+    setConnecting(server.id);
+    try {
+      const connected = await auth.activateServer(server);
+      if (!connected) throw new Error('The paired computer did not respond. [AGT-101]');
+      router.push('/agent-chat');
+    } catch (error) {
+      Alert.alert('Computer unavailable', `${error instanceof Error ? error.message : 'Reconnect the paired computer and retry.'} [AGT-101]`, [
+        { text: 'Not now', style: 'cancel' },
+        { text: 'Scan QR to reconnect', onPress: () => setQrVisible(true) },
+      ]);
     } finally {
       setConnecting(null);
     }
@@ -791,11 +811,23 @@ export default function ServersScreen() {
               style={styles.emptyIconWrap}
             />
             <Text style={[styles.emptyTitle, { color: textPrimary }]}>
-              Connect your computer
+              Choose how to start
             </Text>
             <Text style={[styles.emptyDesc, { color: textMuted }]}>
-              Pair Expert AI Agent to start Agent Chat.
+              Start with Expert AI Agent Cloud now, or pair a computer for local files and commands.
             </Text>
+            <Pressable onPress={() => router.push({ pathname: '/agent-chat', params: { runtime: 'cloud' } })} accessibilityLabel="Open Expert AI Agent Cloud" style={[styles.cloudAgentCard, { backgroundColor: agentColors.surfaceRaised, borderColor }]}>
+              <View style={[styles.cloudAgentIcon, { backgroundColor: agentColors.accent }]}>
+                <Image source={require('@/assets/images/expert-ai-owl-transparent.png')} style={styles.cloudAgentLogo} resizeMode="contain" accessibilityLabel="Expert AI owl" />
+                <View style={styles.cloudBadge}><Cloud size={11} color={agentColors.accent} /></View>
+              </View>
+              <View style={styles.cloudAgentCopy}>
+                <Text style={[styles.cloudAgentTitle, { color: textPrimary }]}>Expert AI Agent Cloud</Text>
+                <Text style={[styles.cloudAgentDesc, { color: textMuted }]}>Open a chat instantly and build your private archive.</Text>
+              </View>
+              <ArrowRight size={18} color={agentColors.accent} />
+            </Pressable>
+            <View style={styles.pairDivider}><View style={[styles.pairDividerLine, { backgroundColor: borderColor }]} /><Text style={[styles.pairDividerText, { color: textMuted }]}>OR CONNECT A COMPUTER</Text><View style={[styles.pairDividerLine, { backgroundColor: borderColor }]} /></View>
             <View style={styles.emptyBtnRow}>
               <Pressable
                 onPress={() => setQrVisible(true)}
@@ -816,7 +848,7 @@ export default function ServersScreen() {
                     { color: isDark ? "#1a1a1a" : "#fff" },
                   ]}
                 >
-                  Scan QR
+                  Scan QR to pair
                 </Text>
               </Pressable>
             </View>
@@ -882,6 +914,17 @@ export default function ServersScreen() {
               </View>
             </View>
           </View>
+          <Pressable onPress={() => router.push({ pathname: '/agent-chat', params: { runtime: 'cloud' } })} accessibilityLabel="Open Expert AI Agent Cloud" style={[styles.cloudAgentCard, { backgroundColor: agentColors.surfaceRaised, borderColor, marginTop: 8 }]}>
+            <View style={[styles.cloudAgentIcon, { backgroundColor: agentColors.accent }]}>
+              <Image source={require('@/assets/images/expert-ai-owl-transparent.png')} style={styles.cloudAgentLogo} resizeMode="contain" accessibilityLabel="Expert AI owl" />
+              <View style={styles.cloudBadge}><Cloud size={10} color={agentColors.accent} /></View>
+            </View>
+            <View style={styles.cloudAgentCopy}>
+              <Text style={[styles.cloudAgentTitle, { color: textPrimary }]}>Expert AI Agent Cloud</Text>
+              <Text style={[styles.cloudAgentDesc, { color: textMuted }]}>Start instantly · no computer connection needed</Text>
+            </View>
+            <ArrowRight size={18} color={agentColors.accent} />
+          </Pressable>
           <View
             style={[
               styles.listCard,
@@ -947,6 +990,9 @@ export default function ServersScreen() {
                     </Text>
                   </View>
                   <View style={styles.serverActions}>
+                    <Pressable onPress={(e) => { e.stopPropagation(); void handleOpenLocalAgent(server); }} style={styles.actionBtn} accessibilityLabel={`Use local tools on ${server.name}`}>
+                      <Monitor size={16} color={agentColors.accent} />
+                    </Pressable>
                     <ArrowRight size={17} color={agentColors.accent} />
                     <Pressable
                       onPress={(e) => {
@@ -1061,6 +1107,7 @@ const styles = StyleSheet.create({
   emptyContent: {
     alignItems: "center",
     maxWidth: 360,
+    width: '100%',
     gap: 12,
   },
   emptyIconWrap: {
@@ -1099,6 +1146,16 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: Fonts.sansSemiBold,
   },
+  cloudAgentCard: { width: '100%', maxWidth: 420, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 16, borderWidth: 1 },
+  cloudAgentIcon: { width: 42, height: 42, borderRadius: 13, alignItems: 'center', justifyContent: 'center', position: 'relative' },
+  cloudAgentLogo: { width: 37, height: 37 },
+  cloudBadge: { position: 'absolute', right: -3, bottom: -3, width: 18, height: 18, borderRadius: 9, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(0,0,0,0.12)' },
+  cloudAgentCopy: { flex: 1, gap: 3 },
+  cloudAgentTitle: { fontSize: 14, fontFamily: Fonts.sansSemiBold },
+  cloudAgentDesc: { fontSize: 12, lineHeight: 17, fontFamily: Fonts.sans },
+  pairDivider: { width: '100%', maxWidth: 420, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 2 },
+  pairDividerLine: { flex: 1, height: StyleSheet.hairlineWidth },
+  pairDividerText: { fontSize: 10, letterSpacing: 0.8, fontFamily: Fonts.sansSemiBold },
   listCard: {
     borderRadius: 12,
     borderWidth: 0.633,

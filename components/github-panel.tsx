@@ -3,8 +3,9 @@
 // a file hands off to the PARENT (simple-chat.tsx), which loads it straight
 // into the chat screen as an editable, AI-editable document — this panel's
 // job ends at "here's the file the user picked."
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'expo-router';
+import { ActivityIndicator, Alert, Image, Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { Fonts } from '@/constants/theme';
@@ -16,8 +17,13 @@ import {
   requestDeviceCode,
   type DeviceCodeResponse,
 } from '@/lib/github-auth';
-import { checkRepoAccessible, createFolder, deleteFile, deleteFolder, getCommit, getFile, listCommits, listContents, listMyRepos, putFile, type GithubCommit, type GithubEntry, type GithubRepo } from '@/lib/github-client';
+import { checkRepoAccessible, createFolder, deleteFile, deleteFolder, getCachedContents, getCachedFile, getCommit, getFile, listCommits, listContents, listMyRepos, putFile, setCachedFile, type GithubCommit, type GithubEntry, type GithubRepo } from '@/lib/github-client';
 import { addArchive, listArchives, parseRepoFullName, removeArchive, type Archive } from '@/lib/archives-store';
+import { getSession, getStoredAccountEmail } from '@/lib/auth';
+import { deleteManagedArchive, deleteManagedArchiveFile, disconnectGithubArchives, linkGithubArchive, listManagedArchiveFiles, listManagedArchives, readManagedArchiveFile, renameManagedArchiveFile, writeManagedArchiveFile, type ManagedArchive, type ManagedArchiveFile } from '@/lib/cloud-agent';
+import { emitCloudArchivesChanged, subscribeCloudArchivesChanged } from '@/features/agent/cloud-agent-controls';
+import { readManagedArchiveCache, writeManagedArchiveCache } from '@/lib/managed-archive-cache';
+import { listManagedArchiveMetadataCache, readManagedArchiveFileCache, readManagedArchiveFolderCache, writeManagedArchiveFileCache, writeManagedArchiveFolderCache, writeManagedArchiveMetadataCache, listPendingManagedArchiveFiles, removePendingManagedArchiveFile } from '@/lib/managed-archive-offline-store';
 
 interface Colors {
   background: string;
@@ -34,10 +40,78 @@ type Screen =
   | { name: 'archives' }
   | { name: 'pick-repo' }
   | { name: 'browse'; archive: Archive; path: string }
-  | { name: 'history'; archive: Archive };
+  | { name: 'history'; archive: Archive }
+  | { name: 'managed-browse'; archive: ManagedArchive; path: string }
+  | { name: 'managed-file'; archive: ManagedArchive; path: string; content: string; truncated: boolean };
 
 function isEditableFile(name: string): boolean {
   return /\.(md|mdx|markdown|txt)$/i.test(name);
+}
+
+async function mirrorManagedArchiveOffline(token: string, account: string, archiveId: string) {
+  const folders = [''];
+  const visited = new Set<string>();
+  let downloadedBytes = 0;
+  let downloadedFiles = 0;
+  while (folders.length && visited.size < 2000) {
+    const path = folders.shift()!;
+    if (visited.has(path)) continue;
+    visited.add(path);
+    const entries: ManagedArchiveFile[] = [];
+    for (let offset = 0; ; offset += 200) {
+      const page = await listManagedArchiveFiles(token, archiveId, offset, 200, path);
+      entries.push(...page.files);
+      if (page.nextOffset == null) break;
+    }
+    await writeManagedArchiveFolderCache(account, archiveId, path, entries);
+    for (const entry of entries) {
+      if (entry.entryType === 'directory') { folders.push(entry.path); continue; }
+      if (!isEditableFile(entry.path) || entry.size > 2_000_000 || downloadedFiles >= 5000 || downloadedBytes + entry.size > 250_000_000) continue;
+      const cached = await readManagedArchiveFileCache(account, archiveId, entry.path);
+      if (cached?.pendingSync || (cached && cached.updatedAt === entry.updatedAt)) continue;
+      const file = await readManagedArchiveFile(token, archiveId, entry.path);
+      if (!file.truncated && await writeManagedArchiveFileCache(account, archiveId, { path: entry.path, content: file.content, updatedAt: file.fileUpdatedAt })) {
+        downloadedFiles += 1;
+        downloadedBytes += entry.size;
+      }
+    }
+  }
+}
+
+async function mirrorGithubArchiveOffline(fullName: string) {
+  const folders = [''];
+  const visited = new Set<string>();
+  let bytes = 0;
+  let count = 0;
+  while (folders.length && visited.size < 2000) {
+    const path = folders.shift()!;
+    if (visited.has(path)) continue;
+    visited.add(path);
+    const entries = await listContents(fullName, path, true);
+    for (const entry of entries) {
+      if (entry.type === 'dir') { folders.push(entry.path); continue; }
+      if (!isEditableFile(entry.path) || entry.size > 2_000_000 || count >= 5000 || bytes + entry.size > 250_000_000) continue;
+      const cached = await getCachedFile(fullName, entry.path);
+      if (cached?.sha === entry.sha) continue;
+      const file = await getFile(fullName, entry.path);
+      await setCachedFile(fullName, file);
+      bytes += entry.size;
+      count += 1;
+    }
+  }
+}
+
+async function syncPendingGithubArchive(account: string, fullName: string) {
+  const archiveId = `github:${fullName.toLowerCase()}`;
+  const pending = await listPendingManagedArchiveFiles(account, archiveId);
+  let syncedCount = 0;
+  for (const file of pending) {
+    const result = await putFile(fullName, file.path, file.content, `Update ${file.path} via Expert AI`, file.updatedAt);
+    await removePendingManagedArchiveFile(account, archiveId, file.path, result.sha);
+    await setCachedFile(fullName, { path: file.path, sha: result.sha, content: file.content, encoding: 'text' });
+    syncedCount += 1;
+  }
+  return syncedCount;
 }
 
 /** Publisher-curated public archives worth suggesting to every user — a
@@ -57,11 +131,26 @@ export function GithubPanel({
 }: {
   colors: Colors;
   /** The user picked a file to open — parent loads it into the chat screen. */
-  onOpenFile: (archive: Archive, path: string) => void;
+  onOpenFile: (archive: Archive | ManagedArchive, path: string) => void;
 }) {
+  const router = useRouter();
   const [screen, setScreen] = useState<Screen>({ name: 'archives' });
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
   const [archives, setArchives] = useState<Archive[]>([]);
-  const [archivesError, setArchivesError] = useState<string | null>(null);
+  const [managedArchives, setManagedArchives] = useState<ManagedArchive[]>([]);
+  const [managedArchiveError, setManagedArchiveError] = useState<string | null>(null);
+  const [managedFiles, setManagedFiles] = useState<ManagedArchiveFile[]>([]);
+  const [managedFilesBusy, setManagedFilesBusy] = useState(false);
+  const [managedFilesError, setManagedFilesError] = useState<string | null>(null);
+  const [managedFilesNextOffset, setManagedFilesNextOffset] = useState<number | null>(null);
+  const [managedFilesTotal, setManagedFilesTotal] = useState(0);
+  const [managedFileBusy, setManagedFileBusy] = useState(false);
+  const [managedFileError, setManagedFileError] = useState<string | null>(null);
+  const managedViewRequestRef = useRef(0);
+  const managedCatalogRequestRef = useRef(0);
+  const browseRequestRef = useRef(0);
+  const [deletingManagedArchiveId, setDeletingManagedArchiveId] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
 
   const [addUrlOpen, setAddUrlOpen] = useState(false);
@@ -87,16 +176,114 @@ export function GithubPanel({
   const [renamePath, setRenamePath] = useState<string | null>(null);
   const [renameName, setRenameName] = useState('');
 
-  const refresh = useCallback(() => {
-    if (Platform.OS === 'ios') {
-      listArchives().then((items) => { setArchives(items); setArchivesError(null); }).catch((err) => {
-        setArchivesError(err instanceof Error ? err.message : 'Saved archives could not be loaded.');
-      });
-    } else {
-      listArchives().then(setArchives).catch(() => setArchives([]));
+  const refreshManagedView = useCallback(async () => {
+    const active = screenRef.current;
+    if (active.name !== 'managed-browse' && active.name !== 'managed-file') return;
+    // Archive job events can arrive in quick succession (for example, a
+    // multi-file write). Only the newest refresh may update the visible view;
+    // otherwise a slower earlier response can overwrite a newer file list.
+    const requestId = ++managedViewRequestRef.current;
+    try {
+      const session = await getSession();
+      if (!session || requestId !== managedViewRequestRef.current) return;
+      if (active.name === 'managed-browse') {
+        const result = await listManagedArchiveFiles(session.token, active.archive.id, 0, 100, active.path);
+        await writeManagedArchiveFolderCache(session.email, active.archive.id, active.path, result.files);
+        const current = screenRef.current;
+        if (requestId === managedViewRequestRef.current && current.name === 'managed-browse' && current.archive.id === active.archive.id && current.path === active.path) {
+          setManagedFiles(result.files);
+          setManagedFilesTotal(result.total);
+          setManagedFilesNextOffset(result.nextOffset);
+          setManagedFilesError(null);
+        }
+      } else {
+        const result = await readManagedArchiveFile(session.token, active.archive.id, active.path);
+        if (!result.truncated) await writeManagedArchiveFileCache(session.email, active.archive.id, { path: active.path, content: result.content, updatedAt: result.fileUpdatedAt });
+        const current = screenRef.current;
+        if (requestId === managedViewRequestRef.current && current.name === 'managed-file' && current.archive.id === active.archive.id && current.path === active.path) {
+          setScreen({ ...current, content: result.content, truncated: result.truncated });
+          setManagedFileError(null);
+        }
+      }
+    } catch (error) {
+      if (requestId !== managedViewRequestRef.current) return;
+      const message = error instanceof Error ? error.message : 'Could not refresh archive contents. [ARCHIVE-502]';
+      const current = screenRef.current;
+      if (active.name === 'managed-browse' && current.name === 'managed-browse' && current.archive.id === active.archive.id) setManagedFilesError(message);
+      else if (active.name === 'managed-file' && current.name === 'managed-file' && current.archive.id === active.archive.id && current.path === active.path) setManagedFileError(message);
     }
-    getGithubToken().then((t) => setConnected(!!t));
   }, []);
+
+  const refresh = useCallback(() => {
+    const catalogRequestId = ++managedCatalogRequestRef.current;
+    listArchives().then(setArchives).catch(() => setArchives([]));
+    getGithubToken().then((t) => setConnected(!!t));
+    getSession()
+      .then(async (session) => {
+        if (!session) {
+          const account = await getStoredAccountEmail();
+          const localArchives = account ? await listManagedArchiveMetadataCache(account) : [];
+          if (catalogRequestId === managedCatalogRequestRef.current) { setManagedArchives(localArchives); setManagedArchiveError(null); }
+          return localArchives;
+        }
+        const cached = readManagedArchiveCache(session.email);
+        if (catalogRequestId === managedCatalogRequestRef.current && cached) setManagedArchives(cached);
+        return listManagedArchives(session.token).then((items) => {
+          if (catalogRequestId === managedCatalogRequestRef.current) {
+            writeManagedArchiveCache(session.email, items);
+            void Promise.all(items.map((archive) => writeManagedArchiveMetadataCache(session.email, archive)));
+          }
+          return items;
+        });
+      })
+      .then((items) => {
+        if (catalogRequestId !== managedCatalogRequestRef.current) return;
+        setManagedArchives(items);
+        setManagedArchiveError(null);
+      })
+      .catch((error) => {
+        if (catalogRequestId !== managedCatalogRequestRef.current) return;
+        setManagedArchiveError(error instanceof Error ? error.message : 'Could not load your private cloud archives.');
+      });
+    void refreshManagedView();
+  }, [refreshManagedView]);
+
+  const confirmDeleteManagedArchive = useCallback((archive: ManagedArchive) => {
+    Alert.alert(
+      'Permanently delete archive?',
+      `“${archive.name}” and its GitHub repository, files, and history will be deleted. This cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete archive',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              if (deletingManagedArchiveId) return;
+              setDeletingManagedArchiveId(archive.id);
+              try {
+                const session = await getSession();
+                if (!session) throw new Error('Sign in again before deleting a private archive. [ARCHIVE-401]');
+                await deleteManagedArchive(session.token, archive.id);
+                const remaining = managedArchives.filter((item) => item.id !== archive.id);
+                setManagedArchives(remaining);
+                writeManagedArchiveCache(session.email, remaining);
+                if ((screenRef.current.name === 'managed-browse' || screenRef.current.name === 'managed-file') && screenRef.current.archive.id === archive.id) {
+                  setScreen({ name: 'archives' });
+                }
+                emitCloudArchivesChanged();
+                setManagedArchiveError(null);
+              } catch (error) {
+                Alert.alert('Could not delete archive', error instanceof Error ? error.message : 'The archive was not removed. Refresh and try again. [ARCHIVE-502]');
+              } finally {
+                setDeletingManagedArchiveId(null);
+              }
+            })();
+          },
+        },
+      ],
+    );
+  }, [deletingManagedArchiveId, managedArchives]);
 
   // Case-insensitive on purpose — matches archives-store's own dedupe check,
   // so a suggested archive already joined under a different letter-casing of
@@ -107,17 +294,43 @@ export function GithubPanel({
   );
 
   useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => subscribeCloudArchivesChanged(refresh), [refresh]);
 
   const loadDir = useCallback(async (archive: Archive, path: string, force = false) => {
-    setBrowseLoading(true);
+    const requestId = ++browseRequestRef.current;
+    let cached: GithubEntry[] | null = null;
+    if (!force) {
+      cached = await getCachedContents(archive.repoFullName, path);
+      if (requestId !== browseRequestRef.current) return;
+      if (cached) {
+        cached.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1));
+        setEntries(cached);
+      }
+    }
+    setBrowseLoading(!cached);
     try {
-      const contents = await listContents(archive.repoFullName, path, force);
+      const account = await getStoredAccountEmail();
+      if (account) {
+        try {
+          const synced = await syncPendingGithubArchive(account, archive.repoFullName);
+          if (synced) emitCloudArchivesChanged();
+        } catch (syncError) {
+          const message = syncError instanceof Error ? syncError.message : String(syncError);
+          if (message.includes('(409)') || message.includes('409')) Alert.alert('Archive edit conflict', 'A remote copy changed while this note was edited offline. Your local version is preserved as pending; reopen the note and compare it before retrying. [ARCHIVE-SYNC-409]');
+          console.warn('[GitHub archive sync] Pending edit retained:', message);
+        }
+      }
+      // Cache first for instant navigation; then revalidate against GitHub so
+      // remote edits become visible without requiring the user to reopen later.
+      const contents = await listContents(archive.repoFullName, path, true);
+      if (requestId !== browseRequestRef.current) return;
       contents.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1));
       setEntries(contents);
+      if (!path) void mirrorGithubArchiveOffline(archive.repoFullName).catch((error) => console.warn('[GitHub archive cache] Background mirror failed:', error));
     } catch (err) {
-      Alert.alert('Could not open folder', err instanceof Error ? err.message : 'Please try again.');
+      if (requestId === browseRequestRef.current && !cached) Alert.alert('Could not open folder', err instanceof Error ? err.message : 'Please try again.');
     } finally {
-      setBrowseLoading(false);
+      if (requestId === browseRequestRef.current) setBrowseLoading(false);
     }
   }, []);
 
@@ -140,15 +353,93 @@ export function GithubPanel({
     }
   }, []);
 
+  const openManagedArchive = useCallback(async (archive: ManagedArchive, path = '') => {
+    const requestId = ++managedViewRequestRef.current;
+    setScreen({ name: 'managed-browse', archive, path });
+    setManagedFiles([]);
+    setManagedFilesNextOffset(null);
+    setManagedFilesTotal(0);
+    setManagedFilesError(null);
+    setManagedFilesBusy(true);
+    try {
+      const session = await getSession();
+      const account = session?.email ?? await getStoredAccountEmail();
+      const cached = account ? await readManagedArchiveFolderCache(account, archive.id, path) : null;
+      if (requestId !== managedViewRequestRef.current) return;
+      if (cached) {
+        setManagedFiles(cached);
+        setManagedFilesTotal(cached.length);
+        setManagedFilesBusy(false);
+      }
+      if (!session) {
+        if (!cached) setManagedFilesError('This folder is not available offline yet. Open it once while connected to download it. [ARCHIVE-OFFLINE-003]');
+        return;
+      }
+      const pending = await listPendingManagedArchiveFiles(session.email, archive.id);
+      for (const file of pending) {
+        const synced = await writeManagedArchiveFile(session.token, archive.id, file.path, file.content, file.updatedAt);
+        await removePendingManagedArchiveFile(session.email, archive.id, file.path, synced.fileUpdatedAt);
+        await writeManagedArchiveFileCache(session.email, archive.id, { path: file.path, content: file.content, updatedAt: synced.fileUpdatedAt });
+      }
+      if (pending.length) emitCloudArchivesChanged();
+      const result = await listManagedArchiveFiles(session.token, archive.id, 0, 100, path);
+      if (requestId !== managedViewRequestRef.current) return;
+      setManagedFiles(result.files);
+      setManagedFilesTotal(result.total);
+      setManagedFilesNextOffset(result.nextOffset);
+      await writeManagedArchiveFolderCache(session.email, archive.id, path, result.files);
+      await writeManagedArchiveMetadataCache(session.email, archive);
+      void mirrorManagedArchiveOffline(session.token, session.email, archive.id).catch((error) => console.warn('[Archive cache] Background sync failed:', error));
+    } catch (error) {
+      if (requestId !== managedViewRequestRef.current) return;
+      setManagedFilesError(error instanceof Error ? error.message : 'Could not list archive files. [ARCHIVE-502]');
+    } finally {
+      if (requestId === managedViewRequestRef.current) setManagedFilesBusy(false);
+    }
+  }, []);
+
+  const loadMoreManagedFiles = useCallback(async () => {
+    if (screen.name !== 'managed-browse' || managedFilesNextOffset == null || managedFilesBusy) return;
+    const requestId = managedViewRequestRef.current;
+    setManagedFilesBusy(true);
+    try {
+      const session = await getSession();
+      if (!session) throw new Error('Sign in again to open your private archive. [ARCHIVE-401]');
+      const result = await listManagedArchiveFiles(session.token, screen.archive.id, managedFilesNextOffset, 100, screen.path);
+      const current = screenRef.current;
+      if (requestId !== managedViewRequestRef.current || current.name !== 'managed-browse' || current.archive.id !== screen.archive.id || current.path !== screen.path) return;
+      setManagedFiles((items) => [...items, ...result.files]);
+      setManagedFilesNextOffset(result.nextOffset);
+      void writeManagedArchiveFolderCache(session.email, screen.archive.id, screen.path, [...managedFiles, ...result.files]);
+    } catch (error) {
+      if (requestId !== managedViewRequestRef.current) return;
+      setManagedFilesError(error instanceof Error ? error.message : 'Could not load the next page. [ARCHIVE-502]');
+    } finally {
+      if (requestId === managedViewRequestRef.current) setManagedFilesBusy(false);
+    }
+  }, [screen, managedFilesNextOffset, managedFilesBusy, managedFiles]);
+
+  const openManagedFile = useCallback(async (archive: ManagedArchive, path: string) => {
+    managedViewRequestRef.current += 1;
+    setManagedFileBusy(true);
+    setManagedFileError(null);
+    try {
+      onOpenFile(archive, path);
+    } catch (error) {
+      setManagedFileError(error instanceof Error ? error.message : 'Could not read this archive file. [ARCHIVE-502]');
+    } finally {
+      setManagedFileBusy(false);
+    }
+  }, [onOpenFile]);
+
   useEffect(() => {
     if (screen.name === 'browse') loadDir(screen.archive, screen.path);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen.name === 'browse' ? screen.archive.id : null, screen.name === 'browse' ? screen.path : null]);
 
-  const historyArchive = screen.name === 'history' ? screen.archive : null;
   useEffect(() => {
-    if (historyArchive) loadHistory(historyArchive);
-  }, [historyArchive, loadHistory]);
+    if (screen.name === 'history') loadHistory(screen.archive);
+  }, [screen.name === 'history' ? screen.archive.id : null, loadHistory]);
 
   const handleAddByUrl = useCallback(async () => {
     const repoFullName = parseRepoFullName(urlInput);
@@ -163,10 +454,22 @@ export function GithubPanel({
         Alert.alert('Could not reach this repo', 'It may be private (connect your GitHub account first) or the name may be wrong.');
         return;
       }
-      await addArchive(repoFullName.split('/')[1], repoFullName);
+      const local = await listArchives();
+      if (!local.some((archive) => archive.repoFullName.toLowerCase() === repoFullName.toLowerCase())) {
+        await addArchive(repoFullName.split('/')[1], repoFullName);
+      }
       setUrlInput('');
       setAddUrlOpen(false);
       refresh();
+      const [session, githubToken] = await Promise.all([getSession(), getGithubToken()]);
+      if (session && githubToken) {
+        try {
+          await linkGithubArchive(session.token, githubToken, repoFullName);
+          refresh();
+        } catch (error) {
+          Alert.alert('Added for browsing', `This repo is in your Archive sheet, but Cloud Agent access was not enabled: ${error instanceof Error ? error.message : 'Gateway link failed. [ARCHIVE-502]'}`);
+        }
+      }
     } catch (err) {
       Alert.alert('Could not add archive', err instanceof Error ? err.message : 'Please try again.');
     } finally {
@@ -202,11 +505,22 @@ export function GithubPanel({
   }, []);
 
   const handleDisconnect = useCallback(() => {
-    Alert.alert('Disconnect GitHub?', 'Archives added by URL stay (they don’t need sign-in). Your own private repos will no longer be reachable.', [
+    Alert.alert('Disconnect GitHub?', 'This removes your selected repositories from Cloud Agent and disconnects GitHub on this device. The repositories themselves are not deleted.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Disconnect', style: 'destructive', onPress: async () => { await disconnectGithub(); setConnected(false); } },
+      { text: 'Disconnect', style: 'destructive', onPress: async () => {
+        try {
+          const session = await getSession();
+          if (!session) throw new Error('Sign in to Expert AI before removing the Cloud Agent GitHub link. [ARCHIVE-401]');
+          await disconnectGithubArchives(session.token);
+          await disconnectGithub();
+          setConnected(false);
+          refresh();
+        } catch (error) {
+          Alert.alert('Could not disconnect GitHub', error instanceof Error ? error.message : 'Retry the disconnect. [ARCHIVE-502]');
+        }
+      } },
     ]);
-  }, []);
+  }, [refresh]);
 
   const loadMyRepos = useCallback(async () => {
     setReposLoading(true);
@@ -225,11 +539,29 @@ export function GithubPanel({
 
   const handlePickRepo = useCallback(async (repo: GithubRepo) => {
     try {
-      await addArchive(repo.name, repo.full_name);
+      const local = await listArchives();
+      if (!local.some((archive) => archive.repoFullName.toLowerCase() === repo.full_name.toLowerCase())) await addArchive(repo.name, repo.full_name);
+      const [session, githubToken] = await Promise.all([getSession(), getGithubToken()]);
+      if (!session || !githubToken) throw new Error('Sign in to Expert AI and GitHub to enable Cloud Agent for this repository. [ARCHIVE-401]');
+      await linkGithubArchive(session.token, githubToken, repo.full_name);
       setScreen({ name: 'archives' });
       refresh();
     } catch (err) {
-      Alert.alert('Could not add archive', err instanceof Error ? err.message : 'Please try again.');
+      Alert.alert('Repository connection incomplete', err instanceof Error ? err.message : 'The repo may be saved for local browsing; retry to enable Cloud Agent. [ARCHIVE-502]');
+      setScreen({ name: 'archives' });
+      refresh();
+    }
+  }, [refresh]);
+
+  const handleEnableCloudForArchive = useCallback(async (archive: Archive) => {
+    try {
+      const [session, githubToken] = await Promise.all([getSession(), getGithubToken()]);
+      if (!session || !githubToken) throw new Error('Connect both your Expert AI and GitHub accounts first. [ARCHIVE-401]');
+      await linkGithubArchive(session.token, githubToken, archive.repoFullName);
+      refresh();
+      Alert.alert('Cloud Agent connected', `${archive.name} is now available to Cloud Agent and in your archive list on this account.`);
+    } catch (error) {
+      Alert.alert('Could not enable Cloud Agent', error instanceof Error ? error.message : 'Retry the connection. [ARCHIVE-502]');
     }
   }, [refresh]);
 
@@ -253,30 +585,51 @@ export function GithubPanel({
   const handleRemoveArchive = useCallback((archive: Archive) => {
     Alert.alert('Remove archive', `Remove "${archive.name}"? The repo itself is untouched.`, [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Remove', style: 'destructive', onPress: async () => {
-        if (Platform.OS !== 'ios') {
-          await removeArchive(archive.id);
-          refresh();
-          return;
-        }
-        try { await removeArchive(archive.id); refresh(); }
-        catch (err) { Alert.alert('Could not remove archive', err instanceof Error ? err.message : 'Please try again.'); }
-      } },
+      { text: 'Remove', style: 'destructive', onPress: async () => { await removeArchive(archive.id); refresh(); } },
     ]);
   }, [refresh]);
 
   const handleCreateItem = useCallback(async () => {
-    if (screen.name !== 'browse' || !newItemPath.trim()) return;
-    const path = screen.path ? `${screen.path}/${newItemPath.trim()}` : newItemPath.trim();
+    if ((screen.name !== 'browse' && screen.name !== 'managed-browse') || !newItemPath.trim()) return;
+    const path = screen.name === 'browse'
+      ? (screen.path ? `${screen.path}/${newItemPath.trim()}` : newItemPath.trim())
+      : screen.name === 'managed-browse' && screen.path
+        ? `${screen.path}/${newItemPath.trim()}`
+        : newItemPath.trim();
     setItemBusy(true);
     try {
-      if (newItemType === 'folder') await createFolder(screen.archive.repoFullName, path, `Create folder ${path} via Expert AI`);
-      else await putFile(screen.archive.repoFullName, path.endsWith('.md') || path.endsWith('.txt') ? path : `${path}.md`, '# New note\n', `Create ${path} via Expert AI`);
-      setNewItemPath(''); setNewItemType(null); await loadDir(screen.archive, screen.path, true);
+      if (screen.name === 'managed-browse') {
+        if (newItemType === 'folder') throw new Error('Managed archives use folders created automatically when a note is saved. [ARCHIVE-400]');
+        const filePath = /\.(md|mdx|markdown|txt)$/i.test(path) ? path : `${path}.md`;
+        const session = await getSession();
+        if (!session) throw new Error('Sign in again before creating a private archive note. [ARCHIVE-401]');
+        await writeManagedArchiveFile(session.token, screen.archive.id, filePath, '# New note\n');
+        emitCloudArchivesChanged();
+        setNewItemPath(''); setNewItemType(null); await openManagedArchive(screen.archive, screen.path);
+      } else {
+        if (newItemType === 'folder') await createFolder(screen.archive.repoFullName, path, `Create folder ${path} via Expert AI`);
+        else await putFile(screen.archive.repoFullName, path.endsWith('.md') || path.endsWith('.txt') ? path : `${path}.md`, '# New note\n', `Create ${path} via Expert AI`);
+        setNewItemPath(''); setNewItemType(null); await loadDir(screen.archive, screen.path, true);
+      }
     } catch (err) {
       Alert.alert('Could not create item', err instanceof Error ? err.message : 'Sign in with GitHub and confirm you have write access.');
     } finally { setItemBusy(false); }
-  }, [loadDir, newItemPath, newItemType, screen]);
+  }, [loadDir, newItemPath, newItemType, openManagedArchive, screen]);
+
+  const handleDeleteManagedFile = useCallback((archive: ManagedArchive, path: string) => {
+    Alert.alert('Delete archive file?', `Delete ${path} from ${archive.name}? This creates a Git history entry and can be restored from repository history.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete file', style: 'destructive', onPress: async () => {
+        try {
+          const session = await getSession();
+          if (!session) throw new Error('Sign in again before deleting a private archive file. [ARCHIVE-401]');
+          await deleteManagedArchiveFile(session.token, archive.id, path);
+          emitCloudArchivesChanged();
+          await openManagedArchive(archive, screenRef.current.name === 'managed-browse' ? screenRef.current.path : '');
+        } catch (error) { Alert.alert('Could not delete file', error instanceof Error ? error.message : 'Refresh the archive and try again. [ARCHIVE-502]'); }
+      } },
+    ]);
+  }, [openManagedArchive]);
 
   const handleDeleteEntry = useCallback((entry: GithubEntry) => {
     if (screen.name !== 'browse') return;
@@ -296,6 +649,21 @@ export function GithubPanel({
   }, [loadDir, screen]);
 
   const handleRenameEntry = useCallback(async () => {
+    if (screen.name === 'managed-browse' && renamePath && renameName.trim()) {
+      const file = managedFiles.find((item) => item.path === renamePath);
+      if (!file?.updatedAt) { Alert.alert('Could not rename file', 'The current file version is unavailable. Refresh the archive before renaming. [ARCHIVE-409]'); return; }
+      const parentPath = renamePath.includes('/') ? `${renamePath.slice(0, renamePath.lastIndexOf('/') + 1)}` : '';
+      const newPath = `${parentPath}${renameName.trim()}`;
+      setItemBusy(true);
+      try {
+        const session = await getSession();
+        if (!session) throw new Error('Sign in again before renaming a private archive file. [ARCHIVE-401]');
+        await renameManagedArchiveFile(session.token, screen.archive.id, renamePath, newPath, file.updatedAt);
+        setRenamePath(null); setRenameName(''); emitCloudArchivesChanged(); await openManagedArchive(screen.archive, screen.path);
+      } catch (error) { Alert.alert('Could not rename file', error instanceof Error ? error.message : 'Refresh the archive and try again. [ARCHIVE-502]'); }
+      finally { setItemBusy(false); }
+      return;
+    }
     if (screen.name !== 'browse' || !renamePath || !renameName.trim()) return;
     const nextPath = screen.path ? `${screen.path}/${renameName.trim()}` : renameName.trim();
     setItemBusy(true);
@@ -317,10 +685,39 @@ export function GithubPanel({
           someone shares with you. Open a file and it becomes editable in the chat itself: type normally to ask
           about it, or ask the AI to edit it for you.
         </Text>
+        {managedArchives.length === 0 ? (
+          <View style={{ backgroundColor: colors.surface, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: colors.border, gap: 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <View style={{ width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.tint, position: 'relative' }}>
+                <Image source={require('@/assets/images/expert-ai-owl-transparent.png')} style={{ width: 40, height: 40 }} resizeMode="contain" accessibilityLabel="Expert AI Agent" />
+                <View style={{ position: 'absolute', right: -3, bottom: -3, width: 20, height: 20, borderRadius: 10, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border }}><Ionicons name="cloud-outline" size={12} color={colors.tint} /></View>
+              </View>
+              <View style={{ flex: 1, gap: 3 }}>
+                <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.text }}>Start your first archive</Text>
+                <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 11, color: colors.tint }}>Expert AI Agent Cloud · private Markdown storage</Text>
+              </View>
+            </View>
+            <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textSecondary, lineHeight: 18 }}>
+              {managedArchiveError
+                ? 'Private Git archive setup is currently unavailable. You can still open Cloud Agent for chat, or pair a computer to work with local files.'
+                : 'Tell Expert AI Agent what you want to remember. It can organize your knowledge into private Markdown archives. You do not need Obsidian or a GitHub account.'}
+            </Text>
+            <Pressable
+              onPress={() => router.push({ pathname: '/agent-chat', params: { runtime: 'cloud', returnTo: 'archive' } })}
+              accessibilityRole="button"
+              accessibilityLabel="Start your first archive with Expert AI Agent Cloud"
+              style={{ minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: colors.tint, paddingHorizontal: 12 }}
+            >
+              <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.onTint }}>{managedArchiveError ? 'Open Expert AI Agent Cloud' : 'Start with Expert AI Agent Cloud'}</Text>
+            </Pressable>
+            <Pressable onPress={() => router.push('/servers?openQr=1')} accessibilityRole="button" accessibilityLabel="Pair a computer with QR code" style={{ alignSelf: 'center', padding: 5 }}>
+              <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 12, color: colors.textSecondary }}>Pair a computer with QR</Text>
+            </Pressable>
+          </View>
+        ) : null}
         <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textTertiary ?? colors.textSecondary, lineHeight: 16 }}>
           Public archives can be read without sign-in. Editing is local until you commit; GitHub only accepts a commit when your account has write access to that repository.
         </Text>
-        {Platform.OS === 'ios' && archivesError ? <Text accessibilityRole="alert" style={{ fontFamily: Fonts.sans, fontSize: 12, color: '#FF3B30' }}>{archivesError}</Text> : null}
 
         {device ? (
           <View style={{ backgroundColor: colors.background, borderRadius: 12, padding: 16, borderWidth: 1, borderColor: colors.border, gap: 10, alignItems: 'center' }}>
@@ -420,14 +817,47 @@ export function GithubPanel({
         ) : null}
 
         <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.4, marginTop: 8 }}>
-          Your archives
+          Cloud Archives
         </Text>
-        {archives.length === 0 ? (
+        <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textSecondary, lineHeight: 15 }}>
+          Private archives are available to Cloud Agent here. Your unlinked GitHub repositories remain below as local archives; disconnecting GitHub never deletes a repository.
+        </Text>
+        {managedArchiveError ? (
+          <Text accessibilityLiveRegion="polite" style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textTertiary ?? colors.textSecondary }}>
+            Cloud archives could not be loaded: {managedArchiveError}
+          </Text>
+        ) : managedArchives.length === 0 ? (
           <Text style={{ fontFamily: Fonts.sans, fontSize: 13, color: colors.textSecondary }}>
-            No archives connected yet.
+            Your Expert AI cloud archives will appear here.
+          </Text>
+        ) : managedArchives.map((archive) => (
+          <View key={archive.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.background, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: colors.border }}>
+            <Ionicons name="cloud-outline" size={18} color={colors.tint} />
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.text }} numberOfLines={1}>{archive.name}</Text>
+              <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textSecondary }} numberOfLines={1}>{archive.repoFullName || archive.subject || 'Private Expert AI archive'}</Text>
+            </View>
+            <Pressable onPress={() => void openManagedArchive(archive)} accessibilityRole="button" accessibilityLabel={`Browse files in ${archive.name}`} style={{ paddingHorizontal: 9, paddingVertical: 7, borderRadius: 8, borderWidth: 1, borderColor: colors.border }}>
+              <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 11, color: colors.text }}>Browse</Text>
+            </Pressable>
+            <Pressable onPress={() => router.push({ pathname: '/agent-chat', params: { runtime: 'cloud', archiveId: archive.id, returnTo: 'archive' } })} accessibilityRole="button" accessibilityLabel={`Open ${archive.name} in Expert AI Agent Cloud`} style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, backgroundColor: colors.tint }}>
+              <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 11, color: colors.onTint }}>Agent</Text>
+            </Pressable>
+            <Pressable onPress={() => confirmDeleteManagedArchive(archive)} disabled={deletingManagedArchiveId === archive.id} accessibilityRole="button" accessibilityLabel={`Delete private archive ${archive.name}`} hitSlop={8} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center', opacity: deletingManagedArchiveId === archive.id ? 0.5 : 1 }}>
+              {deletingManagedArchiveId === archive.id ? <ActivityIndicator size="small" color={colors.textSecondary} /> : <Ionicons name="trash-outline" size={17} color={colors.textSecondary} />}
+            </Pressable>
+          </View>
+        ))}
+
+        <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.4, marginTop: 16 }}>
+          Local Archives
+        </Text>
+        {archives.filter((archive) => !managedArchives.some((cloud) => cloud.repoFullName?.toLowerCase() === archive.repoFullName.toLowerCase())).length === 0 ? (
+          <Text style={{ fontFamily: Fonts.sans, fontSize: 13, color: colors.textSecondary }}>
+            No unlinked GitHub repositories. Connect an account to add one.
           </Text>
         ) : (
-          archives.map((a) => (
+          archives.filter((archive) => !managedArchives.some((cloud) => cloud.repoFullName?.toLowerCase() === archive.repoFullName.toLowerCase())).map((a) => (
             <Pressable
               key={a.id}
               onPress={() => setScreen({ name: 'browse', archive: a, path: '' })}
@@ -438,14 +868,69 @@ export function GithubPanel({
                 <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.text }} numberOfLines={1}>{a.name}</Text>
                 <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textSecondary }} numberOfLines={1}>{a.repoFullName}</Text>
               </View>
-              <Pressable onPress={() => handleRemoveArchive(a)} hitSlop={8}>
+              <Pressable onPress={() => handleRemoveArchive(a)} hitSlop={8} accessibilityRole="button" accessibilityLabel={`Remove ${a.name} from local archives`}>
                 <Ionicons name="close" size={16} color={colors.textSecondary} />
               </Pressable>
+              {connected ? <Pressable onPress={(event) => { event.stopPropagation(); void handleEnableCloudForArchive(a); }} accessibilityRole="button" accessibilityLabel={`Enable Cloud Agent for ${a.name}`} style={{ paddingHorizontal: 8, paddingVertical: 6, borderRadius: 8, backgroundColor: colors.tint }}><Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 10, color: colors.onTint }}>Enable Agent</Text></Pressable> : null}
               <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
             </Pressable>
           ))
         )}
       </ScrollView>
+    );
+  }
+
+  if (screen.name === 'managed-browse') {
+    return (
+      <View style={{ flex: 1 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+          <Pressable onPress={() => {
+            if (!screen.path) { setScreen({ name: 'archives' }); return; }
+            const parentPath = screen.path.includes('/') ? screen.path.slice(0, screen.path.lastIndexOf('/')) : '';
+            void openManagedArchive(screen.archive, parentPath);
+          }} accessibilityRole="button" accessibilityLabel={screen.path ? `Back from folder ${screen.path}` : 'Back to archives'} style={{ padding: 5 }}><Ionicons name="chevron-back" size={18} color={colors.textSecondary} /></Pressable>
+          <View style={{ flex: 1 }}><Text numberOfLines={1} style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.text }}>{screen.archive.name}</Text><Text numberOfLines={1} style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textSecondary }}>{screen.path || 'Root folder'} · {managedFilesTotal} items</Text></View>
+          <Pressable onPress={() => { setNewItemType('file'); setNewItemPath(''); }} accessibilityRole="button" accessibilityLabel="Create note in private archive" style={{ padding: 7 }}><Ionicons name="add-circle-outline" size={21} color={colors.tint} /></Pressable>
+          <Pressable onPress={() => router.push({ pathname: '/agent-chat', params: { runtime: 'cloud', archiveId: screen.archive.id, returnTo: 'archive' } })} style={{ paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, backgroundColor: colors.tint }}><Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 11, color: colors.onTint }}>Open agent</Text></Pressable>
+        </View>
+        {!!managedFilesError && <Text accessibilityLiveRegion="polite" style={{ padding: 12, color: colors.textTertiary ?? colors.textSecondary, fontFamily: Fonts.sans, fontSize: 12 }}>{managedFilesError}</Text>}
+        <ScrollView contentContainerStyle={{ padding: 12, gap: 6 }}>
+          {newItemType === 'file' ? <View style={{ flexDirection: 'row', gap: 7, padding: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 10 }}><TextInput value={newItemPath} onChangeText={setNewItemPath} autoCapitalize="none" placeholder={screen.path ? 'Note name.md' : 'Folder/name.md'} placeholderTextColor={colors.textTertiary} style={{ flex: 1, color: colors.text, fontFamily: Fonts.sans, fontSize: 12, paddingHorizontal: 8 }} /><Pressable onPress={() => void handleCreateItem()} disabled={itemBusy || !newItemPath.trim()} style={{ paddingHorizontal: 11, justifyContent: 'center', borderRadius: 7, backgroundColor: colors.tint, opacity: newItemPath.trim() ? 1 : 0.5 }}><Text style={{ color: colors.onTint, fontFamily: Fonts.sansSemiBold, fontSize: 11 }}>{itemBusy ? 'Creating…' : 'Create'}</Text></Pressable><Pressable onPress={() => { setNewItemType(null); setNewItemPath(''); }} style={{ justifyContent: 'center', paddingHorizontal: 5 }}><Ionicons name="close" size={17} color={colors.textSecondary} /></Pressable></View> : null}
+          {managedFilesBusy && managedFiles.length === 0 ? <ActivityIndicator color={colors.tint} style={{ marginTop: 24 }} /> : null}
+          {!managedFilesBusy && !managedFilesError && managedFiles.length === 0 ? <Text style={{ padding: 14, color: colors.textSecondary, fontFamily: Fonts.sans }}>No Markdown or text files yet. Ask Expert AI Agent to create your starter notes.</Text> : null}
+          {managedFiles.map((entry) => {
+            const isDirectory = entry.entryType === 'directory';
+            const name = entry.path.split('/').pop() || entry.path;
+            return <Pressable key={`${entry.entryType || 'file'}:${entry.path}`} onPress={() => isDirectory ? void openManagedArchive(screen.archive, entry.path) : void openManagedFile(screen.archive, entry.path)} accessibilityRole="button" accessibilityLabel={isDirectory ? `Open folder ${name}` : `Open file ${entry.path}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, borderWidth: 1, borderRadius: 10, borderColor: colors.border, backgroundColor: colors.background }}>
+              <Ionicons name={isDirectory ? 'folder-outline' : 'document-text-outline'} size={17} color={colors.tint} />
+              <View style={{ flex: 1 }}><Text numberOfLines={1} style={{ fontFamily: Fonts.sansMedium, fontSize: 13, color: colors.text }}>{name}</Text><Text numberOfLines={1} style={{ fontFamily: Fonts.sans, fontSize: 10, color: colors.textSecondary }}>{isDirectory ? 'Folder' : entry.path}</Text></View>
+              {isDirectory ? <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} /> : <>
+                <Text style={{ fontFamily: Fonts.sans, fontSize: 10, color: colors.textSecondary }}>{Math.max(1, Math.ceil(entry.size / 1024))} KB</Text>
+                <Pressable onPress={(event) => { event.stopPropagation(); setRenamePath(entry.path); setRenameName(name); }} accessibilityRole="button" accessibilityLabel={`Rename ${entry.path}`} hitSlop={5}><Ionicons name="pencil-outline" size={15} color={colors.textSecondary} /></Pressable>
+                <Pressable onPress={(event) => { event.stopPropagation(); handleDeleteManagedFile(screen.archive, entry.path); }} accessibilityRole="button" accessibilityLabel={`Delete ${entry.path}`} hitSlop={5}><Ionicons name="trash-outline" size={15} color={colors.textSecondary} /></Pressable>
+              </>}
+            </Pressable>;
+          })}
+          {screen.name === 'managed-browse' && renamePath ? <View style={{ marginTop: 4, padding: 10, gap: 7, borderWidth: 1, borderColor: colors.border, borderRadius: 10, backgroundColor: colors.background }}><Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.text }}>Rename file</Text><TextInput value={renameName} onChangeText={setRenameName} autoCapitalize="none" style={{ color: colors.text, borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 9, paddingVertical: 7, fontFamily: Fonts.sans, fontSize: 12 }} /><View style={{ flexDirection: 'row', gap: 8 }}><Pressable onPress={() => setRenamePath(null)} style={{ flex: 1, alignItems: 'center', paddingVertical: 7, borderWidth: 1, borderColor: colors.border, borderRadius: 8 }}><Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 11, color: colors.text }}>Cancel</Text></Pressable><Pressable onPress={() => void handleRenameEntry()} disabled={itemBusy || !renameName.trim()} style={{ flex: 1, alignItems: 'center', paddingVertical: 7, borderRadius: 8, backgroundColor: colors.tint, opacity: renameName.trim() ? 1 : 0.5 }}><Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 11, color: colors.onTint }}>{itemBusy ? 'Saving…' : 'Rename'}</Text></Pressable></View></View> : null}
+          {managedFilesNextOffset != null ? <Pressable onPress={() => void loadMoreManagedFiles()} disabled={managedFilesBusy} style={{ minHeight: 42, alignItems: 'center', justifyContent: 'center' }}>{managedFilesBusy ? <ActivityIndicator color={colors.tint} /> : <Text style={{ color: colors.tint, fontFamily: Fonts.sansSemiBold }}>Load more files</Text>}</Pressable> : null}
+          {!!managedFileError && <Text accessibilityLiveRegion="polite" style={{ color: colors.textTertiary ?? colors.textSecondary, fontFamily: Fonts.sans, fontSize: 12 }}>{managedFileError}</Text>}
+          {managedFileBusy ? <ActivityIndicator color={colors.tint} /> : null}
+        </ScrollView>
+      </View>
+    );
+  }
+
+  if (screen.name === 'managed-file') {
+    return (
+      <View style={{ flex: 1 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+          <Pressable onPress={() => { const parentPath = screen.path.includes('/') ? screen.path.slice(0, screen.path.lastIndexOf('/')) : ''; void openManagedArchive(screen.archive, parentPath); }} accessibilityRole="button" accessibilityLabel={`Back to ${screen.archive.name} files`} style={{ padding: 5 }}><Ionicons name="chevron-back" size={18} color={colors.textSecondary} /></Pressable>
+          <View style={{ flex: 1 }}><Text numberOfLines={1} style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.text }}>{screen.path.split('/').pop()}</Text><Text numberOfLines={1} style={{ fontFamily: Fonts.sans, fontSize: 10, color: colors.textSecondary }}>{screen.archive.name} · {screen.path}</Text></View>
+          <Pressable onPress={() => router.push({ pathname: '/agent-chat', params: { runtime: 'cloud', archiveId: screen.archive.id, returnTo: 'archive' } })} style={{ paddingHorizontal: 9, paddingVertical: 7, borderRadius: 8, backgroundColor: colors.tint }}><Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 11, color: colors.onTint }}>Ask agent</Text></Pressable>
+        </View>
+        {screen.truncated ? <Text style={{ padding: 10, color: colors.textSecondary, fontFamily: Fonts.sans, fontSize: 11 }}>Showing the first 240,000 characters. Ask Agent Cloud to search or read a specific section.</Text> : null}
+        <ScrollView contentContainerStyle={{ padding: 14 }}><Text selectable style={{ color: colors.text, fontFamily: Fonts.mono ?? Fonts.sans, fontSize: 13, lineHeight: 20 }}>{screen.content}</Text></ScrollView>
+      </View>
     );
   }
 
