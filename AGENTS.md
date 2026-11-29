@@ -1,5 +1,17 @@
 # Expert AI Architecture (AGENTS.md)
 
+## iOS Build 13 repair — 30 November 2026
+
+- Build 13 is based on the actual uploaded Build 12 source: `ssv-asia/localtest-temporary`, branch `codex/ios-cloud-agent-build-12`, remote tip `c22475a`. Do not build from the unrelated Windows branch `codex/agent-mode-stability-20261127` (`1.5.10`/13); it is not the App Store source.
+- App Store marketing version stays `1.5.5`; build number is incremented to `13`. Bundle ID remains `com.ssvasia.expertai`; share extension remains `com.ssvasia.expertai.share-extension`.
+- `corepack yarn expo config --type public --json` reports `ios.deploymentTarget: 16.0`; this includes iOS 17 in the declared supported range. The signed Build 13 workflow uses the documented `xcode-27` runner. Static/config/build compatibility does not equal a device pass on iOS 17 or iOS 27.
+- Help Center root cause in Build 12: it opened a second React Native `Modal` on top of the account `Modal`. The previously fixed iOS implementation had been left out of the Build 12 source branch. On iOS this stacked presentation made the Help Center path unreliable/unresponsive. Build 13 renders Help Center inside the existing account sheet and keeps Delete Account directly available there; only non-iOS continues using the separate modal. The entry and delete actions have stable accessibility labels/test IDs.
+- Calendar root cause: the uploaded source still rendered `alarm-outline` and called `openPlanner('scheduled')`, despite the requested calendar-first behavior. Build 13 now uses `calendar-outline`, opens `Daily Notes` (`openPlanner('notes')`) first, preserves the Scheduled Tasks selector, updates onboarding copy, and gives the control a stable test ID.
+- Validation completed before signing: `corepack yarn tsc --noEmit` passed; `corepack yarn lint` exited 0 with 0 errors and 20 existing warnings. Targeted `git diff --check` passed. This is source-level validation; physical iOS 17/27 device behavior must not be claimed without device testing.
+- Proven distribution workflow: dispatch `.github/workflows/ios-app-store-signed.yml` on the Build 13 branch using the `xcode-27` runner; verify signing/artifact checks; then dispatch `.github/workflows/ios-app-store-upload.yml` with the signed workflow run ID. The upload action only uploads to App Store Connect; it does not cancel or replace an existing review submission. Keep Build 12's submission intact until Build 13 is processed and App Store Connect permits replacement.
+- Apple status distinction: `Waiting for Review` means Apple has received the submission but has not begun review. A Help Center defect cannot itself explain queue wait time, though an inaccessible support/account-deletion path could contribute to an App Completeness rejection after review begins. Do not cancel another submission merely to try to shorten the queue.
+- Product release evidence belongs in `EXPERT-AI-RELEASE-CHANGELOG.md`; root `CHANGELOG.md` is inherited Pico history.
+
 ## Project overview
 
 Expert AI is a cross-platform (iOS, Android, Web) client for the pi coding agent.

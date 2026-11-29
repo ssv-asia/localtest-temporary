@@ -28,6 +28,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Linking from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
+import { openExternalUrl } from '@/lib/open-external-url';
 import { useMarkdown } from 'react-native-marked';
 
 import { Colors, Fonts } from '@/constants/theme';
@@ -1649,6 +1650,7 @@ export default function SimpleChatScreen() {
   }, [reconcileDurableJobs, session?.token, router]);
   const [modelId, setModelId] = useState(DEFAULT_MODEL_ID);
   const [accountOpen, setAccountOpen] = useState(false);
+  const accountScrollRef = useRef<ScrollView | null>(null);
   const [webAccountTab, setWebAccountTab] = useState<'balance' | 'plan' | 'history'>('balance');
   const [webPaymentHistory, setWebPaymentHistory] = useState<any[]>([]);
   const [webHistoryLoading, setWebHistoryLoading] = useState(false);
@@ -6684,13 +6686,14 @@ export default function SimpleChatScreen() {
             as tabs — a due-task dot and the notes streak both surface here. */}
         <Pressable
           onLayout={(event) => registerOnboardingChild('planner', 'toolbar', event.nativeEvent.layout)}
-          onPress={() => openPlanner('scheduled')}
+          onPress={() => openPlanner('notes')}
           hitSlop={8}
           accessibilityRole="button"
-          accessibilityLabel={hasDueScheduledTask ? 'Daily notes and scheduled tasks, task due' : 'Daily notes and scheduled tasks'}
+          accessibilityLabel={hasDueScheduledTask ? 'Daily notes, task due; switch to Scheduled Tasks from the selector' : 'Daily notes; switch to Scheduled Tasks from the selector'}
+          testID="planner-calendar"
           style={({ pressed }) => [styles.iconButton, { opacity: pressed ? 0.6 : 1 }]}
         >
-          <Ionicons name="alarm-outline" size={22} color={colors.text} />
+          <Ionicons name="calendar-outline" size={22} color={colors.text} />
           {hasDueScheduledTask && <View style={styles.dueDot} />}
         </Pressable>
         <Pressable
@@ -7252,12 +7255,59 @@ export default function SimpleChatScreen() {
       </Modal>
 
       {/* Account sheet */}
-      <Modal visible={accountOpen} transparent animationType="slide" onRequestClose={() => setAccountOpen(false)}>
+      <Modal visible={accountOpen} transparent animationType="slide" onRequestClose={() => { setHelpCenterOpen(false); setAccountOpen(false); }}>
         <View style={styles.overlay}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close account" style={StyleSheet.absoluteFillObject} onPress={() => setAccountOpen(false)} />
+          <Pressable accessibilityRole="button" accessibilityLabel="Close account" style={StyleSheet.absoluteFillObject} onPress={() => { setHelpCenterOpen(false); setAccountOpen(false); }} />
           <View style={[styles.sheet, { backgroundColor: colors.sheetBackground, maxHeight: '92%' }]}>
             <View style={[styles.sheetHandle, { backgroundColor: colors.sheetHandle }]} />
+            {/* iOS presents one native Modal at a time reliably. Keep Help Center
+                inside this account sheet instead of stacking another Modal above it. */}
+            {Platform.OS === 'ios' && helpCenterOpen ? (
+              <ScrollView
+                style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={{ paddingBottom: 28 }}
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Back to account"
+                  onPress={() => { setHelpCenterOpen(false); accountScrollRef.current?.scrollTo({ y: 0, animated: false }); }}
+                  style={{ alignSelf: 'flex-start', paddingVertical: 8, paddingRight: 16, marginBottom: 8 }}
+                >
+                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.accent }}>‹ Account</Text>
+                </Pressable>
+                <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 20, color: colors.text, marginBottom: 4 }}>Help Center</Text>
+                <Text style={{ fontFamily: Fonts.sans, fontSize: 13, lineHeight: 19, color: colors.textSecondary, marginBottom: 12 }}>
+                  Policies, support, and account controls.
+                </Text>
+                <Pressable accessibilityRole="link" accessibilityLabel="Open Privacy Policy" onPress={() => void openExternalUrl('https://ssv.asia/privacy-policy/', 'Privacy Policy')} style={[styles.modelRow, { marginTop: 4, flexDirection: 'column', alignItems: 'flex-start' }]}>
+                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.text }}>Privacy Policy</Text>
+                  <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary, marginTop: 2 }}>How Expert AI handles data</Text>
+                </Pressable>
+                <Pressable accessibilityRole="link" accessibilityLabel="Open Terms and Conditions" onPress={() => void openExternalUrl('https://ssv.asia/terms-and-conditions/', 'Terms & Conditions')} style={[styles.modelRow, { marginTop: 8, flexDirection: 'column', alignItems: 'flex-start' }]}>
+                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.text }}>Terms & Conditions</Text>
+                  <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary, marginTop: 2 }}>Terms for using Expert AI</Text>
+                </Pressable>
+                <Pressable accessibilityRole="link" accessibilityLabel="Contact Expert AI Support" onPress={() => void openExternalUrl('mailto:mail@ssv.asia?subject=Expert%20AI%20Support', 'Support email')} style={[styles.modelRow, { marginTop: 8, flexDirection: 'column', alignItems: 'flex-start' }]}>
+                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.text }}>Contact Support</Text>
+                  <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary, marginTop: 2 }}>mail@ssv.asia</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" onPress={handleAiModelDataPolicy} style={[styles.modelRow, { marginTop: 8, flexDirection: 'column', alignItems: 'flex-start' }]}>
+                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.text }}>AI Model & Data Policy</Text>
+                  <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary, marginTop: 2 }}>How prompts are sent to AI services</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" onPress={handleClearLocalData} style={[styles.modelRow, { marginTop: 8, flexDirection: 'column', alignItems: 'flex-start' }]}>
+                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.text }}>Clear Chat History & Theme</Text>
+                  <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary, marginTop: 2 }}>Removes chat history and resets the theme. Notes, tasks, archives, and paired computers stay on this device.</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel="Delete Expert AI account" testID="help-center-delete-account" onPress={handleDeleteAccountFromHelp} style={[styles.modelRow, { marginTop: 8, flexDirection: 'column', alignItems: 'flex-start' }]}>
+                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.errorColor }}>Delete Account</Text>
+                  <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary, marginTop: 2 }}>Delete your Expert AI server account. Local notes, tasks, archives, and paired computers remain.</Text>
+                </Pressable>
+              </ScrollView>
+            ) : (
             <ScrollView
+              ref={accountScrollRef}
               style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
@@ -7352,7 +7402,8 @@ export default function SimpleChatScreen() {
             </Text>
             <Pressable
               onPress={() => Linking.openURL('https://ssv.asia/dashboard')}
-              accessibilityRole="link"
+                  accessibilityRole="link"
+                  accessibilityLabel="Open Expert AI website for privacy policy, terms, and support"
               style={{ alignSelf: 'flex-start', marginTop: 10, paddingVertical: 6 }}
             >
               <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.accent }}>
@@ -7572,7 +7623,13 @@ export default function SimpleChatScreen() {
               support and we&apos;ll be happy to sort it out for you.
             </Text>
             <Pressable
-              onPress={() => setHelpCenterOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Open Help Center"
+              testID="account-help-center"
+              onPress={() => {
+                setHelpCenterOpen(true);
+                accountScrollRef.current?.scrollTo({ y: 0, animated: false });
+              }}
               style={[styles.modelRow, { justifyContent: 'center', marginTop: 8 }]}
             >
               <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.text }}>
@@ -7624,6 +7681,7 @@ export default function SimpleChatScreen() {
             ) : null}
             </> : null}
             </ScrollView>
+            )}
           </View>
         </View>
       </Modal>
@@ -8304,7 +8362,7 @@ export default function SimpleChatScreen() {
       {/* Help Center sheet — folds the web help link, AI model/data policy, and the two
           data-control actions (clear local data, delete account) into one place, opened
           from the account sheet's "Help Center" button. */}
-      <Modal visible={helpCenterOpen} transparent animationType="fade" onRequestClose={() => setHelpCenterOpen(false)}>
+      <Modal visible={Platform.OS !== 'ios' && helpCenterOpen} transparent animationType="fade" onRequestClose={() => setHelpCenterOpen(false)}>
         <Pressable
           style={[styles.overlay, { justifyContent: 'center', paddingHorizontal: 20 }]}
           onPress={() => setHelpCenterOpen(false)}
@@ -8317,7 +8375,7 @@ export default function SimpleChatScreen() {
               Help Center
             </Text>
             <Pressable
-              onPress={() => Linking.openURL('https://ssv.asia/')}
+              onPress={() => void openExternalUrl('https://ssv.asia/', 'Help Center')}
               style={[styles.modelRow, { marginTop: 4, flexDirection: 'column', alignItems: 'flex-start' }]}
             >
               <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.text }}>

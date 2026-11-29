@@ -1,5 +1,13 @@
 # Expert AI iOS / APK parity handoff
 
+## Build 13 — Help Center and planner repair — 30 November 2026
+
+- Base is the exact App Store Build 12 branch/source (`codex/ios-cloud-agent-build-12`, remote tip `c22475a`), not the separate Windows development branch. App marketing version stays `1.5.5`; build number is `13`.
+- Build 12 omitted the already-fixed Help Center navigation commit. Its account sheet opened Help Center using a second native `Modal` while the account `Modal` was still presented. Build 13 switches Help Center into the existing account sheet on iOS, preventing stacked modal presentation and keeping account deletion reachable. External site opening is guarded and surfaces a useful error.
+- Build 12 also retained the alarm icon and opened the planner at `scheduled`. Build 13 changes the toolbar to a calendar and opens Daily Notes first; Scheduled Tasks remains selectable from the existing pill.
+- Source checks: TypeScript passed; lint exited 0 with zero errors (20 warnings); targeted whitespace check passed. Build/upload status is recorded in the release changelog after workflow completion. No physical iOS 17 or iOS 27 device pass is claimed.
+- Compatibility gate: the release workflow’s `xcode-27` signing step generates the native project and validates production bundle/extension IDs, scene lifecycle, production APNs, Apple Sign In, app groups, and associated domain. This is packaging validation, not proof of runtime on every OS release. Install the processed TestFlight build on the oldest supported OS available (including the user’s iOS 17 device) and a current iOS 27 device before public release if both are available.
+
 ## Current iOS release candidate — 20 November 2026
 
 This section supersedes older pending-status notes below. The active iOS
