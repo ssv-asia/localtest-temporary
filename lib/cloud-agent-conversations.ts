@@ -9,6 +9,7 @@ export interface CloudAgentMessage {
   jobId?: string;
   /** Unique Gateway idempotency segment for a particular regeneration attempt. */
   attemptId?: string;
+  iosArchiveCheckIn?: boolean;
   startedAt?: number;
   turnDurationMs?: number;
   status?: 'running' | 'completed' | 'failed' | 'cancelled';

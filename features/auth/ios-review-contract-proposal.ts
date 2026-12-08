@@ -25,11 +25,13 @@ export function decodeReviewCapabilities(json: unknown) {
     fullIosConsent: value.supportsFullIosAiConsent === true,
     pairedIosConsent: value.supportsPairedIosAiConsent === true,
     iosSessionUpgrade: value.supportsIosAiSessionUpgrade === true,
+    cloudArchiveCheckIn: value.supportsIosCloudArchiveCheckIn === true,
   };
 }
 
 export type ProposedConsentReceipt = {
   policyVersion: string; accepted: boolean; categories: string[];
+  cloudArchiveCheckIn?: boolean;
   recipients: Array<{ name: string; purpose: string }>; policyUrl: string;
 };
 export function decodeConsentReceipt(json: unknown, expectedVersion: string): ProposedConsentReceipt | null {

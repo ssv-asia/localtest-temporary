@@ -8747,6 +8747,8 @@ export default function SimpleChatScreen() {
         isDark={isDark} receipt={verifiedIosConsent.state?.receipt ?? null}
         busy={verifiedIosConsent.state?.busy ?? Boolean(token)}
         error={!token ? 'Sign in first to manage AI data sharing.' : verifiedIosConsent.state?.error ?? null}
+        cloudCheckIn={verifiedIosConsent.cloudCheckIn}
+        onCloudCheckIn={(enabled) => { void verifiedIosConsent.toggleCloudCheckIn(enabled); }}
         onAccept={() => { void verifiedIosConsent.decide('accept'); }}
         onWithdraw={() => { void verifiedIosConsent.decide('withdraw'); }}
         onRetry={() => { void verifiedIosConsent.load(); }} onClose={closeAiDisclosure}

@@ -69,10 +69,10 @@ export function createStagedIosReviewClient(gatewayBase: string, transport: Tran
         throw error;
       }
     },
-    async readConsent(accountToken: string, signal?: AbortSignal, paired = false) {
+    async readConsent(accountToken: string, signal?: AbortSignal, paired = false, cloudCheckIn = false) {
       const cap = await capabilities(accountToken, signal);
-      if (!cap.fullIosConsent || !cap.consentVersion || (paired && !cap.pairedIosConsent)) return fail('unsupported');
-      return consentReceipt(accountToken, cap.consentVersion, signal);
+      if (!cap.fullIosConsent || !cap.consentVersion || (paired && !cap.pairedIosConsent) || (cloudCheckIn && !cap.cloudArchiveCheckIn)) return fail('unsupported');
+      return {...await consentReceipt(accountToken, cap.consentVersion, signal), cloudArchiveCheckIn: cap.cloudArchiveCheckIn};
     },
     async decideConsent(accountToken: string, shownPolicyVersion: string, decision: 'accept' | 'withdraw', signal?: AbortSignal) {
       if (decision !== 'accept' && decision !== 'withdraw') return fail('unsupported');
@@ -83,7 +83,7 @@ export function createStagedIosReviewClient(gatewayBase: string, transport: Tran
       if (httpStatus !== 200 && httpStatus !== 204) return fail('invalid_receipt');
       const receipt = await consentReceipt(accountToken, shownPolicyVersion, signal);
       if (receipt.accepted !== (decision === 'accept')) return fail('invalid_receipt');
-      return receipt;
+      return {...receipt, cloudArchiveCheckIn: cap.cloudArchiveCheckIn};
     },
     async beginDeletionVerification(accountToken: string, signal?: AbortSignal) {
       const cap = await capabilities(accountToken, signal);

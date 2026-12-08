@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import { getActiveToken, getSession, IosAiSessionUpgradeError, isIosAiScopedToken, rotateIosAiSession } from '@/lib/auth';
 import { GATEWAY_BASE_URL } from '@/lib/gateway-client';
 import { createStagedIosReviewClient, IosReviewContractError } from './ios-review-transport-staged';
+import { iosCloudCheckInEnabled, saveIosCloudCheckIn } from '@/features/agent/ios-cloud-check-in';
 import type { ProposedConsentReceipt } from './ios-review-contract-proposal';
 
 const gateway = createStagedIosReviewClient(GATEWAY_BASE_URL, (url, options) => fetch(url, options));
@@ -10,7 +11,7 @@ const gateway = createStagedIosReviewClient(GATEWAY_BASE_URL, (url, options) => 
 // Check actual Agent dispatches, including retry/continue, without sending
 // prompts or attachments to the consent endpoints. Paired destinations must
 // be explicitly attested as well; general Cloud permission is not enough.
-export async function requireVerifiedIosAgentConsent(paired = false) {
+export async function requireVerifiedIosAgentConsent(paired = false, cloudCheckIn = false) {
   if (Platform.OS !== 'ios') return;
   const op = new AbortController();
   const timer = setTimeout(() => op.abort(), 9000);
@@ -18,7 +19,7 @@ export async function requireVerifiedIosAgentConsent(paired = false) {
     : 'Review AI data sharing in Simple Chat before sending. Nothing was sent.';
   try {
     const token = getActiveToken(await getSession());
-    if (!isIosAiScopedToken(token) || !(await gateway.readConsent(token, op.signal, paired)).accepted ||
+    if (!isIosAiScopedToken(token) || !(await gateway.readConsent(token, op.signal, paired, cloudCheckIn)).accepted ||
       getActiveToken(await getSession()) !== token) throw new Error(message);
   } catch { throw new Error(message); }
   finally { clearTimeout(timer); }
@@ -33,6 +34,7 @@ const fromError = (error: unknown) => needsSignIn(error)
 
 export function useVerifiedIosConsent(token: string | undefined, visible: boolean, close: () => void) {
   const [state, setState] = useState<ViewState | null>(null);
+  const [cloudCheckIn, setCloudCheckIn] = useState(false);
   const [ack, setAck] = useState<{ token: string; accepted: boolean } | null>(null);
   const operation = useRef<AbortController | null>(null);
   const currentToken = useRef(token);
@@ -67,7 +69,11 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
         return;
       }
       const receipt = await gateway.readConsent(token, op.signal);
-      if (getActiveToken(await getSession()) === token) apply(op, token, receipt);
+      const configured = receipt.cloudArchiveCheckIn && current?.email ? await iosCloudCheckInEnabled(current.email).catch(() => false) : false;
+      if (getActiveToken(await getSession()) === token && operation.current === op && currentToken.current === token) {
+        setCloudCheckIn(configured);
+        apply(op, token, receipt);
+      }
     }
     catch (error) {
       if (operation.current === op && currentToken.current === token) {
@@ -91,9 +97,13 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
     setState({token, receipt, busy: true, error: null});
     const timer = setTimeout(() => op.abort(), 12000);
     try {
-      if (getActiveToken(await getSession()) !== token) throw new IosAiSessionUpgradeError('session_changed');
+      const current = await getSession();
+      if (getActiveToken(current) !== token) throw new IosAiSessionUpgradeError('session_changed');
       const next = await gateway.decideConsent(token, receipt.policyVersion, decision, op.signal);
       if (getActiveToken(await getSession()) !== token) throw new IosAiSessionUpgradeError('session_changed');
+      if (current?.email && (decision === 'withdraw' || next.cloudArchiveCheckIn)) {
+        await saveIosCloudCheckIn(current.email, decision === 'accept' && cloudCheckIn).catch(() => setCloudCheckIn(false));
+      }
       apply(op, token, next);
       if (operation.current === op && currentToken.current === token) close();
     } catch (error) {
@@ -101,8 +111,20 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
         setState({token, receipt: null, busy: false, error: fromError(error)});
       }
     } finally { clearTimeout(timer); if (operation.current === op) operation.current = null; }
-  }, [state, token, apply, close]);
+  }, [state, token, apply, close, cloudCheckIn]);
+  const toggleCloudCheckIn = useCallback(async (enabled: boolean) => {
+    if (Platform.OS !== 'ios' || !token || state?.token !== token || !state.receipt?.cloudArchiveCheckIn || operation.current) return;
+    if (!state.receipt.accepted) { setCloudCheckIn(enabled); return; }
+    const session = await getSession();
+    if (!session || session.token !== token || currentToken.current !== token) return;
+    try {
+      await saveIosCloudCheckIn(session.email, enabled);
+      if (currentToken.current === token) setCloudCheckIn(enabled);
+    } catch {
+      setState(previous => previous?.token === token ? {...previous,error:'Could not save automatic Cloud check-ins.'} : previous);
+    }
+  }, [state, token]);
 
   return { accepted: Boolean(token && isIosAiScopedToken(token) && ack?.token === token && ack.accepted),
-    state: token && state?.token === token ? state : null, load, decide, reset };
+    state: token && state?.token === token ? state : null, load, decide, reset, cloudCheckIn, toggleCloudCheckIn };
 }

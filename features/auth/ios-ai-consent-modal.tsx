@@ -1,12 +1,12 @@
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { Colors, Fonts } from '@/constants/theme';
 import type { ProposedConsentReceipt } from './ios-review-contract-proposal';
 import { openExternalUrl } from '@/lib/open-external-url';
 
 type Props = { visible: boolean; isDark: boolean; receipt: ProposedConsentReceipt | null; busy: boolean;
-  error: string | null; onAccept: () => void; onWithdraw: () => void; onRetry: () => void; onClose: () => void; onReauthenticate?: () => void; onDismiss?: () => void };
+  error: string | null; cloudCheckIn: boolean; onCloudCheckIn: (enabled: boolean) => void; onAccept: () => void; onWithdraw: () => void; onRetry: () => void; onClose: () => void; onReauthenticate?: () => void; onDismiss?: () => void };
 
-export function IosAiConsentModal({ visible, isDark, receipt, busy, error,
+export function IosAiConsentModal({ visible, isDark, receipt, busy, error, cloudCheckIn, onCloudCheckIn,
   onAccept, onWithdraw, onRetry, onClose, onReauthenticate, onDismiss }: Props) {
   const colors = Colors[isDark ? 'dark' : 'light'];
   const action = (label: string, handler: () => void, disabled = busy) => (
@@ -36,6 +36,14 @@ export function IosAiConsentModal({ visible, isDark, receipt, busy, error,
               <Pressable accessibilityRole="link" style={styles.action} onPress={() => void openExternalUrl(receipt.policyUrl, 'Privacy Policy')}>
                 <Text style={{ color: colors.text, textDecorationLine: 'underline' }}>Privacy Policy</Text>
               </Pressable>
+              {receipt.cloudArchiveCheckIn ? <View style={styles.checkIn}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: colors.text, fontWeight: '600' }}>Automatic Cloud check-ins</Text>
+                  <Text style={{ color: colors.text }}>When you open Agent Cloud, it can read linked archive names and file lists to suggest a next step. It runs an AI turn and can count toward plan usage.</Text>
+                </View>
+                <Switch accessibilityLabel="Automatic Cloud check-ins" disabled={busy}
+                  value={cloudCheckIn} onValueChange={onCloudCheckIn} />
+              </View> : null}
               {receipt.accepted ? action('Withdraw permission', onWithdraw) : action('Allow AI data sharing', onAccept)}
             </> : error ? (onReauthenticate ? action('Sign in again', onReauthenticate) : action('Try again', onRetry)) : null}
             {action(receipt?.accepted ? 'Done' : 'Not now', onClose)}
@@ -50,6 +58,7 @@ const styles = StyleSheet.create({
   card: { alignSelf: 'center', width: '100%', maxWidth: 520, maxHeight: '85%', borderRadius: 16 },
   content: { padding: 18, gap: 12 },
   title: { fontFamily: Fonts.sansSemiBold, fontSize: 19 },
+  checkIn: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   action: { minHeight: 44, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12, paddingVertical: 6, justifyContent: 'center' },
 });
