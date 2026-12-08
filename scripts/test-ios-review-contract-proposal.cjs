@@ -27,6 +27,18 @@ assert.equal(decodeDeletionStatus(200, {...op,state:'completed'}, 'operation-2')
 assert.equal(decodeDeletionStatus(200, {...op,state:'needs_attention'}, 'operation-1').state, 'needs_attention');
 assert.equal(decodeDeletionStatus(200, {...op,state:'completed'}, 'operation-1').state, 'completed');
 assert.equal(decodeDeletionStatus(401, {...op,state:'completed'}, 'operation-1'), null);
+const appleFollowUp = {...op, state:'completed', appleRevocation:'manual_required'};
+assert.equal(decodeDeletionStatus(200, appleFollowUp, op.operationId).appleRevocation, 'manual_required');
+assert.equal(decodeDeletionStatus(200, {...appleFollowUp,state:'pending'}, op.operationId).appleRevocation, undefined);
+assert.equal(decodeDeletionStatus(200, {...appleFollowUp,state:'needs_attention'}, op.operationId).appleRevocation, undefined);
+assert.equal(decodeDeletionStatus(200, {...appleFollowUp,appleRevocation:'unavailable'}, op.operationId).appleRevocation, undefined);
+assert.equal(decodeDeletionStatus(200, {...appleFollowUp,appleRevocation:{url:'https://example.test'}}, op.operationId).appleRevocation, undefined);
+assert.equal(decodeDeletionStatus(200, appleFollowUp, 'operation-2'), null);
+assert.equal(decodeDeletionStatus(503, appleFollowUp, op.operationId), null);
+const form = fs.readFileSync('features/auth/ios-account-deletion-form.tsx','utf8');
+assert.match(form, /status === 'completed' && appleRevocationRequired/);
+assert.match(form, /const APPLE_REVOKE_ACCESS_HELP_URL = 'https:\/\/support\.apple\.com\/en-us\/102571'/);
+assert.match(form, /onPress=\{\(\) => void openExternalUrl\(APPLE_REVOKE_ACCESS_HELP_URL/);
 const file = fs.readFileSync(path, 'utf8');
 assert.doesNotMatch(file, /fetch\(|SecureStore|AsyncStorage/);
 assert.doesNotMatch(fs.readFileSync('app/simple-chat.tsx','utf8'), /ios-review-contract-proposal/);

@@ -10,6 +10,7 @@ import { openExternalUrl } from '@/lib/open-external-url';
 type Receipt = { operationId: string; statusToken: string };
 const RECEIPT_KEY = 'expert-ai.ios.account-deletion-receipt.v1';
 const ATTEMPT_KEY = 'expert-ai.ios.account-deletion-attempt.v1';
+const APPLE_REVOKE_ACCESS_HELP_URL = 'https://support.apple.com/en-us/102571';
 const api = createStagedIosReviewClient(GATEWAY_BASE_URL, (url, options) => fetch(url, options));
 type Props = { token: string | undefined; account: string | undefined; onClose: () => void;
   onAccepted: () => Promise<void>; colors: { text: string; textSecondary: string; border: string; errorColor: string } };
@@ -20,6 +21,7 @@ export function IosAccountDeletionForm({ token, account, onClose, onAccepted, co
   const [code, setCode] = useState('');
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [status, setStatus] = useState<'pending' | 'completed' | 'needs_attention' | null>(null);
+  const [appleRevocationRequired, setAppleRevocationRequired] = useState(false);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const operation = useRef<AbortController | null>(null);
@@ -35,6 +37,7 @@ export function IosAccountDeletionForm({ token, account, onClose, onAccepted, co
       if (typeof saved.operationId !== 'string' || typeof saved.statusToken !== 'string') return;
       setReceipt(saved);
       setStatus('pending');
+      setAppleRevocationRequired(false);
     }).catch(() => {});
     return () => { active = false; };
   }, [account, token]);
@@ -94,6 +97,7 @@ export function IosAccountDeletionForm({ token, account, onClose, onAccepted, co
           const pending = await api.beginDeletion(token, grant, requestId, true, signal);
           setReceipt(pending);
           setStatus('pending');
+          setAppleRevocationRequired(false);
           setGrant(null);
           try {
             await SecureStore.setItemAsync(RECEIPT_KEY, JSON.stringify({operationId: pending.operationId, statusToken: pending.statusToken}));
@@ -111,7 +115,10 @@ export function IosAccountDeletionForm({ token, account, onClose, onAccepted, co
     if (!receipt) return;
     void perform(async (signal) => {
       const next = await api.readDeletionStatus(receipt.statusToken, receipt.operationId, signal);
-      if (!signal.aborted) setStatus(next.state);
+      if (!signal.aborted) {
+        setStatus(next.state);
+        setAppleRevocationRequired(next.state === 'completed' && next.appleRevocation === 'manual_required');
+      }
     }, 'Could not verify the deletion status. No additional deletion request was sent.');
   };
   const button = (label: string, onPress: () => void, disabled = busy, destructive = false) => (
@@ -128,6 +135,13 @@ export function IosAccountDeletionForm({ token, account, onClose, onAccepted, co
           : status === 'needs_attention' ? 'Your deletion needs attention and is not complete. Contact Expert AI support.'
           : 'Expert AI received your deletion request. It is pending, not complete.'}
       </Text>
+      {status === 'completed' && appleRevocationRequired ? <>
+        <Text style={{color:colors.textSecondary}}>Your Expert AI account is deleted. To disconnect Sign in with Apple, remove Expert AI from your Apple Account settings.</Text>
+        <Pressable accessibilityRole="link" style={styles.action}
+          onPress={() => void openExternalUrl(APPLE_REVOKE_ACCESS_HELP_URL, 'Apple sign-in help')}>
+          <Text style={{color:colors.text,textDecorationLine:'underline'}}>How to disconnect Sign in with Apple</Text>
+        </Pressable>
+      </> : null}
       {status !== 'completed' ? button('Check deletion status',refresh) : null}
     </> : token && account ? <>
       <Text style={{color:colors.textSecondary}}>Verify with a one-time code sent to your verified account email. This does not delete anything until you confirm separately.</Text>
