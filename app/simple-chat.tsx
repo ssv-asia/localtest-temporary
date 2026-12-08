@@ -1,3 +1,4 @@
+import { useIosComposerInset } from '@/features/chat/ios-composer-inset';
 import { Component, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
@@ -19,8 +20,6 @@ import {
   TextInput,
   ToastAndroid,
   View,
-  type KeyboardEvent,
-  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused } from '@react-navigation/native';
@@ -1134,7 +1133,6 @@ export default function SimpleChatScreen() {
   // Follow the selected app theme rather than the phone's system setting.
   const isDark = !isLightThemeBackground(colors.background);
   const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
   const router = useRouter();
 
   // Android share-sheet target: text or a link shared from any other app
@@ -1148,51 +1146,27 @@ export default function SimpleChatScreen() {
     router.push('/(app)/servers');
   }, [router]);
 
-  // Keep Android's measured lift and follow iOS keyboard frame changes. Using
-  // the full docked iOS overlap keeps the composer above QuickType; a floating
-  // iPad keyboard does not lift the entire chat layout.
-  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+  const iosComposer = useIosComposerInset(insets.bottom);
+  const [androidKeyboardVisible, setAndroidKeyboardVisible] = useState(false);
   const keyboardPadding = useRef(new Animated.Value(0)).current;
-  const [iosKeyboardPadding, setIosKeyboardPadding] = useState(0);
+  const isKeyboardVisible = Platform.OS === 'ios' ? iosComposer.docked : androidKeyboardVisible;
   useEffect(() => {
-    const updateKeyboardFrame = (event: KeyboardEvent) => {
-      if (Platform.OS === 'ios') {
-        const { height, screenY } = event.endCoordinates;
-        // The screen height is larger than the active window in iPad Split
-        // View/Stage Manager. Compare against the current window so a docked
-        // keyboard there is recognized while floating keyboards stay put.
-        setIsKeyboardVisible(height > 0);
-        const reachesBottom = screenY + height >= windowHeight - 1;
-        Keyboard.scheduleLayoutAnimation(event);
-        setIosKeyboardPadding(reachesBottom ? Math.max(0, windowHeight - screenY) : 0);
-        return;
-      }
-      const height = event.endCoordinates.height + insets.bottom;
-      setIsKeyboardVisible(height > 0);
+    if (Platform.OS === 'ios') return;
+    const animate = (height: number, duration: number) => {
+      setAndroidKeyboardVisible(height > 0);
       keyboardPadding.stopAnimation();
       Animated.timing(keyboardPadding, {
         toValue: Math.max(0, height),
-        duration: 180,
+        duration,
         easing: Easing.out(Easing.cubic),
         isInteraction: false,
         useNativeDriver: false,
       }).start();
     };
-    const showSub = Platform.OS === 'ios' ? null : Keyboard.addListener('keyboardDidShow', updateKeyboardFrame);
-    const frameSub = Platform.OS === 'ios' ? Keyboard.addListener('keyboardWillChangeFrame', updateKeyboardFrame) : null;
-    const hideSub = Platform.OS !== 'ios' ? Keyboard.addListener('keyboardDidHide', () => {
-      setIsKeyboardVisible(false);
-      keyboardPadding.stopAnimation();
-      Animated.timing(keyboardPadding, {
-        toValue: 0,
-        duration: 160,
-        easing: Easing.out(Easing.cubic),
-        isInteraction: false,
-        useNativeDriver: false,
-      }).start();
-    }) : null;
-    return () => { showSub?.remove(); frameSub?.remove(); hideSub?.remove(); };
-  }, [keyboardPadding, insets.bottom, windowHeight]);
+    const show = Keyboard.addListener('keyboardDidShow', (event) => animate(event.endCoordinates.height + insets.bottom, 180));
+    const hide = Keyboard.addListener('keyboardDidHide', () => animate(0, 160));
+    return () => { show.remove(); hide.remove(); };
+  }, [keyboardPadding, insets.bottom]);
 
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const messagesRef = useRef<DisplayMessage[]>(messages);
@@ -6125,11 +6099,14 @@ export default function SimpleChatScreen() {
 
   return (
     <Animated.View
+      ref={Platform.OS === 'ios' ? iosComposer.rootRef : undefined}
+      onLayout={Platform.OS === 'ios' ? iosComposer.measure : undefined}
+      collapsable={Platform.OS === 'ios' ? false : undefined}
       style={[
         styles.container,
         {
           backgroundColor: colors.background,
-          paddingBottom: Platform.OS === 'ios' ? iosKeyboardPadding : keyboardPadding,
+          paddingBottom: Platform.OS === 'ios' ? iosComposer.bottom : keyboardPadding,
         },
       ]}
     >
@@ -6881,9 +6858,8 @@ export default function SimpleChatScreen() {
         style={[
           styles.inputRow,
           {
-            paddingBottom: isKeyboardVisible
-              ? (Platform.OS === 'ios' ? 0 : 10)
-              : insets.bottom + 10,
+            // Intentional design spacing, independent of measured obstruction.
+            paddingBottom: Platform.OS === 'ios' ? 10 : isKeyboardVisible ? 10 : insets.bottom + 10,
             borderTopColor: colors.border,
             backgroundColor: colors.background,
           },
@@ -6948,6 +6924,7 @@ export default function SimpleChatScreen() {
             }}
           />
         <VoiceInputButton
+          layoutSize={Platform.OS === 'ios' ? 40 : undefined}
           onLayout={(event) => registerOnboardingChild('voice', 'composer', event.nativeEvent.layout)}
             color={colors.textTertiary}
             disabled={currentConversationStreaming || currentConversationBusy}

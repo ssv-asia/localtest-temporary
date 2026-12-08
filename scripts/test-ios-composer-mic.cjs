@@ -1,0 +1,15 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const composer=fs.readFileSync('app/simple-chat.tsx','utf8');
+const mic=fs.readFileSync('components/voice-input-button.tsx','utf8');
+const attach=fs.readFileSync('components/image-attach-button.tsx','utf8');
+assert.match(composer,/<VoiceInputButton\s+layoutSize=\{Platform\.OS === 'ios' \? 40 : undefined\}/);
+assert.match(composer,/inputRow: \{\s+flexDirection: 'row',\s+alignItems: 'flex-end'/);
+assert.match(composer,/sendButton: \{[\s\S]{1,120}height: 40/);
+assert.match(attach,/height: 40, width: 40/);
+assert.match(mic,/height: layoutSize, width: layoutSize,[^\n]+flexShrink: 0/);
+assert.match(mic,/layoutSize = 32/);
+assert.match(mic,/hitSlop=\{8\}/);
+assert.match(mic,/ExpoSpeechRecognitionModule\.requestPermissionsAsync\(/);
+assert.match(mic,/onTranscript\(transcript\)/);
+console.log('PASS: iOS Simple Chat mic target matches Attach/Send without changing speech or other surfaces.');

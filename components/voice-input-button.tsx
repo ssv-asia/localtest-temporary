@@ -93,6 +93,7 @@ export function VoiceInputButton({
   onError,
   onListeningChange,
   onLayout,
+  layoutSize = 32,
 }: {
   color: string;
   disabled?: boolean;
@@ -107,6 +108,8 @@ export function VoiceInputButton({
    *  recording indicator (e.g. VoiceRecordingIndicator) elsewhere in the UI. */
   onListeningChange?: (listening: boolean) => void;
   onLayout?: (event: LayoutChangeEvent) => void;
+  /** Match the 40pt height of native composer actions where requested. */
+  layoutSize?: 32 | 40;
 }) {
   const [listening, setListening] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -191,7 +194,7 @@ export function VoiceInputButton({
       hitSlop={8}
       accessibilityRole="button"
       accessibilityLabel={listening ? 'Stop voice input' : 'Voice input'}
-      style={{ opacity: disabled ? 0.4 : 1, height: 32, width: 32, alignItems: 'center', justifyContent: 'center' }}
+      style={{ opacity: disabled ? 0.4 : 1, height: layoutSize, width: layoutSize, ...(layoutSize === 40 ? { flexShrink: 0 } : {}), alignItems: 'center', justifyContent: 'center' }}
     >
       {starting ? (
         <ActivityIndicator size="small" color={color} />
