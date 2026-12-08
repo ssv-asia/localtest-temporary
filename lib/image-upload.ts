@@ -3,6 +3,7 @@
 // and separately offer sending the raw image itself for tiers whose model is
 // vision-capable. Nothing here ever uploads a raw image unless the user picks
 // the "Send image" option explicitly — the default path only ever sends text.
+import { Platform } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
 import type { ChatContentPart } from './gateway-client';
@@ -23,12 +24,21 @@ async function requestPermission(useCamera: boolean): Promise<boolean> {
 /** Opens the camera or gallery, returns the picked image plus its on-device
  *  analysis, or null if the user cancelled or permission was denied. */
 export async function pickAndAnalyzeImage(useCamera: boolean): Promise<PickedImage | null> {
-  const granted = await requestPermission(useCamera);
-  if (!granted) return null;
+  const useIosSystemPhotosPicker = Platform.OS === 'ios' && !useCamera;
+  // On iOS 16+, Expo presents PHPicker when library editing is off. It gives
+  // us just the explicitly selected photo, without requesting PhotoKit access.
+  if (!useIosSystemPhotosPicker && !(await requestPermission(useCamera))) return null;
 
+  const existingOptions = { quality: 0.8, allowsEditing: false };
   const result = useCamera
-    ? await ImagePicker.launchCameraAsync({ quality: 0.8, allowsEditing: false })
-    : await ImagePicker.launchImageLibraryAsync({ quality: 0.8, allowsEditing: false });
+    ? await ImagePicker.launchCameraAsync(existingOptions)
+    : await ImagePicker.launchImageLibraryAsync(useIosSystemPhotosPicker ? {
+        ...existingOptions,
+        mediaTypes: ['images'],
+        allowsMultipleSelection: false,
+        exif: false,
+        preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+      } : existingOptions);
 
   if (result.canceled || !result.assets?.[0]) return null;
   const uri = result.assets[0].uri;

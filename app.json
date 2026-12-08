@@ -13,7 +13,8 @@
       "buildNumber": "13",
       "usesAppleSignIn": true,
       "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSPhotoLibraryUsageDescription": "Choose a photo, such as a floor plan or a screenshot, to attach to a conversation in Expert AI. Expert AI uses only the photo you choose."
       },
       "supportsTablet": true,
       "deploymentTarget": "16.0",
@@ -111,7 +112,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow Expert AI Chat to use your camera to scan server QR codes."
+          "cameraPermission": "Expert AI uses the camera when you scan a QR code to pair your computer, or capture a photo such as a sketch to attach to a conversation."
         }
       ],
       "expo-font",

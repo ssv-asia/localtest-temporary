@@ -5,6 +5,7 @@ import { createPurchaseFlow, getAvailablePurchases, useIAP, type ProductSubscrip
 import { Fonts } from '@/constants/theme';
 import { APPLE_SUBSCRIPTION_IDS, APPLE_SUBSCRIPTION_SKUS, planFeatureLines, TIER_STORE_PLANS, type PlanBillingPeriod } from '@/lib/plan-catalog';
 import { getSession } from '@/lib/auth';
+import { openExternalUrl } from '@/lib/open-external-url';
 import { fetchAccountInfo, fetchBalance, verifyAppleSubscription } from '@/lib/gateway-client';
 import type { AccountInfo, BalanceInfo } from '@/lib/gateway-client';
 
@@ -14,6 +15,9 @@ type Props = {
   accountRefreshRevision: number;
   accountActive: boolean;
 };
+
+const APPLE_TERMS_URL = 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/';
+const PRIVACY_POLICY_URL = 'https://ssv.asia/privacy-policy/';
 
 const planColors: Record<number, string> = {
   11: '#9EDBC9',
@@ -304,6 +308,14 @@ export function AppleSubscriptions({ colors, onEntitlementUpdated, accountRefres
       {!iap.connected ? (
         <View style={styles.connecting}><ActivityIndicator color={colors.accent} /><Text style={[styles.status, { color: colors.textSecondary }]}>Connecting to the App Store…</Text></View>
       ) : null}
+      <View style={styles.policyLinks}>
+        <Pressable accessibilityRole="link" accessibilityLabel="Terms of Use (Apple standard EULA)" testID="ios-subscription-terms" onPress={() => void openExternalUrl(APPLE_TERMS_URL, 'Terms of Use')} style={styles.policyLink}>
+          <Text style={[styles.restoreText, { color: colors.text }]}>Terms of Use (EULA)</Text>
+        </Pressable>
+        <Pressable accessibilityRole="link" accessibilityLabel="Privacy Policy" testID="ios-subscription-privacy" onPress={() => void openExternalUrl(PRIVACY_POLICY_URL, 'Privacy Policy')} style={styles.policyLink}>
+          <Text style={[styles.restoreText, { color: colors.text }]}>Privacy Policy</Text>
+        </Pressable>
+      </View>
       <Pressable disabled={!iap.connected || !selectedProduct || busyProduct !== null || restoring} onPress={() => void startPurchase(selectedSku)} style={[styles.purchase, { backgroundColor: accent, opacity: !iap.connected || !selectedProduct || busyProduct !== null || restoring ? 0.55 : 1 }]}>
         {busyProduct === selectedSku ? <ActivityIndicator color={foregroundOnAccent} /> : <Text style={{ color: foregroundOnAccent, fontFamily: Fonts.sansSemiBold, fontSize: 13 }}>{selectedProduct ? `Subscribe · ${selectedProduct.displayPrice} / ${period === 'monthly' ? 'month' : 'week'}` : 'Subscription unavailable'}</Text>}
       </Pressable>
@@ -349,6 +361,8 @@ const styles = StyleSheet.create({
   error: { fontFamily: Fonts.sans, color: '#D94F55', fontSize: 12, lineHeight: 17, marginTop: 10 },
   status: { fontFamily: Fonts.sans, fontSize: 12, lineHeight: 17, textAlign: 'center', marginTop: 8 },
   legal: { fontFamily: Fonts.sans, fontSize: 11, lineHeight: 16, textAlign: 'center', marginTop: 3 },
+  policyLinks: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: 8, marginTop: 4 },
+  policyLink: { minHeight: 44, paddingHorizontal: 8, justifyContent: 'center' },
   restore: { minHeight: 42, justifyContent: 'center', alignItems: 'center', marginTop: 5 },
   restoreText: { fontFamily: Fonts.sansSemiBold, fontSize: 13, textDecorationLine: 'underline' },
 });
