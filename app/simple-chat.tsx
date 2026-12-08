@@ -1,3 +1,4 @@
+import { IosAccountTerms } from '@/features/auth/ios-account-terms';
 import { useIosComposerInset } from '@/features/chat/ios-composer-inset';
 import { Component, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -1779,6 +1780,12 @@ export default function SimpleChatScreen() {
   // identity is real and traceable server-side (see startFreeTrial), but the UI must
   // never go straight from a tap to a live chat box with zero acknowledgment step.
   const [trialGateOpen, setTrialGateOpen] = useState(false);
+  const [trialTermsAccepted, setTrialTermsAccepted] = useState(false);
+  const [accountTermsAccepted, setAccountTermsAccepted] = useState(false);
+  const iosAuthTermsBlocked = Platform.OS === 'ios' && !accountTermsAccepted;
+  const iosTrialTermsBlocked = Platform.OS === 'ios' && !trialTermsAccepted;
+  useEffect(() => { if (!signInOpen) setAccountTermsAccepted(false); }, [signInOpen]);
+  useEffect(() => { if (!trialGateOpen) setTrialTermsAccepted(false); }, [trialGateOpen]);
   const [trialStarting, setTrialStarting] = useState(false);
   const trialStartInFlightRef = useRef(false);
   const pendingTrialGateRef = useRef(false);
@@ -5815,7 +5822,7 @@ export default function SimpleChatScreen() {
 
   const handleStartSignIn = useCallback(async () => {
     const email = signInEmail.trim().toLowerCase();
-    if (!email) return;
+    if (!email || iosAuthTermsBlocked) return;
     setSignInError(null);
     setSignInStatus('opening');
     try {
@@ -5827,10 +5834,10 @@ export default function SimpleChatScreen() {
       setSignInStatus('error');
       setSignInError(err instanceof Error ? err.message : String(err));
     }
-  }, [signInEmail]);
+  }, [iosAuthTermsBlocked, signInEmail]);
 
   const handleVerifySignIn = useCallback(async () => {
-    if (!emailChallenge || signInCode.replace(/\s/g, '').length !== 6) return;
+    if (iosAuthTermsBlocked || !emailChallenge || signInCode.replace(/\s/g, '').length !== 6) return;
     setSignInError(null);
     setSignInStatus('verifying');
     try {
@@ -5845,10 +5852,10 @@ export default function SimpleChatScreen() {
       setSignInStatus('waiting');
       setSignInError(err instanceof Error ? err.message : String(err));
     }
-  }, [emailChallenge, signInCode]);
+  }, [iosAuthTermsBlocked, emailChallenge, signInCode]);
 
   const handleResendSignIn = useCallback(async () => {
-    if (!signInEmail.trim()) return;
+    if (iosAuthTermsBlocked || !signInEmail.trim()) return;
     setSignInError(null);
     setSignInStatus('opening');
     try {
@@ -5860,7 +5867,7 @@ export default function SimpleChatScreen() {
       setSignInStatus('error');
       setSignInError(err instanceof Error ? err.message : String(err));
     }
-  }, [signInEmail]);
+  }, [iosAuthTermsBlocked, signInEmail]);
 
   const handleGoogleSignInSuccess = useCallback((newSession: Session) => {
     setSession(newSession);
@@ -5890,7 +5897,7 @@ export default function SimpleChatScreen() {
   }, []);
 
   const handleConfirmTrial = useCallback(async () => {
-    if (Platform.OS === 'ios' && trialStartInFlightRef.current) return;
+    if (iosTrialTermsBlocked || (Platform.OS === 'ios' && trialStartInFlightRef.current)) return;
     if (Platform.OS === 'ios') trialStartInFlightRef.current = true;
     setTrialStarting(true);
     setTrialGateOpen(false);
@@ -5909,7 +5916,7 @@ export default function SimpleChatScreen() {
       if (Platform.OS === 'ios') trialStartInFlightRef.current = false;
       setTrialStarting(false);
     }
-  }, []);
+  }, [iosTrialTermsBlocked]);
 
   const handleSignOut = useCallback(async () => {
     await clearGoogleAccount();
@@ -8405,15 +8412,17 @@ export default function SimpleChatScreen() {
                 Check your inbox. The code expires shortly.
               </Text>
             ) : null}
+            {Platform.OS === 'ios' ? <IosAccountTerms checked={accountTermsAccepted} onChange={setAccountTermsAccepted} colors={colors} disabled={signInStatus === 'opening' || signInStatus === 'verifying'} /> : null}
             <Pressable
+              testID="account-email-continue"
               onPress={emailChallenge ? handleVerifySignIn : handleStartSignIn}
-              disabled={emailChallenge ? signInCode.length !== 6 || signInStatus === 'verifying' : !signInEmail.trim() || signInStatus === 'opening'}
+              disabled={iosAuthTermsBlocked || (emailChallenge ? signInCode.length !== 6 || signInStatus === 'verifying' : !signInEmail.trim() || signInStatus === 'opening')}
               style={({ pressed }) => [
                 styles.sendButton,
                 {
                   marginTop: 14,
                   backgroundColor: colors.accent,
-                  opacity: emailChallenge ? (signInCode.length !== 6 || signInStatus === 'verifying' ? 0.4 : pressed ? 0.75 : 1) : (!signInEmail.trim() || signInStatus === 'opening' ? 0.4 : pressed ? 0.75 : 1),
+                  opacity: iosAuthTermsBlocked ? 0.4 : emailChallenge ? (signInCode.length !== 6 || signInStatus === 'verifying' ? 0.4 : pressed ? 0.75 : 1) : (!signInEmail.trim() || signInStatus === 'opening' ? 0.4 : pressed ? 0.75 : 1),
                 },
               ]}
             >
@@ -8426,11 +8435,16 @@ export default function SimpleChatScreen() {
               )}
             </Pressable>
             {emailChallenge ? (
-              <Pressable onPress={handleResendSignIn} disabled={signInStatus === 'opening' || signInStatus === 'verifying'} style={{ marginTop: 12, alignItems: 'center' }}>
+              <Pressable onPress={handleResendSignIn} disabled={iosAuthTermsBlocked || signInStatus === 'opening' || signInStatus === 'verifying'} style={{ marginTop: 12, alignItems: 'center' }}>
                 <Text style={{ fontFamily: Fonts.sans, fontSize: 13, color: colors.textSecondary, textDecorationLine: 'underline' }}>Resend code</Text>
               </Pressable>
             ) : null}
-            {Platform.OS === 'ios' || Platform.OS === 'android' || Platform.OS === 'web' ? (
+            {iosAuthTermsBlocked ? (
+              <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textSecondary, marginTop: 10 }}>
+                Apple{isGoogleSignInAvailable() ? ' and Google' : ''} sign-in will also be available after you check the box.
+              </Text>
+            ) : null}
+            {!iosAuthTermsBlocked && (Platform.OS === 'ios' || Platform.OS === 'android' || Platform.OS === 'web') ? (
               <>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14 }}>
                   <View style={{ flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: colors.border }} />
@@ -8580,7 +8594,7 @@ export default function SimpleChatScreen() {
               Before you start
             </Text>
             <Text style={{ fontFamily: Fonts.sans, fontSize: 13, color: colors.textSecondary, lineHeight: 19 }}>
-              This trial gives you 30 AI questions today, no account needed. By continuing, you confirm you&apos;re 18 or older and agree to our{' '}
+              This trial gives you 30 AI questions today, no account needed.{Platform.OS !== 'ios' ? <> By continuing, you confirm you&apos;re 18 or older and agree to our{' '}
               <Text
                 style={{ textDecorationLine: 'underline', color: colors.text }}
                 onPress={() => Linking.openURL('https://ssv.asia/terms-and-conditions/')}
@@ -8594,13 +8608,16 @@ export default function SimpleChatScreen() {
               >
                 Privacy Policy
               </Text>
-              .
+              .</> : null}
             </Text>
+            {Platform.OS === 'ios' ? <IosAccountTerms checked={trialTermsAccepted} onChange={setTrialTermsAccepted} colors={colors} /> : null}
             <Pressable
+              testID="trial-confirm"
+              disabled={iosTrialTermsBlocked || trialStarting}
               onPress={handleConfirmTrial}
               style={({ pressed }) => [
                 styles.sendButton,
-                { marginTop: 16, backgroundColor: colors.accent, opacity: pressed ? 0.75 : 1 },
+                { marginTop: 16, backgroundColor: colors.accent, opacity: iosTrialTermsBlocked ? 0.4 : pressed ? 0.75 : 1 },
               ]}
             >
               <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.onTint }}>
