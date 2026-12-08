@@ -1,3 +1,4 @@
+import { requireVerifiedIosAgentConsent } from '@/features/auth/use-verified-ios-consent';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -227,6 +228,7 @@ export default function GatewayAgentChatRuntime() {
   }, [persist]);
 
   const runJob = useCallback(async (conversation: CloudAgentConversation, messages: CloudAgentMessage[], assistantId: string, pushPrompt?: string, runtime?: { token: string; tools: CloudAgentTool[] }, attemptId = makeId()) => {
+    await requireVerifiedIosAgentConsent();
     const activeToken = runtime?.token ?? token;
     const activeTools = runtime?.tools ?? tools;
     if (!activeToken) throw new Error('Cloud Agent is still connecting. Please retry in a moment.');
@@ -262,6 +264,7 @@ export default function GatewayAgentChatRuntime() {
   }, [token, tools, updateMessage, setConversationJob, activeArchiveId, archives, cloudAgentConfig.state?.mode, modelIdForToken]);
 
   const runPairedAwareTurn = useCallback(async (conversation: CloudAgentConversation, messages: CloudAgentMessage[], assistantId: string) => {
+    await requireVerifiedIosAgentConsent(true);
     if (!token || (await getSession())?.token !== token) throw new Error('Your Expert AI session changed. Open Agent Chat again before retrying. [CLOUD-401]');
     const requestModel = modelIdForToken(token);
     if (connection.status !== 'connected') throw new Error('The paired computer is not connected. Reconnect it, then retry. [AGT-101]');
@@ -390,6 +393,7 @@ export default function GatewayAgentChatRuntime() {
   }, [token, connection.status, piClient, activeArchiveId, archives, cloudAgentConfig.state?.mode, modelIdForToken, persist, updateMessage, setForegroundRun]);
 
   const runLocalComputerTurn = useCallback(async (conversation: CloudAgentConversation, assistantId: string, task: string) => {
+    await requireVerifiedIosAgentConsent(true);
     if (connection.status !== 'connected') {
       const error = 'Connect the paired computer before choosing it for this turn. [AGT-101]';
       await updateMessage(conversation.id, assistantId, { status: 'failed', phase: 'failed', error });
@@ -682,6 +686,8 @@ export default function GatewayAgentChatRuntime() {
     const text = promptText.trim();
     const conversation = currentRef.current;
     if (!text || !conversation || !ready || foregroundRunsRef.current[conversation.id] || activeJobsRef.current[conversation.id]) return;
+    try { await requireVerifiedIosAgentConsent(executionTarget === 'computer' || (connection.status === 'connected' && executionTarget === 'auto' && requiresPairedComputer(text) && !prefersArchiveJob(text))); }
+    catch (error) { setBannerError(error instanceof Error ? error.message : 'Nothing was sent.'); throw error; }
     if (archiveCapabilitiesLoadingRef.current && /\b(archive|vault|obsidian|note|folder|file|onboard|organize|knowledge base)\b/i.test(text)) {
       setBannerError('Checking private archive access. Your message is still in the composer; retry in a moment. [CLOUD-103]');
       throw new Error('Archive capabilities are still being checked.');

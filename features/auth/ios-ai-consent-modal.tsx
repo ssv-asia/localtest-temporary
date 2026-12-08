@@ -1,0 +1,55 @@
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Colors, Fonts } from '@/constants/theme';
+import type { ProposedConsentReceipt } from './ios-review-contract-proposal';
+import { openExternalUrl } from '@/lib/open-external-url';
+
+type Props = { visible: boolean; isDark: boolean; receipt: ProposedConsentReceipt | null; busy: boolean;
+  error: string | null; onAccept: () => void; onWithdraw: () => void; onRetry: () => void; onClose: () => void; onDismiss?: () => void };
+
+export function IosAiConsentModal({ visible, isDark, receipt, busy, error,
+  onAccept, onWithdraw, onRetry, onClose, onDismiss }: Props) {
+  const colors = Colors[isDark ? 'dark' : 'light'];
+  const action = (label: string, handler: () => void, disabled = busy) => (
+    <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled}
+      onPress={handler} style={[styles.action, { borderColor: colors.border, opacity: disabled ? 0.5 : 1 }]}>
+      <Text style={{ color: colors.text, fontFamily: Fonts.sansSemiBold }}>{label}</Text>
+    </Pressable>
+  );
+  return (
+    <Modal visible={visible} transparent animationType="fade" onDismiss={onDismiss} onRequestClose={busy ? () => {} : onClose}>
+      <View style={styles.overlay}>
+        <View accessibilityViewIsModal style={[styles.card, { backgroundColor: colors.background }]}>
+          <ScrollView contentContainerStyle={styles.content}>
+            <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>AI data sharing</Text>
+            <Text style={{ color: colors.text }}>
+              Expert AI asks before sharing data with the services below. Your draft won’t be sent from this screen. You can continue using local notes without sharing.
+            </Text>
+            {busy ? <ActivityIndicator accessibilityLabel="Checking AI data settings" /> : null}
+            {error ? <Text accessibilityRole="alert" style={{ color: colors.text }}>{error}</Text> : null}
+            {receipt ? <>
+              <Text style={{ color: colors.text }}>Data used when relevant to a request:</Text>
+              {receipt.categories.map((category, i) => <Text style={{ color: colors.text }} key={i}>{'• '}{category}</Text>)}
+              <Text style={{ color: colors.text }}>Who receives it and why:</Text>
+              {receipt.recipients.map(({ name, purpose }, i) => <Text style={{ color: colors.text }} key={i}>
+                <Text style={{ fontWeight: '600' }}>{name}: </Text>{purpose}
+              </Text>)}
+              <Pressable accessibilityRole="link" style={styles.action} onPress={() => void openExternalUrl(receipt.policyUrl, 'Privacy Policy')}>
+                <Text style={{ color: colors.text, textDecorationLine: 'underline' }}>Privacy Policy</Text>
+              </Pressable>
+              {receipt.accepted ? action('Withdraw permission', onWithdraw) : action('Allow AI data sharing', onAccept)}
+            </> : error ? action('Try again', onRetry) : null}
+            {action(receipt?.accepted ? 'Done' : 'Not now', onClose)}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+const styles = StyleSheet.create({
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 20 },
+  card: { alignSelf: 'center', width: '100%', maxWidth: 520, maxHeight: '85%', borderRadius: 16 },
+  content: { padding: 18, gap: 12 },
+  title: { fontFamily: Fonts.sansSemiBold, fontSize: 19 },
+  action: { minHeight: 44, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12, paddingVertical: 6, justifyContent: 'center' },
+});

@@ -20,6 +20,8 @@ export function decodeReviewCapabilities(json: unknown) {
   return {
     consentVersion: opaque(value.aiConsentVersion, 1, 80) ? value.aiConsentVersion : null,
     verifiedDeletion: value.supportsVerifiedDeletion === true,
+    fullIosConsent: value.supportsFullIosAiConsent === true,
+    pairedIosConsent: value.supportsPairedIosAiConsent === true,
   };
 }
 
@@ -62,5 +64,5 @@ export function decodeDeletionStatus(httpStatus: number, json: unknown, operatio
   const value = record(json);
   if (httpStatus !== 200 || !value || !opaque(operationId, 1, 100) || value.operationId !== operationId) return null;
   if (value.state !== 'pending' && value.state !== 'completed' && value.state !== 'needs_attention') return null;
-  return { operationId, state: value.state };
+  return { operationId, state: value.state as 'pending' | 'completed' | 'needs_attention' };
 }

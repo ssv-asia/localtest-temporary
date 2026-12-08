@@ -1,4 +1,7 @@
 import { reconcileIosCheckIn } from '@/features/daily-notes/ios-check-in';
+import { IosAiConsentModal } from '@/features/auth/ios-ai-consent-modal';
+import { useVerifiedIosConsent } from '@/features/auth/use-verified-ios-consent';
+import { IosAccountDeletionForm } from '@/features/auth/ios-account-deletion-form';
 import { IosAccountTerms } from '@/features/auth/ios-account-terms';
 import { useIosComposerInset } from '@/features/chat/ios-composer-inset';
 import { Component, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -1325,6 +1328,8 @@ export default function SimpleChatScreen() {
   const [plannerOpen, setPlannerOpen] = useState(false);
   const pendingNoteWriterOpenRef = useRef(false);
   const pendingScheduleSheetOpenRef = useRef(false);
+  const consentAfterScheduleRef = useRef(false);
+  const reopenScheduleAfterConsentRef = useRef(false);
   const pendingPlannerAfterScheduleDismissRef = useRef(false);
   const scheduleOpenedFromPlannerRef = useRef(false);
   const [plannerTab, setPlannerTab] = useState<PlannerTab>('scheduled');
@@ -1697,6 +1702,9 @@ export default function SimpleChatScreen() {
   }, [reconcileDurableJobs, session?.token, router]);
   const [modelId, setModelId] = useState(DEFAULT_MODEL_ID);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [accountDeletionOpen, setAccountDeletionOpen] = useState(false);
+  const openConsentAfterAccountDismissRef = useRef(false);
+  useEffect(() => { if (!accountOpen) setAccountDeletionOpen(false); }, [accountOpen]);
   const accountScrollRef = useRef<ScrollView | null>(null);
   const [webAccountTab, setWebAccountTab] = useState<'balance' | 'plan' | 'history'>('balance');
   const [webPaymentHistory, setWebPaymentHistory] = useState<any[]>([]);
@@ -1802,13 +1810,15 @@ export default function SimpleChatScreen() {
     }
   }, [signInOpen]);
 
-  // AI Disclaimer modal (shown once per device on first launch)
+  // On iOS this opens only at an AI action or an explicit policy-settings tap.
   const [showAiDisclaimer, setShowAiDisclaimer] = useState(false);
-  const [aiDisclosureAccepted, setAiDisclosureAccepted] = useState(false);
 
 
   const tier = getActiveTier(session);
   const token = getActiveToken(session);
+  const closeAiDisclosure = useCallback(() => setShowAiDisclaimer(false), []);
+  const verifiedIosConsent = useVerifiedIosConsent(token || undefined, showAiDisclaimer, closeAiDisclosure);
+  const aiDisclosureAccepted = verifiedIosConsent.accepted;
   // `tier` above is the session's static ENTITLEMENT (what Ghost says this member is allowed to
   // buy — e.g. "researcher" the moment their Ghost account carries that label), not what's
   // actually gating requests right now. A member can be entitled to "researcher" and still be
@@ -1849,14 +1859,15 @@ export default function SimpleChatScreen() {
     useThemeStore.getState().load().catch((err) => {
       console.warn('[Theme] Failed to load, using defaults:', err);
     });
-    // Show AI disclaimer on first launch (check if user has seen it before)
+    // Legacy informational notice stays unchanged off iOS. Its device flag
+    // is never accepted as permission to share data on iOS.
+    if (Platform.OS === 'ios') return;
     const checkDisclaimerSeen = async () => {
       try {
         const seen = await useThemeStore.getState().getAiDisclaimerSeen?.();
         if (!seen) {
           setShowAiDisclaimer(true);
         } else {
-          setAiDisclosureAccepted(true);
           setShowAiDisclaimer(false);
         }
       } catch {
@@ -2574,7 +2585,7 @@ export default function SimpleChatScreen() {
     setSidePanelOpen(false);
   }, [conversations, handleOpenConversation]);
 
-  const { openConversationId, openJobId, openTaskNotification, openScheduledTasksId, openScheduledTasksAt, openDailyNoteCheckIn, openWorkspace, agentSchedulePrompt } = useLocalSearchParams<{ openConversationId?: string; openJobId?: string; openTaskNotification?: string; openScheduledTasksId?: string; openScheduledTasksAt?: string; openDailyNoteCheckIn?: string; openWorkspace?: string; agentSchedulePrompt?: string }>();
+  const { openConversationId, openJobId, openTaskNotification, openScheduledTasksId, openScheduledTasksAt, openDailyNoteCheckIn, iosAccountDeletion, openIosAiConsent, openWorkspace, agentSchedulePrompt } = useLocalSearchParams<{ openConversationId?: string; openJobId?: string; openTaskNotification?: string; openScheduledTasksId?: string; openScheduledTasksAt?: string; openDailyNoteCheckIn?: string; iosAccountDeletion?: string; openIosAiConsent?: string; openWorkspace?: string; agentSchedulePrompt?: string }>();
   useEffect(() => {
     const prompt = Array.isArray(agentSchedulePrompt) ? agentSchedulePrompt[0] : agentSchedulePrompt;
     if (!prompt) return;
@@ -4116,10 +4127,6 @@ export default function SimpleChatScreen() {
     flushArchiveEditor();
     const text = raw.trim();
     const imageToSend = pendingImage;
-    if (Platform.OS === 'ios' && !aiDisclosureAccepted) {
-      setShowAiDisclaimer(true);
-      return;
-    }
     const currentConversationBusy = sendingConversationRef.current === conversationId;
     if ((!text && !imageToSend) || currentConversationBusy) return;
 
@@ -4129,7 +4136,10 @@ export default function SimpleChatScreen() {
       setSignInOpen(true);
       return;
     }
-
+    if (Platform.OS === 'ios' && !aiDisclosureAccepted) {
+      setShowAiDisclaimer(true);
+      return;
+    }
 
     const currentMessages = messagesRef.current;
     const baseMessages = editingMessageId
@@ -4252,7 +4262,8 @@ export default function SimpleChatScreen() {
   // the "Retry now" button, and on app-foreground.
   const flushQueuedSend = useCallback(async (assistantId?: string) => {
     if (Platform.OS === 'ios' && !aiDisclosureAccepted) {
-      setShowAiDisclaimer(true);
+      // Explicit Retry Now can show consent; passive foreground recovery cannot.
+      if (assistantId) setShowAiDisclaimer(true);
       return;
     }
     const q = assistantId
@@ -5119,6 +5130,19 @@ export default function SimpleChatScreen() {
     void openPlanner('notes');
   }, [openDailyNoteCheckIn, sessionResolved, onboardingPreferenceLoaded, appLockChecked, isLocked, onboardingOpen, openPlanner, router]);
 
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || iosAccountDeletion !== '1' || !sessionResolved || !appLockChecked || isLocked || onboardingOpen) return;
+    router.setParams({ iosAccountDeletion: undefined });
+    setAccountDeletionOpen(true);
+    setAccountOpen(true);
+  }, [iosAccountDeletion, sessionResolved, appLockChecked, isLocked, onboardingOpen, router]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || openIosAiConsent !== '1' || !sessionResolved || !appLockChecked || isLocked || onboardingOpen) return;
+    router.setParams({ openIosAiConsent: undefined });
+    setShowAiDisclaimer(true);
+  }, [openIosAiConsent, sessionResolved, appLockChecked, isLocked, onboardingOpen, router]);
+
   const openNoteWriterAfterPlanner = useCallback(() => {
     if (Platform.OS !== 'ios') {
       setNoteWriterOpen(true);
@@ -5164,6 +5188,12 @@ export default function SimpleChatScreen() {
   }, []);
 
   const handleScheduleSheetDismiss = useCallback(() => {
+    if (consentAfterScheduleRef.current) {
+      consentAfterScheduleRef.current = false;
+      reopenScheduleAfterConsentRef.current = true;
+      setShowAiDisclaimer(true);
+      return;
+    }
     if (!pendingPlannerAfterScheduleDismissRef.current) return;
     pendingPlannerAfterScheduleDismissRef.current = false;
     scheduleOpenedFromPlannerRef.current = false;
@@ -5578,6 +5608,15 @@ export default function SimpleChatScreen() {
   }, [token]);
 
   const handleAiModelDataPolicy = useCallback(() => {
+    if (Platform.OS === 'ios') {
+      // iOS presents one Modal at a time; wait for native dismissal first.
+      if (accountOpen) {
+        openConsentAfterAccountDismissRef.current = true;
+        setHelpCenterOpen(false);
+        setAccountOpen(false);
+      } else setShowAiDisclaimer(true);
+      return;
+    }
     Alert.alert(
       'AI Model & Data Policy',
       'Powered by OpenRouter.\n\nYour messages are sent to OpenRouter’s AI infrastructure to generate a response and are not used to train models. See our full Privacy Policy for details on data handling and retention.',
@@ -5586,7 +5625,7 @@ export default function SimpleChatScreen() {
         { text: 'Close', style: 'cancel' },
       ],
     );
-  }, []);
+  }, [accountOpen]);
 
   const handleClearLocalData = useCallback(() => {
     Alert.alert(
@@ -5615,6 +5654,7 @@ export default function SimpleChatScreen() {
   }, []);
 
   const handleDeleteAccountFromHelp = useCallback(() => {
+    if (Platform.OS === 'ios') { setHelpCenterOpen(false); setAccountDeletionOpen(true); return; }
     if (!session) {
       Alert.alert('Not signed in', 'Sign in to delete your account.');
       return;
@@ -7229,8 +7269,11 @@ export default function SimpleChatScreen() {
         onClose={handleScheduleSheetClose}
         onDismiss={handleScheduleSheetDismiss}
         onSchedule={async (prompt, scheduledFor) => {
-          if (Platform.OS === 'ios' && !aiDisclosureAccepted) {
-            setShowAiDisclaimer(true);
+          if (Platform.OS === 'ios' && !aiDisclosureAccepted && getActiveToken(session)) {
+            setScheduleInitialPrompt(prompt);
+            setScheduleInitialTime(scheduledFor);
+            consentAfterScheduleRef.current = true;
+            setScheduleNewOpen(false);
             return;
           }
           const token = session ? getActiveToken(session) : null;
@@ -7408,14 +7451,30 @@ export default function SimpleChatScreen() {
       </Modal>
 
       {/* Account sheet */}
-      <Modal visible={accountOpen} transparent animationType="slide" onRequestClose={() => { setHelpCenterOpen(false); setAccountOpen(false); }}>
+      <Modal visible={accountOpen} transparent animationType="slide" onDismiss={() => {
+        if (openConsentAfterAccountDismissRef.current) {
+          openConsentAfterAccountDismissRef.current = false;
+          setShowAiDisclaimer(true);
+        }
+      }} onRequestClose={() => { setHelpCenterOpen(false); setAccountOpen(false); }}>
         <View style={styles.overlay}>
           <Pressable accessibilityRole="button" accessibilityLabel="Close account" style={StyleSheet.absoluteFillObject} onPress={() => { setHelpCenterOpen(false); setAccountOpen(false); }} />
           <View style={[styles.sheet, { backgroundColor: colors.sheetBackground, maxHeight: '92%' }]}>
             <View style={[styles.sheetHandle, { backgroundColor: colors.sheetHandle }]} />
             {/* iOS presents one native Modal at a time reliably. Keep Help Center
                 inside this account sheet instead of stacking another Modal above it. */}
-            {Platform.OS === 'ios' && helpCenterOpen ? (
+            {Platform.OS === 'ios' && accountDeletionOpen ? (
+              <IosAccountDeletionForm token={token || undefined} account={session?.email} colors={colors}
+                onClose={() => setAccountDeletionOpen(false)}
+                onAccepted={async () => {
+                  // A receipt is pending, not completed. Stop authenticated
+                  // UI activity without claiming local files were erased.
+                  verifiedIosConsent.reset();
+                  setSession(null);
+                  setBalance(null);
+                  try { await signOut(); } finally { await clearGoogleAccount(); }
+                }} />
+            ) : Platform.OS === 'ios' && helpCenterOpen ? (
               <ScrollView
                 style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}
                 showsVerticalScrollIndicator={false}
@@ -7455,7 +7514,7 @@ export default function SimpleChatScreen() {
                 </Pressable>
                 <Pressable accessibilityRole="button" accessibilityLabel="Delete Expert AI account" testID="help-center-delete-account" onPress={handleDeleteAccountFromHelp} style={[styles.modelRow, { marginTop: 8, flexDirection: 'column', alignItems: 'flex-start' }]}>
                   <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.errorColor }}>Delete Account</Text>
-                  <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary, marginTop: 2 }}>Delete your Expert AI server account. Local notes, tasks, archives, and paired computers remain.</Text>
+                  <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary, marginTop: 2 }}>Request secure account deletion. Apple subscriptions are managed separately.</Text>
                 </Pressable>
               </ScrollView>
             ) : (
@@ -7809,6 +7868,12 @@ export default function SimpleChatScreen() {
             >
               <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.errorColor }}>Sign out</Text>
             </Pressable>
+            {Platform.OS === 'ios' ? (
+              <Pressable testID="ios-account-delete" accessibilityRole="button" onPress={() => setAccountDeletionOpen(true)}
+                style={[styles.modelRow, { justifyContent: 'center', marginTop: 4 }]}>
+                <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.errorColor }}>Delete Account</Text>
+              </Pressable>
+            ) : null}
             <Pressable
               onPress={handleSignOutEverywhere}
               disabled={signingOutEverywhere}
@@ -8672,11 +8737,23 @@ export default function SimpleChatScreen() {
         onOpenArchiveFile={handleOpenArchiveFile}
       /> : null}
 
-      {/* AI Disclaimer Modal (shown on first launch) */}
-      <AIDisclaimerModal
+      {Platform.OS === 'ios' ? <IosAiConsentModal
+        visible={showAiDisclaimer && !isLocked && appLockChecked && !onboardingOpen && !helpCenterOpen}
+        isDark={isDark} receipt={verifiedIosConsent.state?.receipt ?? null}
+        busy={verifiedIosConsent.state?.busy ?? Boolean(token)}
+        error={!token ? 'Sign in first to manage AI data sharing.' : verifiedIosConsent.state?.error ?? null}
+        onAccept={() => { void verifiedIosConsent.decide('accept'); }}
+        onWithdraw={() => { void verifiedIosConsent.decide('withdraw'); }}
+        onRetry={() => { void verifiedIosConsent.load(); }} onClose={closeAiDisclosure}
+        onDismiss={() => {
+          if (!showAiDisclaimer && reopenScheduleAfterConsentRef.current) {
+            reopenScheduleAfterConsentRef.current = false;
+            setScheduleNewOpen(true);
+          }
+        }}
+      /> : <AIDisclaimerModal
         visible={showAiDisclaimer}
         onDismiss={async () => {
-          setAiDisclosureAccepted(true);
           // Mark as seen so it doesn't show again
           try {
             await useThemeStore.getState().setAiDisclaimerSeen?.(true);
@@ -8686,7 +8763,7 @@ export default function SimpleChatScreen() {
           setShowAiDisclaimer(false);
         }}
         isDark={isDark}
-      />
+      />}
 
       {/* Biometric app lock overlay — opt-in, see lib/app-lock.ts. Covers the
           whole screen (never a partial/dismissable scrim) so nothing behind

@@ -32,7 +32,7 @@ import { SpeechSettings } from '@/features/speech/components/speech-settings';
 import { AgentModesSection } from '@/features/settings/components/agent-modes-section';
 import { useChatStore } from '@/features/chat/store';
 import { sdk, unwrapApiData } from '@expertai/client';
-import { checkGatewayHealth, deleteAccount, GATEWAY_BASE_URL } from '@/lib/gateway-client';
+import { checkGatewayHealth, GATEWAY_BASE_URL } from '@/lib/gateway-client';
 import { getSession, getActiveToken, signOut } from '@/lib/auth';
 import { clearGoogleAccount } from '@/components/google-sign-in-button';
 import { fetchMemory, hasMemorySupport, saveMemory, MEMORY_MAX_CHARS } from '@/lib/memory';
@@ -332,12 +332,15 @@ export default function SettingsScreen() {
     { key: 'system', icon: Monitor, label: 'System' },
   ];
 
+  const router = useRouter();
   const handleDeleteAccount = useCallback(() => {
+    if (Platform.OS === 'ios') {
+      router.push({ pathname: '/simple-chat', params: { iosAccountDeletion: '1' } });
+      return;
+    }
     Alert.alert(
       'Delete Account',
-      Platform.OS === 'ios'
-        ? 'This permanently deletes the Expert AI account on the server. It does not remove daily notes, scheduled tasks, archive files, paired computers, or other data stored on this device. This action cannot be undone.'
-        : 'This will permanently delete your account and all associated data. This action cannot be undone.',
+      'This will permanently delete your account and all associated data. This action cannot be undone.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -353,26 +356,17 @@ export default function SettingsScreen() {
                 return;
               }
 
-              if (Platform.OS === 'ios') {
-                await deleteAccount(token);
-                await clearGoogleAccount();
-                await signOut();
-                Alert.alert('Account Deleted', 'Your Expert AI server account has been deleted. Data stored locally on this device was not removed.', [
-                  { text: 'OK', onPress: () => update({ themeMode: 'system', pushNotifications: true, soundEffects: false }) },
-                ]);
-              } else {
-                const response = await fetch(`${GATEWAY_BASE_URL}/account/delete`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                });
-                if (!response.ok) {
-                  Alert.alert('Error', 'Failed to delete account. Please try again.');
-                  return;
-                }
-                Alert.alert('Account Deleted', 'Your account has been successfully deleted.', [
-                  { text: 'OK', onPress: () => update({ themeMode: 'system', pushNotifications: true, soundEffects: false }) },
-                ]);
+              const response = await fetch(`${GATEWAY_BASE_URL}/account/delete`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              });
+              if (!response.ok) {
+                Alert.alert('Error', 'Failed to delete account. Please try again.');
+                return;
               }
+              Alert.alert('Account Deleted', 'Your account has been successfully deleted.', [
+                { text: 'OK', onPress: () => update({ themeMode: 'system', pushNotifications: true, soundEffects: false }) },
+              ]);
             } catch (error) {
               Alert.alert('Error', error instanceof Error ? error.message : 'An error occurred while deleting your account.');
             }
@@ -380,7 +374,7 @@ export default function SettingsScreen() {
         },
       ]
     );
-  }, [update]);
+  }, [router, update]);
 
   return (
     <View style={[styles.outerContainer, { backgroundColor: bg }]}>
@@ -518,7 +512,7 @@ export default function SettingsScreen() {
           />
           <SettingsRow
             label="Delete Account"
-            description={Platform.OS === 'ios' ? 'Delete your Expert AI server account; local data remains' : 'Permanently delete your account and all associated data'}
+            description={Platform.OS === 'ios' ? 'Verify your identity and request account deletion' : 'Permanently delete your account and all associated data'}
             isDark={isDark}
             onPress={handleDeleteAccount}
             right={<Trash2 size={16} color="#D32F2F" strokeWidth={1.8} />}
@@ -528,7 +522,10 @@ export default function SettingsScreen() {
 
         {/* AI Model Information */}
         <SettingsSection title="AI Model" icon={Info} isDark={isDark} textPrimary={textPrimary}>
-          <SettingsRow
+          {Platform.OS === 'ios' ? (
+            <SettingsRow label="AI data sharing" description="Review AI destinations and manage permission" isDark={isDark}
+              onPress={() => router.push({ pathname: '/simple-chat', params: { openIosAiConsent: '1' } })} />
+          ) : <SettingsRow
             label="Powered by"
             isDark={isDark}
             right={
@@ -536,7 +533,7 @@ export default function SettingsScreen() {
                 OpenRouter
               </Text>
             }
-          />
+          />}
           <SettingsRow
             label="AI Disclosure"
             description="Learn about AI-generated content"

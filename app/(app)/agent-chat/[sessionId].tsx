@@ -1,4 +1,5 @@
 ﻿import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { requireVerifiedIosAgentConsent } from '@/features/auth/use-verified-ios-consent';
 import {
   Alert,
   ActivityIndicator,
@@ -157,6 +158,7 @@ export default function ChatSessionScreen() {
           : session.prompt;
 
       try {
+        await requireVerifiedIosAgentConsent(true);
         await sendFn(text, images ? { images } : undefined);
         if (isFirst) {
           if (timeoutRef.current) clearTimeout(timeoutRef.current);
@@ -185,7 +187,7 @@ export default function ChatSessionScreen() {
       const at = session.messages.findIndex((item) => item.id === message.id);
       const original = session.messages.slice(0, at).reverse().find((item) => item.role === 'user')?.text?.trim();
       if (!original) { Alert.alert('Cannot regenerate', 'The original request is no longer in this chat history.'); return; }
-      try { await session.followUp(`Please regenerate your previous answer to this request with a fresh response:\n\n${original}`); }
+      try { await requireVerifiedIosAgentConsent(true); await session.followUp(`Please regenerate your previous answer to this request with a fresh response:\n\n${original}`); }
       catch (error) { Alert.alert('Could not regenerate', error instanceof Error ? error.message : 'Please retry.'); }
       return;
     }

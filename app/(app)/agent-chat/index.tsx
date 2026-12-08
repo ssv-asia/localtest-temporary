@@ -1,3 +1,4 @@
+import { requireVerifiedIosAgentConsent } from '@/features/auth/use-verified-ios-consent';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -136,6 +137,7 @@ function ComputerAgentChatScreen() {
       setPendingPrompt(text);
 
       try {
+        await requireVerifiedIosAgentConsent(true);
         const prepared = await ensureSession();
         if (generation !== generationRef.current) return;
         if (!prepared) { setSending(false); throw new Error('Failed to create chat session'); }

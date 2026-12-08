@@ -19,8 +19,8 @@ export function createStagedIosReviewClient(gatewayBase: string, transport: Tran
   const base = new URL(gatewayBase);
   if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash) fail('unavailable');
   const urlFor = (path: string) => new URL(path, base.origin).href;
-  async function request(path: string, token: string, method: 'GET' | 'POST', signal?: AbortSignal, body?: Json) {
-    const headers = { Authorization: bearer(token), Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) };
+  async function request(path: string, token: string, method: 'GET' | 'POST', signal?: AbortSignal, body?: Json, extraHeaders?: Record<string, string>) {
+    const headers = { Authorization: bearer(token), Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), ...extraHeaders };
     let response: Awaited<ReturnType<Transport>>;
     try {
       response = await transport(urlFor(path), { method, headers, redirect: 'error', cache: 'no-store', signal,
@@ -49,15 +49,15 @@ export function createStagedIosReviewClient(gatewayBase: string, transport: Tran
     return valid;
   }
   return {
-    async readConsent(accountToken: string, signal?: AbortSignal) {
+    async readConsent(accountToken: string, signal?: AbortSignal, paired = false) {
       const cap = await capabilities(accountToken, signal);
-      if (!cap.consentVersion) return fail('unsupported');
+      if (!cap.fullIosConsent || !cap.consentVersion || (paired && !cap.pairedIosConsent)) return fail('unsupported');
       return consentReceipt(accountToken, cap.consentVersion, signal);
     },
     async decideConsent(accountToken: string, shownPolicyVersion: string, decision: 'accept' | 'withdraw', signal?: AbortSignal) {
       if (decision !== 'accept' && decision !== 'withdraw') return fail('unsupported');
       const cap = await capabilities(accountToken, signal);
-      if (!cap.consentVersion || cap.consentVersion !== shownPolicyVersion) return fail('version_changed');
+      if (!cap.fullIosConsent || !cap.consentVersion || cap.consentVersion !== shownPolicyVersion) return fail('version_changed');
       const { httpStatus } = await request('/v1/ai/consent', accountToken, 'POST', signal,
         { policyVersion: shownPolicyVersion, decision });
       if (httpStatus !== 200 && httpStatus !== 204) return fail('invalid_receipt');
@@ -65,14 +65,35 @@ export function createStagedIosReviewClient(gatewayBase: string, transport: Tran
       if (receipt.accepted !== (decision === 'accept')) return fail('invalid_receipt');
       return receipt;
     },
-    async beginDeletion(freshAuthToken: string, userConfirmed: boolean, signal?: AbortSignal) {
+    async beginDeletionVerification(accountToken: string, signal?: AbortSignal) {
+      const cap = await capabilities(accountToken, signal);
+      if (!cap.verifiedDeletion) return fail('unsupported');
+      const { httpStatus, json } = await request('/account/deletion/reauth/start', accountToken, 'POST', signal, {});
+      const value = json as { challengeId?: unknown } | null;
+      if (httpStatus !== 200 || !value || typeof value.challengeId !== 'string' ||
+        !/^[A-Za-z0-9_-]{8,160}$/.test(value.challengeId)) return fail('invalid_receipt');
+      return value.challengeId;
+    },
+    async verifyDeletionCode(accountToken: string, challengeId: string, code: string, signal?: AbortSignal) {
+      if (!/^[0-9]{6}$/.test(code) || !/^[A-Za-z0-9_-]{8,160}$/.test(challengeId)) return fail('unauthorized');
+      const { httpStatus, json } = await request('/account/deletion/reauth/verify', accountToken, 'POST', signal, {challengeId, code});
+      const value = json as { deletionGrant?: unknown } | null;
+      if (httpStatus !== 200 || !value || typeof value.deletionGrant !== 'string') return fail('invalid_receipt');
+      bearer(value.deletionGrant); // Validate before it can become a header.
+      return value.deletionGrant;
+    },
+    async beginDeletion(accountToken: string, grant: string, requestId: string, userConfirmed: boolean, signal?: AbortSignal) {
       // Fresh authentication has to be checked by Gateway; no stored-session
       // fallback. A capability cannot substitute for a new confirmation.
       if (userConfirmed !== true) return fail('unsupported');
-      const cap = await capabilities(freshAuthToken, signal);
-      if (!cap.verifiedDeletion) return fail('unsupported');
-      const { httpStatus, json } = await request('/account/deletion', freshAuthToken, 'POST', signal);
-      const receipt = decodeDeletionStart(httpStatus, json, cap.verifiedDeletion);
+      bearer(grant);
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) return fail('unsupported');
+      // Capability was checked for this authenticated account before issuing
+      // the one-time grant. Don't re-check here: a lost deletion response may
+      // have revoked the session, and the server owns idempotent receipt recovery.
+      const { httpStatus, json } = await request('/account/deletion', accountToken, 'POST', signal, undefined,
+        { 'X-Deletion-Grant': grant, 'Idempotency-Key': requestId });
+      const receipt = decodeDeletionStart(httpStatus, json, true);
       if (!receipt) return fail('invalid_receipt');
       return receipt;
     },
