@@ -1,5 +1,5 @@
 import React, { useEffect } from "react";
-import { Image, Platform, StyleSheet, Text, View } from "react-native";
+import { AppState, Image, Platform, StyleSheet, Text, View } from "react-native";
 import {
   DarkTheme,
   DefaultTheme,
@@ -154,6 +154,12 @@ function RootLayout() {
       await NotificationsService.init();
       await Promise.allSettled([NotificationsService.refreshIosHelpfulTips(), reconcileIosCheckIn()]);
     })().catch(() => {});
+    const alerts = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && useAppSettingsStore.getState().loaded) {
+        void NotificationsService.refreshIosHelpfulTips().catch(() => {});
+      }
+    });
+    return () => alerts.remove();
   }, []);
 
   useEffect(() => {
@@ -211,7 +217,7 @@ function RootLayout() {
         router.navigate({ pathname: "/simple-chat", params: { openScheduledTasksId: d.taskId, openScheduledTasksAt: d.scheduledFor } });
       } else if (Platform.OS === 'ios' && d.kind === DAILY_NOTE_CHECK_IN_KIND) {
         router.navigate({ pathname: '/simple-chat', params: { openDailyNoteCheckIn: '1' } });
-      } else if (d?.kind === 'by_the_way') {
+      } else if ((d?.kind === 'by_the_way' || (Platform.OS === 'ios' && d.kind === 'by_the_way_test'))) {
         router.navigate('/simple-chat');
       } else if ((d?.type === 'cloud_response_ready' || d?.type === 'cloud_task_failed') && d.conversationId) {
         router.navigate({ pathname: '/agent-chat', params: { runtime: 'cloud', notificationConversationId: d.conversationId, notificationJobId: d.jobId || undefined } });

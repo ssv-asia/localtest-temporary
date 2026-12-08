@@ -3,6 +3,9 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
 
+const planner = {};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('lib/ios-helpful-tip-plan.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:planner});
+
 function loadService(platform) {
   let permission = 'undetermined';
   let optIn = null;
@@ -14,14 +17,14 @@ function loadService(platform) {
     setNotificationChannelAsync: async () => {},
     getExpoPushTokenAsync: async () => ({data:'ExpoPushToken[fixture]'}),
     getAllScheduledNotificationsAsync: async () => [...state.scheduled],
-    scheduleNotificationAsync: async (item) => { const identifier = String(state.scheduled.length + 1); state.scheduled.push({...item, identifier}); return identifier; },
+    scheduleNotificationAsync: async (item) => { const identifier = item.identifier ?? String(state.scheduled.length + 1); state.scheduled.push({...item, identifier}); return identifier; },
     cancelScheduledNotificationAsync: async (id) => { state.cancelled.push(id); state.scheduled = state.scheduled.filter(n => n.identifier !== id); },
     SchedulableTriggerInputTypes: { DATE:'date', TIME_INTERVAL:'interval' },
     AndroidImportance: {HIGH:'high'}, AndroidNotificationVisibility:{PUBLIC:'public'},
   };
   const exportsObj = {};
   const modules = {
-    'expo-notifications':expo, 'react-native':{Platform:{OS:platform}},
+    'expo-notifications':expo, './ios-helpful-tip-plan':planner, 'react-native':{Platform:{OS:platform}},
     'expo-constants':{default:{expoConfig:{extra:{eas:{projectId:'test-project'}}}}},
     'expo-secure-store':{getItemAsync:async () => optIn},
     '@/features/settings/store':{useAppSettingsStore:{getState:() => ({pushNotifications:true})}},

@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { useAppSettingsStore } from '@/features/settings/store';
 import * as SecureStore from 'expo-secure-store';
+import { iosTipDate, iosTipSchedule, isHelpfulTip, IOS_TIP_CADENCE_MS } from './ios-helpful-tip-plan';
 
 // Curated "by the way" notifications — rotated through the month at a calm cadence.
 // Kept broad on purpose: Expert AI is a general research/reasoning assistant, not only
@@ -80,6 +81,12 @@ let cachedExpoPushToken: string | null | undefined;
 let cachedAndroidPushToken: string | null | undefined;
 let notificationHandlerConfigured = false;
 let pushTokenListenerRegistered = false;
+let iosTipQueue: Promise<unknown> = Promise.resolve();
+function serializeIosTips<T>(work: () => Promise<T>): Promise<T> {
+  const result = iosTipQueue.then(work);
+  iosTipQueue = result.catch(() => {});
+  return result;
+}
 
 export class NotificationsService {
   static async setByTheWayNotificationsPreference(enabled: boolean): Promise<void> {
@@ -91,8 +98,84 @@ export class NotificationsService {
   /** Startup refresh is passive and does not opt people into tips. */
   static async refreshIosHelpfulTips(): Promise<void> {
     if (Platform.OS !== 'ios') return;
-    const preference = await SecureStore.getItemAsync(BY_THE_WAY_PREFERENCE_KEY);
-    await this.scheduleByTheWayNotifications(preference === 'true' && useAppSettingsStore.getState().pushNotifications);
+    await serializeIosTips(async () => {
+      const preference = await SecureStore.getItemAsync(BY_THE_WAY_PREFERENCE_KEY);
+      await this.scheduleIosHelpfulTips(preference === 'true' && useAppSettingsStore.getState().pushNotifications);
+    });
+  }
+
+  /** Saved preference and OS queue share a lock with passive reconciliation. */
+  static async setIosHelpfulTipsEnabled(enabled: boolean): Promise<NotificationScheduleResult> {
+    if (Platform.OS !== 'ios') return { ok: false, reason: 'unsupported' };
+    return serializeIosTips(async (): Promise<NotificationScheduleResult> => {
+      if (enabled && (!useAppSettingsStore.getState().pushNotifications || !(await this.requestPermission()))) {
+        return { ok: false, reason: 'permission-denied' };
+      }
+      try {
+        const prior = await SecureStore.getItemAsync(BY_THE_WAY_PREFERENCE_KEY);
+        const result = await this.scheduleIosHelpfulTips(enabled);
+        if (!result.ok) return result;
+        try { await this.setByTheWayNotificationsPreference(enabled); }
+        catch {
+          await this.scheduleIosHelpfulTips(prior === 'true').catch(() => {});
+          return { ok: false, reason: 'schedule-failed' };
+        }
+        return result;
+      } catch { return { ok: false, reason: 'schedule-failed' }; }
+    });
+  }
+
+  static async getIosHelpfulTipsStatus() {
+    if (Platform.OS !== 'ios') return null;
+    const scheduled = (await Notifications.getAllScheduledNotificationsAsync()).filter(isHelpfulTip);
+    const dates = scheduled.map(iosTipDate).filter((date): date is number => date !== null && date > Date.now());
+    return { allowed: useAppSettingsStore.getState().pushNotifications && await this.hasPermission(),
+      count: scheduled.length, nextAt: dates.length ? Math.min(...dates) : null };
+  }
+
+  /** Only a direct test-button gesture; never prompts or changes preferences. */
+  static async sendIosHelpfulTipsTest(): Promise<boolean> {
+    if (Platform.OS !== 'ios' || !useAppSettingsStore.getState().pushNotifications || !(await this.hasPermission())) return false;
+    try {
+      if ((await SecureStore.getItemAsync(BY_THE_WAY_PREFERENCE_KEY)) !== 'true') return false;
+      await Notifications.scheduleNotificationAsync({
+        identifier: 'expert-ai.ios.helpful-tip.test',
+        content: { title: 'Expert AI test alert', body: 'This checks notifications on this iPhone.',
+          sound: 'default', data: { kind: 'by_the_way_test' } },
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 1 },
+      });
+      return true;
+    } catch { return false; }
+  }
+
+  private static async scheduleIosHelpfulTips(enabled: boolean): Promise<NotificationScheduleResult> {
+      if (enabled && (!useAppSettingsStore.getState().pushNotifications || !(await this.hasPermission()))) {
+        return { ok: false, reason: 'permission-denied' };
+      }
+      try {
+        const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+        const tips = scheduled.filter(isHelpfulTip);
+        if (!enabled) {
+          await Promise.all(tips.map((item) => Notifications.cancelScheduledNotificationAsync(item.identifier)));
+          return { ok: true, scheduled: 0 };
+        }
+        let count = tips.length;
+        for (const { id, scheduledFor } of iosTipSchedule(Date.now(), scheduled)) {
+          const message = NOTIFICATION_MESSAGES[Math.floor(scheduledFor / IOS_TIP_CADENCE_MS) % NOTIFICATION_MESSAGES.length];
+          try {
+            const queued = await Notifications.scheduleNotificationAsync({
+              identifier: id,
+              content: { title: message.title, body: message.body, sound: 'default',
+                data: { kind: 'by_the_way', scheduledFor } },
+              trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(scheduledFor) },
+            });
+            if (queued === id) count++;
+          } catch { /* Keep every existing date, even if iOS won't append more. */ }
+        }
+        return count > 0 ? { ok: true, scheduled: count } : { ok: false, reason: 'schedule-failed' };
+      } catch {
+        return { ok: false, reason: 'schedule-failed' };
+      }
   }
 
   /** Subscribe to taps on a system notification so callers can reconcile or
@@ -273,9 +356,7 @@ export class NotificationsService {
   ): Promise<NotificationScheduleResult> {
     if (Platform.OS === 'web') return { ok: false, reason: 'unsupported' };
 
-    if (enabled && Platform.OS === 'ios' && !(await this.hasPermission())) {
-      return { ok: false, reason: 'permission-denied' };
-    }
+    if (Platform.OS === 'ios') return serializeIosTips(() => this.scheduleIosHelpfulTips(enabled));
 
     // Remove only this feature's scheduled tips. A global cancel would also
     // delete task reminders and other app-owned local notifications.
@@ -288,7 +369,7 @@ export class NotificationsService {
     }
     if (!useAppSettingsStore.getState().pushNotifications) return { ok: false, reason: 'permission-denied' };
     const permission = await Notifications.getPermissionsAsync().catch(() => ({ status: 'undetermined' as const }));
-    if (permission.status !== 'granted' && (Platform.OS === 'ios' || !(await this.requestPermission()))) return { ok: false, reason: 'permission-denied' };
+    if (permission.status !== 'granted' && !(await this.requestPermission())) return { ok: false, reason: 'permission-denied' };
     // Do not reset the notification clock every time the app opens. Refill the
     // rolling queue only after half of its three-hour reminders have fired.
     if (tips.length >= 8) return { ok: true, scheduled: tips.length };

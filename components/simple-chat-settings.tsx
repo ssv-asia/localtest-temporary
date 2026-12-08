@@ -20,7 +20,6 @@ import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useThemeStore, type ThemePreset } from '@/lib/theme-store';
 import { IosCheckInSettings } from '@/features/daily-notes/ios-check-in-settings';
 import { NotificationsService } from '@/lib/notifications-service';
-import { useScheduledTasksStore } from '@/features/scheduled-tasks/store';
 import { useAppSettingsStore } from '@/features/settings/store';
 import { AECKnowledgeSection } from '@/components/aec-knowledge-section';
 import { getSession, type Session } from '@/lib/auth';
@@ -48,6 +47,10 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const [preferenceError, setPreferenceError] = useState<string | null>(null);
   const [loadingNotifications, setLoadingNotifications] = useState(true);
+  const [iosTipStatus, setIosTipStatus] = useState<Awaited<ReturnType<typeof NotificationsService.getIosHelpfulTipsStatus>>>(null);
+  const [iosTipAction, setIosTipAction] = useState(false);
+  const [iosTipTest, setIosTipTest] = useState('');
+  const iosTipActionRef = React.useRef(false);
   const [session, setSession] = useState<Session | null>(null);
   const [themeColors, setThemeColors] = useState(getColors());
   const [appLockMode, setAppLockModeState] = useState<AppLockMode>('off');
@@ -185,41 +188,40 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
     }
   };
 
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || !visible) return;
+    let current = true;
+    void NotificationsService.getIosHelpfulTipsStatus().then((status) => { if (current) setIosTipStatus(status); }).catch(() => { if (current) setIosTipStatus(null); });
+    return () => { current = false; };
+  }, [visible, notificationsEnabled]);
+
   const handleNotificationToggle = async (value: boolean) => {
+    if (Platform.OS === 'ios') {
+      if (iosTipActionRef.current) return;
+      iosTipActionRef.current = true;
+      setIosTipAction(true);
+      setPreferenceError(null);
+      setIosTipTest('');
+      try {
+        const result = await NotificationsService.setIosHelpfulTipsEnabled(value);
+        if (result.ok) setNotificationsEnabled(value);
+        else setPreferenceError(result.reason === 'permission-denied'
+          ? 'Turn on Expert AI notifications in app and iPhone Settings, then try again.'
+          : 'Could not update the tip schedule. Your saved preference is unchanged.');
+      } finally { iosTipActionRef.current = false; setIosTipAction(false); }
+      return;
+    }
     setPreferenceError(null);
     const previousValue = notificationsEnabled;
     try {
-      // Only this explicit switch gesture may request iOS notification access.
-      const notificationResult = Platform.OS === 'ios' && value && !(await NotificationsService.requestPermission())
-        ? { ok: false as const, reason: 'permission-denied' as const }
-        : await NotificationsService.scheduleByTheWayNotificationsWithResult(value);
-      if (Platform.OS === 'ios' && value && !notificationResult.ok) {
-        try {
-          await SecureStore.setItemAsync(NOTIFICATIONS_STORAGE_KEY, 'false');
-          setNotificationsEnabled(false);
-        } catch {
-          setNotificationsEnabled(previousValue);
-          setPreferenceError('Notification preference could not be saved. Try again.');
-          return;
-        }
-        setPreferenceError(notificationResult.reason === 'permission-denied'
-          ? 'Allow Expert AI notifications in iPhone Settings, then turn this on again.'
-          : 'iPhone could not schedule these notifications. Free up notification space or try again later.');
-        return;
-      }
+      await NotificationsService.scheduleByTheWayNotificationsWithResult(value);
       if (Platform.OS === 'web') {
         localStorage.setItem(NOTIFICATIONS_STORAGE_KEY, String(value));
       } else {
         await SecureStore.setItemAsync(NOTIFICATIONS_STORAGE_KEY, String(value));
       }
       setNotificationsEnabled(value);
-      if (Platform.OS === 'ios' && value) {
-        try {
-          await useScheduledTasksStore.getState().restoreMissingReminders();
-        } catch {
-          setPreferenceError('Helpful tips are on, but one or more scheduled task reminders could not be restored. Open Scheduled Tasks and retry.');
-        }
-      }
+
     } catch (err) {
       console.warn('[Settings] Failed to update notifications:', err);
       setNotificationsEnabled(previousValue);
@@ -378,6 +380,7 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
                 {!loadingNotifications && (
                   <Switch
                     value={notificationsEnabled}
+                    disabled={Platform.OS === 'ios' && iosTipAction}
                     onValueChange={handleNotificationToggle}
                     trackColor={{ false: colors.border, true: '#34C759' }}
                     thumbColor={notificationsEnabled ? '#fff' : '#999'}
@@ -388,6 +391,28 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
               <Text style={[styles.hint, { color: colors.textSecondary, marginTop: 12 }]}>
                 Get research tips, use case ideas, and fascinating tech facts — or turn them off anytime
               </Text>
+              {Platform.OS === 'ios' && notificationsEnabled ? <>
+                {iosTipStatus ? <Text style={[styles.hint, { color: colors.textSecondary }]}>
+                  {!iosTipStatus.allowed ? 'Tips paused: notifications are off.' : iosTipStatus.nextAt
+                    ? 'Next tip scheduled: ' + new Date(iosTipStatus.nextAt).toLocaleString()
+                    : iosTipStatus.count ? 'Existing tips are still scheduled.' : 'No tips are currently scheduled.'}
+                </Text> : null}
+                <Pressable accessibilityRole="button" disabled={iosTipAction || iosTipStatus?.allowed !== true}
+                  style={{ minHeight: 44, justifyContent: 'center' }}
+                  onPress={async () => {
+                    if (iosTipActionRef.current) return;
+                    iosTipActionRef.current = true;
+                    setIosTipAction(true);
+                    try {
+                      setIosTipTest(await NotificationsService.sendIosHelpfulTipsTest()
+                        ? 'Test alert scheduled. Check Notification Center.'
+                        : 'The test alert could not be scheduled. Check iPhone notification settings.');
+                    } finally { iosTipActionRef.current = false; setIosTipAction(false); }
+                  }}>
+                  <Text style={{ color: colors.accent }}>Send test alert</Text>
+                </Pressable>
+                {iosTipTest ? <Text accessibilityRole="alert" style={[styles.hint, { color: colors.textSecondary }]}>{iosTipTest}</Text> : null}
+              </> : null}
               {Platform.OS === 'ios' ? <IosCheckInSettings visible={visible} colors={colors} /> : null}
             </View>
 
