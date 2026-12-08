@@ -49,6 +49,7 @@ import { NotificationsService } from '@/lib/notifications-service';
 import { AECKnowledgeService } from '@/lib/aec-knowledge-service';
 import { executeMcpToolOnGateway, getMcpToolPermission, isMcpToolApprovalRequired } from '@/lib/mcp-tool-executor';
 import { SimpleChatSettings } from '@/components/simple-chat-settings';
+import { CompanionSlot } from '@/features/mascot/companion-slot';
 import { GoogleSignInButton, clearGoogleAccount, isGoogleSignInAvailable } from '@/components/google-sign-in-button';
 import { AppleSignInButton } from '@/components/apple-sign-in-button';
 import { VoiceInputButton, VoiceRecordingIndicator } from '@/components/voice-input-button';
@@ -6540,6 +6541,15 @@ export default function SimpleChatScreen() {
         </Pressable>
       ) : null}
 
+      {Platform.OS === 'ios' ? <CompanionSlot
+        blocked={!taskViewFocused || !appLockChecked || isLocked || isKeyboardVisible || !!activeDocument || docFullView
+          || historyOpen || inChatSearchOpen || scheduleNewOpen || plannerOpen || noteWriterOpen || extractOpen
+          || accountOpen || accountDeletionOpen || settingsOpen || sidePanelOpen || adminOpen || signInOpen
+          || onboardingOpen || assistantOpen || trialGateOpen || helpCenterOpen || showAiDisclaimer}
+        busy={agentPhase !== 'idle' || currentConversationDurableJobActive || currentConversationBusy}
+        foregroundColor={colors.textSecondary}
+        style={messages.length ? { alignSelf: 'flex-end', marginHorizontal: 12 } : undefined}
+      /> : null}
       <ScrollView
         ref={listRef}
         style={{ flex: 1 }}

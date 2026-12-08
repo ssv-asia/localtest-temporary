@@ -19,6 +19,7 @@ import { Colors, Fonts } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useThemeStore, type ThemePreset } from '@/lib/theme-store';
 import { IosCheckInSettings } from '@/features/daily-notes/ios-check-in-settings';
+import { COMPANION_ENABLED_KEY } from '@/features/mascot/companion-slot';
 import { NotificationsService } from '@/lib/notifications-service';
 import { useAppSettingsStore } from '@/features/settings/store';
 import { AECKnowledgeSection } from '@/components/aec-knowledge-section';
@@ -44,6 +45,29 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
   // height actually updates if the device rotates while it's open.
   const { height: windowHeight } = useWindowDimensions();
   const { settings, setPreset, getColors } = useThemeStore();
+  const [companionShown, setCompanionShown] = useState<boolean | null>(null);
+  const [companionSaving, setCompanionSaving] = useState(false);
+  const [companionError, setCompanionError] = useState(false);
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || !visible) return;
+    let current = true;
+    setCompanionShown(null);
+    setCompanionError(false);
+    void SecureStore.getItemAsync(COMPANION_ENABLED_KEY).then(value => {
+      if (current) setCompanionShown(value !== 'true');
+    }).catch(() => { if (current) setCompanionError(true); });
+    return () => { current = false; };
+  }, [visible]);
+  const setCompanionVisibility = async (shown: boolean) => {
+    setCompanionSaving(true);
+    setCompanionError(false);
+    try {
+      await SecureStore.setItemAsync(COMPANION_ENABLED_KEY, String(!shown));
+      setCompanionShown(shown);
+    } catch { setCompanionError(true); }
+    finally { setCompanionSaving(false); }
+  };
+
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const [preferenceError, setPreferenceError] = useState<string | null>(null);
   const [loadingNotifications, setLoadingNotifications] = useState(true);
@@ -417,6 +441,21 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
               {Platform.OS === 'ios' ? <IosCheckInSettings visible={visible} colors={colors} /> : null}
             </View>
 
+            {Platform.OS === 'ios' ? (
+              <View style={styles.section}>
+                <Text style={[styles.sectionTitle, { color: colors.text }]}>Companion</Text>
+                <View style={[styles.settingRow, { backgroundColor: colors.surfaceRaised, borderColor: colors.border, justifyContent: 'space-between' }]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.settingLabel, { color: colors.text }]}>Show companion</Text>
+                    <Text style={[styles.hint, { color: colors.textSecondary }]}>Show the owl in Simple Chat and Agent Cloud.</Text>
+                    {companionError ? <Text accessibilityRole="alert" style={[styles.hint, { color: colors.textSecondary }]}>Could not update your companion preference.</Text> : null}
+                  </View>
+                  <Switch accessibilityLabel="Show companion" value={companionShown === true}
+                    disabled={companionShown === null || companionSaving}
+                    onValueChange={shown => { void setCompanionVisibility(shown); }} />
+                </View>
+              </View>
+            ) : null}
             {/* Answer style — quick global toggles that shape every reply in chat mode. */}
             <View style={styles.section}>
               <Text style={[styles.sectionTitle, { color: colors.text }]}>Answer style</Text>
