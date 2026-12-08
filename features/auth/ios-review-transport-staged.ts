@@ -1,0 +1,87 @@
+import { decodeConsentReceipt, decodeDeletionStart, decodeDeletionStatus, decodeReviewCapabilities } from './ios-review-contract-proposal';
+
+/** Staging transport only. No default fetcher, production binding or runtime import. */
+type Transport = (url: string, request: {
+  method: 'GET' | 'POST'; headers: Record<string, string>; body?: string; signal?: AbortSignal;
+  redirect: 'error'; cache: 'no-store';
+}) => Promise<{ status: number; json(): Promise<unknown> }>;
+type Code = 'unsupported' | 'unauthorized' | 'version_changed' | 'unavailable' | 'invalid_receipt';
+export class IosReviewContractError extends Error {
+  constructor(public readonly code: Code) { super(code); }
+}
+function fail(code: Code): never { throw new IosReviewContractError(code); }
+function bearer(token: string) {
+  if (typeof token !== 'string' || !/^[a-zA-Z\d._~+/=-]{8,4096}$/.test(token)) fail('unauthorized');
+  return 'Bearer ' + token;
+}
+
+export function createStagedIosReviewClient(gatewayBase: string, transport: Transport) {
+  const base = new URL(gatewayBase);
+  if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash) fail('unavailable');
+  const urlFor = (path: string) => new URL(path, base.origin).href;
+  async function request(path: string, token: string, method: 'GET' | 'POST', signal?: AbortSignal, body?: Json) {
+    const headers = { Authorization: bearer(token), Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) };
+    let response: Awaited<ReturnType<Transport>>;
+    try {
+      response = await transport(urlFor(path), { method, headers, redirect: 'error', cache: 'no-store', signal,
+        ...(body ? { body: JSON.stringify(body) } : {}) });
+    } catch { return fail('unavailable'); }
+    if (response.status === 401 || response.status === 403) return fail('unauthorized');
+    if (response.status === 404) return fail('unsupported');
+    if (response.status === 409) return fail('version_changed');
+    if (![200, 202, 204].includes(response.status)) return fail('unavailable');
+    let json: unknown;
+    if (response.status !== 204) {
+      try { json = await response.json(); } catch { return fail('invalid_receipt'); }
+    }
+    return { httpStatus: response.status, json };
+  }
+  async function capabilities(token: string, signal?: AbortSignal) {
+    const { httpStatus, json } = await request('/account/capabilities', token, 'GET', signal);
+    const capabilities = httpStatus === 200 && decodeReviewCapabilities(json);
+    if (!capabilities) return fail('invalid_receipt');
+    return capabilities;
+  }
+  async function consentReceipt(token: string, version: string, signal?: AbortSignal) {
+    const { httpStatus, json } = await request('/v1/ai/consent', token, 'GET', signal);
+    const valid = httpStatus === 200 && decodeConsentReceipt(json, version);
+    if (!valid) return fail('invalid_receipt');
+    return valid;
+  }
+  return {
+    async readConsent(accountToken: string, signal?: AbortSignal) {
+      const cap = await capabilities(accountToken, signal);
+      if (!cap.consentVersion) return fail('unsupported');
+      return consentReceipt(accountToken, cap.consentVersion, signal);
+    },
+    async decideConsent(accountToken: string, shownPolicyVersion: string, decision: 'accept' | 'withdraw', signal?: AbortSignal) {
+      if (decision !== 'accept' && decision !== 'withdraw') return fail('unsupported');
+      const cap = await capabilities(accountToken, signal);
+      if (!cap.consentVersion || cap.consentVersion !== shownPolicyVersion) return fail('version_changed');
+      const { httpStatus } = await request('/v1/ai/consent', accountToken, 'POST', signal,
+        { policyVersion: shownPolicyVersion, decision });
+      if (httpStatus !== 200 && httpStatus !== 204) return fail('invalid_receipt');
+      const receipt = await consentReceipt(accountToken, shownPolicyVersion, signal);
+      if (receipt.accepted !== (decision === 'accept')) return fail('invalid_receipt');
+      return receipt;
+    },
+    async beginDeletion(freshAuthToken: string, userConfirmed: boolean, signal?: AbortSignal) {
+      // Fresh authentication has to be checked by Gateway; no stored-session
+      // fallback. A capability cannot substitute for a new confirmation.
+      if (userConfirmed !== true) return fail('unsupported');
+      const cap = await capabilities(freshAuthToken, signal);
+      if (!cap.verifiedDeletion) return fail('unsupported');
+      const { httpStatus, json } = await request('/account/deletion', freshAuthToken, 'POST', signal);
+      const receipt = decodeDeletionStart(httpStatus, json, cap.verifiedDeletion);
+      if (!receipt) return fail('invalid_receipt');
+      return receipt;
+    },
+    async readDeletionStatus(scopedStatusToken: string, operationId: string, signal?: AbortSignal) {
+      const { httpStatus, json } = await request('/account/deletion/status', scopedStatusToken, 'GET', signal);
+      const receipt = decodeDeletionStatus(httpStatus, json, operationId);
+      if (!receipt) return fail('invalid_receipt');
+      return receipt;
+    },
+  };
+}
+type Json = Record<string, unknown>;
