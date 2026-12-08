@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Keyboard,
   KeyboardAvoidingView,
-  InputAccessoryView,
   Modal,
   Platform,
   Pressable,
@@ -13,14 +13,19 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { prepareDailyNoteBackup } from './prepare-daily-note-backup';
+import { DailyNoteArchiveBackup } from './archive-backup-screen';
+import type { DailyBackupDraft } from './archive-backup';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Fonts } from '@/constants/theme';
+import * as Clipboard from 'expo-clipboard';
+import { EditorToolbar, getEditorViewStyle } from '@/features/writing/editor-toolbar';
+import { applyEditorClipboardAction, defaultEditorView, expandEditorSelection, normalizeEditorSelection, type SelectionAction, toggleInline, toggleLinePrefix, type EditorSelection, type InlineFormat } from '@/features/writing/editor-format';
 import {
   NoteMarkdown,
   autoContinueList,
   notePaletteFrom,
-  toggleLinePrefix,
   wordCount,
 } from '@/features/daily-notes/note-markdown';
 
@@ -78,6 +83,8 @@ export function NoteWriter({
 }: NoteWriterProps) {
   const insets = useSafeAreaInsets();
   const [draft, setDraft] = useState(body);
+  const [view, setView] = useState(defaultEditorView);
+  const undo = useRef<{ text: string; selection: EditorSelection; after: string } | null>(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const [mode, setMode] = useState<'write' | 'read'>('write');
@@ -88,11 +95,15 @@ export function NoteWriter({
   const selectionRef = useRef(selection);
   const [applySel, setApplySel] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [backupDraft, setBackupDraft] = useState<DailyBackupDraft | null>(null);
+  useEffect(() => { setBackupDraft(null); }, [visible, noteId]);
   const [saveState, setSaveState] = useState<'saved' | 'pending' | 'error'>('saved');
   const [words, setWords] = useState(() => wordCount(body));
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [iosKeyboardVisible, setIosKeyboardVisible] = useState(false);
   const inputRef = useRef<TextInput>(null);
+  const activeNote = useRef({ visible, noteId, mode });
+  activeNote.current = { visible, noteId, mode };
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveRevisionRef = useRef(0);
   const lastId = useRef<string | null>(null);
@@ -109,6 +120,9 @@ export function NoteWriter({
     if (noteId !== lastId.current) {
       lastId.current = noteId;
       setDraft(body);
+      undo.current = null;
+      selectionRef.current = { start: 0, end: 0 };
+      setApplySel(false);
       setMode('write');
       setMenuOpen(false);
       setSaveState('saved');
@@ -146,6 +160,12 @@ export function NoteWriter({
     },
     [],
   );
+
+  useEffect(() => {
+    if (!applySel) return;
+    const timer = setTimeout(() => setApplySel(false), 180);
+    return () => clearTimeout(timer);
+  }, [applySel, selection]);
 
   const scheduleSave = (next: string) => {
     if (Platform.OS !== 'ios') {
@@ -196,7 +216,9 @@ export function NoteWriter({
   };
 
   const handleChange = (next: string) => {
+    undo.current = null;
     const cont = autoContinueList(draftRef.current, next);
+    draftRef.current = cont?.text ?? next;
     if (cont) {
       setDraft(cont.text);
       const nextSelection = { start: cont.caret, end: cont.caret };
@@ -210,17 +232,61 @@ export function NoteWriter({
     }
   };
 
-  const applyPrefix = (kind: 'task' | 'heading' | 'bullet' | 'quote') => {
-    const res = toggleLinePrefix(draftRef.current, selectionRef.current.start, kind);
-    setDraft(res.text);
-    const nextSelection = { start: res.caret, end: res.caret };
+  const setFormatted = (text: string, nextSelection: EditorSelection) => {
+    draftRef.current = text;
+    setDraft(text);
     selectionRef.current = nextSelection;
     setSelection(nextSelection);
     setApplySel(true);
-    scheduleSave(res.text);
+    scheduleSave(text);
     inputRef.current?.focus();
   };
+  const applyPrefix = (kind: 'task' | 'heading' | 'bullet' | 'number' | 'quote') => {
+    const text = draftRef.current;
+    const before = selectionRef.current;
+    const res = toggleLinePrefix(text, before.start, kind);
+    undo.current = { text, selection: before, after: res.text };
+    setFormatted(res.text, { start: res.caret, end: res.caret });
+  };
+  const applyInline = (kind: InlineFormat) => {
+    const text = draftRef.current;
+    const before = selectionRef.current;
+    const res = toggleInline(text, before, kind);
+    undo.current = { text, selection: before, after: res.text };
+    setFormatted(res.text, res.selection);
+  };
+  const undoFormat = () => {
+    const previous = undo.current;
+    if (!previous || previous.after !== draftRef.current) return;
+    undo.current = null;
+    setFormatted(previous.text, previous.selection);
+  };
 
+  const selectText = (next: EditorSelection) => {
+    selectionRef.current = next;
+    setSelection(next);
+    setApplySel(true);
+    inputRef.current?.focus();
+  };
+  const useClipboard = async (action: SelectionAction) => {
+    const original = draftRef.current;
+    const result = await applyEditorClipboardAction(action, original, selectionRef.current, {
+      writeClipboard: Clipboard.setStringAsync,
+      isCurrent: (text, span) => {
+        const current = normalizeEditorSelection(draftRef.current, selectionRef.current);
+        return activeNote.current.visible && activeNote.current.noteId === noteId && activeNote.current.mode === 'write'
+          && draftRef.current === text && current.start === span.start && current.end === span.end;
+      },
+      applyCut: (next, span) => {
+        undo.current = { text: original, selection: span, after: next };
+        setFormatted(next, { start: span.start, end: span.start });
+      },
+    });
+    if (!activeNote.current.visible || activeNote.current.noteId !== noteId) return;
+    if (result === 'empty') Alert.alert('Select text first', 'Tap Line or Paragraph, or select text in the editor.');
+    if (result === 'failed') Alert.alert('Could not copy text', 'Your note was not changed.');
+    if (result === 'changed') Alert.alert('Copied, not cut', 'The note or selection changed before cut finished.');
+  };
   const close = async () => {
     if (Platform.OS !== 'ios') {
       persistNow(draftRef.current);
@@ -229,6 +295,7 @@ export function NoteWriter({
       return;
     }
     if (!(await persistNow(draftRef.current))) return;
+    activeNote.current.visible = false;
     Keyboard.dismiss();
     onClose();
   };
@@ -239,20 +306,10 @@ export function NoteWriter({
     ? iosKeyboardVisible ? 0 : Math.max(insets.bottom, 8)
     : keyboardHeight > 0 ? keyboardHeight : Math.max(insets.bottom, 8);
 
-  const renderToolbar = () => (
-    <View style={[styles.toolbar, { backgroundColor: colors.surfaceRaised, borderColor: colors.border }]}>
-      <ToolIcon icon="checkbox-outline" color={colors.text} onPress={() => applyPrefix('task')} />
-      <ToolIcon icon="text-outline" color={colors.text} onPress={() => applyPrefix('heading')} />
-      <ToolIcon icon="list-outline" color={colors.text} onPress={() => applyPrefix('bullet')} />
-      <ToolIcon icon="chatbox-ellipses-outline" color={colors.text} onPress={() => applyPrefix('quote')} />
-      <View style={{ flex: 1 }} />
-      <ToolIcon icon="chevron-down" color={colors.textSecondary} onPress={() => Keyboard.dismiss()} />
-    </View>
-  );
-
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={close}>
+    <Modal visible={visible} animationType="slide" onRequestClose={() => { if (backupDraft) setBackupDraft(null); else void close(); }}>
       <View style={[styles.root, { backgroundColor: colors.background, paddingTop: insets.top }]}>
+        {backupDraft ? <DailyNoteArchiveBackup draft={backupDraft} colors={colors} onClose={() => setBackupDraft(null)} /> : <>
         {/* Top bar */}
         <View style={[styles.topBar, { borderBottomColor: colors.border }]}>
           <Pressable onPress={close} hitSlop={8} style={styles.topIcon}>
@@ -326,6 +383,21 @@ export function NoteWriter({
         {/* Overflow menu */}
         {menuOpen ? (
           <View style={[styles.menu, { backgroundColor: colors.surfaceRaised, borderColor: colors.border }]}>
+            {Platform.OS === 'ios' && isViewingToday && noteId ? (
+              <Pressable accessibilityRole="button" onPress={() => {
+                const markdown = draftRef.current;
+                const backup = prepareDailyNoteBackup(noteId, markdown);
+                if (!backup) { Alert.alert('Nothing to back up', 'Write something in today\'s note first.'); return; }
+                setMenuOpen(false);
+                Keyboard.dismiss();
+                void persistNow(markdown).then(saved => {
+                  if (saved && activeNote.current.visible && activeNote.current.noteId === noteId && draftRef.current === markdown) setBackupDraft(backup);
+                });
+              }} style={({ pressed }) => [styles.menuItem, { opacity: pressed ? 0.6 : 1 }]}>
+                <Ionicons name="archive-outline" size={18} color={colors.text} />
+                <Text style={[styles.menuLabel, { color: colors.text }]}>Back up to private archive</Text>
+              </Pressable>
+            ) : null}
             {actions.map((a) => (
               <Pressable
                 key={a.label}
@@ -341,6 +413,23 @@ export function NoteWriter({
               </Pressable>
             ))}
           </View>
+        ) : null}
+
+        {/* Keep writing actions outside the keyboard-adjusted body. */}
+        {mode === 'write' ? (
+      <EditorToolbar palette={{ background: colors.surfaceRaised, border: colors.border, text: colors.text }} view={view} onView={setView} onInline={applyInline}
+        onSelect={(unit) => selectText(expandEditorSelection(draftRef.current, selectionRef.current, unit))}
+        onClipboard={(action) => { void useClipboard(action); }}
+        onUndo={undo.current?.after === draft ? undoFormat : undefined}
+        actions={[
+          { label: 'Heading', short: 'H', run: () => applyPrefix('heading') },
+          { label: 'Bulleted list', short: 'List', run: () => applyPrefix('bullet') },
+        { label: 'Numbered list', short: '1.', run: () => applyPrefix('number') },
+          { label: 'Checklist', short: 'Task', run: () => applyPrefix('task') },
+          { label: 'Quote', short: 'Quote', run: () => applyPrefix('quote') },
+          { label: 'Hide keyboard', short: 'Hide', run: () => Keyboard.dismiss() },
+        ]}
+      />
         ) : null}
 
         {/* Body */}
@@ -359,25 +448,23 @@ export function NoteWriter({
                   // Track the caret without re-rendering the full writer on
                   // every selection/scroll event. Selection is only React
                   // state when applying a formatting command.
-                  selectionRef.current = e.nativeEvent.selection;
+                  const next = e.nativeEvent.selection;
+                  if (applySel && (selection.start !== next.start || selection.end !== next.end)) return;
+                  selectionRef.current = next;
                   if (applySel) setApplySel(false);
                 }}
                 selection={applySel ? selection : undefined}
                 onBlur={() => persistNow(draftRef.current)}
                 multiline
                 autoFocus
-                inputAccessoryViewID={Platform.OS === 'ios' ? 'daily-note-format-toolbar' : undefined}
                 placeholder="Start writing…"
                 placeholderTextColor={colors.textTertiary}
-                style={[styles.editor, { color: colors.text }]}
+                style={[styles.editor, { color: colors.text }, getEditorViewStyle(view, 16.5, 26)]}
                 textAlignVertical="top"
                 scrollEnabled
                 autoCorrect
                 keyboardAppearance={isDark ? 'dark' : 'default'}
               />
-              {/* iOS attaches the toolbar to the native keyboard. Android keeps
-                  its existing in-layout toolbar and keyboard inset behavior. */}
-              {Platform.OS !== 'ios' || !iosKeyboardVisible ? renderToolbar() : null}
             </>
           ) : (
             <ScrollView
@@ -403,29 +490,10 @@ export function NoteWriter({
             </ScrollView>
           )}
         </KeyboardAvoidingView>
-        {Platform.OS === 'ios' && mode === 'write' ? (
-          <InputAccessoryView nativeID="daily-note-format-toolbar" backgroundColor={colors.surfaceRaised}>
-            {renderToolbar()}
-          </InputAccessoryView>
-        ) : null}
+        </>}
+
       </View>
     </Modal>
-  );
-}
-
-function ToolIcon({
-  icon,
-  color,
-  onPress,
-}: {
-  icon: keyof typeof Ionicons.glyphMap;
-  color: string;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable onPress={onPress} hitSlop={6} style={({ pressed }) => [styles.toolIcon, { opacity: pressed ? 0.5 : 1 }]}>
-      <Ionicons name={icon} size={22} color={color} />
-    </Pressable>
   );
 }
 
@@ -479,6 +547,7 @@ const styles = StyleSheet.create({
   },
   editor: {
     flex: 1,
+    minHeight: 0,
     marginHorizontal: 12,
     marginTop: 10,
     paddingHorizontal: 16,
@@ -488,23 +557,6 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.sans,
     fontSize: 16.5,
     lineHeight: 26,
-  },
-  toolbar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginHorizontal: 12,
-    marginTop: 10,
-    marginBottom: 8,
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderWidth: StyleSheet.hairlineWidth,
-    minHeight: 48,
-  },
-  toolIcon: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
   },
   readPad: {
     paddingHorizontal: 20,

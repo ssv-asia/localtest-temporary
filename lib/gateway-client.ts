@@ -143,6 +143,8 @@ interface ResilientOptions {
   attemptTimeoutMs?: number;
   /** Full-loop retries (each loop tries every origin) after the first pass. */
   retries?: number;
+  /** One origin and no replay for a mutation with an uncertain outcome. */
+  singleAttempt?: boolean;
 }
 
 /**
@@ -155,7 +157,7 @@ interface ResilientOptions {
 export async function resilientFetch(
   path: string,
   init: Parameters<typeof fetch>[1] = {},
-  { signal, attemptTimeoutMs = 15000, retries = 2 }: ResilientOptions = {},
+  { signal, attemptTimeoutMs = 15000, retries = 2, singleAttempt = false }: ResilientOptions = {},
 ): Promise<Response> {
   // Hermes has no DOMException — hand-roll an AbortError-shaped Error.
   const abortErr = () => {
@@ -177,6 +179,7 @@ export async function resilientFetch(
         const resp = await fetch(`${host}${path}`, { ...init, signal: ctl.signal });
         stickyHost = host; // this origin is reachable — prefer it next time
         lastGatewayRequestId = resp.headers.get('x-request-id');
+        if (singleAttempt) return resp;
         // A Worker can intentionally return a JSON 5xx when an upstream service
         // reports a verification error. Don't retry an application response and
         // throw away its detail; only retry edge/proxy failures.
@@ -191,7 +194,7 @@ export async function resilientFetch(
       } catch (err) {
         if (signal?.aborted) throw abortErr();
         lastErr = err;
-        if (!isRetriableError(err) && !isCancellation(err)) {
+        if (singleAttempt || (!isRetriableError(err) && !isCancellation(err))) {
           // A non-network error we don't understand — don't spin on it.
           throw err;
         }

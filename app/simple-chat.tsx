@@ -7,6 +7,7 @@ import {
   AppState,
   Easing,
   Keyboard,
+  KeyboardAvoidingView,
   FlatList,
   Modal,
   Platform,
@@ -152,7 +153,7 @@ import { ScheduleTaskSheet } from '@/features/scheduled-tasks/components/schedul
 import { useScheduledTasksStore, type ScheduledTask } from '@/features/scheduled-tasks/store';
 import { PlannerSheet, type PlannerTab } from '@/features/planner/planner-sheet';
 import { NoteWriter, type NoteWriterAction } from '@/features/daily-notes/note-writer';
-import { DocumentEditorInput } from '@/features/archives/document-editor-input';
+import { DocumentEditorInput, type DocumentEditorHandle } from '@/features/archives/document-editor-input';
 import { ExtractedTasksSheet } from '@/features/daily-notes/extracted-tasks-sheet';
 import {
   appendToDailyNote,
@@ -2313,7 +2314,14 @@ export default function SimpleChatScreen() {
   // and only runs `proceed` once that's settled. Static store access (not
   // the `useDocumentChatStore` hook) so this has no ordering dependency on
   // where the document-chat state is declared elsewhere in this component.
+  const inlineArchiveEditor = useRef<DocumentEditorHandle>(null);
+  const fullArchiveEditor = useRef<DocumentEditorHandle>(null);
+  const flushArchiveEditor = useCallback(() => {
+    inlineArchiveEditor.current?.flush();
+    fullArchiveEditor.current?.flush();
+  }, []);
   const runAfterClosingDocument = useCallback((proceed: () => void) => {
+    flushArchiveEditor();
     const doc = useDocumentChatStore.getState().activeDocument;
     if (!doc) { proceed(); return; }
     if (doc.content === doc.original) { useDocumentChatStore.getState().close(); proceed(); return; }
@@ -2321,10 +2329,10 @@ export default function SimpleChatScreen() {
       { text: 'Cancel', style: 'cancel' },
       { text: 'Discard & switch', style: 'destructive', onPress: () => { useDocumentChatStore.getState().close(); proceed(); } },
     ]);
-  }, []);
+  }, [flushArchiveEditor]);
 
   const handleNewChat = useCallback(() => {
-    runAfterClosingDocument(() => {
+    const start = () => {
       const targetConversationId = sendingConversationRef.current ?? conversationId;
       if (Platform.OS === 'ios') {
         const pendingIds = new Set([...pendingTurnsRef.current.entries()]
@@ -2408,8 +2416,10 @@ export default function SimpleChatScreen() {
       setEditingMessageId(null);
       setHistoryOpen(false);
       inputRef.current?.focus();
-    });
-  }, [runAfterClosingDocument, session, nextTurnGeneration, persistConversationForChatSwitch, modelId, isIncognito, conversationId]);
+    };
+    if (Platform.OS === "ios" && !isIncognito) { flushArchiveEditor(); start(); }
+    else runAfterClosingDocument(start);
+  }, [flushArchiveEditor, runAfterClosingDocument, session, nextTurnGeneration, persistConversationForChatSwitch, modelId, isIncognito, conversationId]);
 
   // Same as handleNewChat, but the resulting conversation is never written to
   // disk or shown in Chats — see the isIncognito state comment above.
@@ -2599,7 +2609,16 @@ export default function SimpleChatScreen() {
   const retryDocumentPersistence = useDocumentChatStore((s) => s.retryPersistence);
   const flushDocumentPersistence = useDocumentChatStore((s) => s.flushPersistence);
   const documentChatClose = useDocumentChatStore((s) => s.close);
-  const documentChatUpdateContent = useDocumentChatStore((s) => s.updateContent);
+  const archiveId = activeDocument?.archiveId;
+  const archivePath = activeDocument?.path;
+  const archiveAccount = activeDocument?.accountEmail;
+  const archiveRepository = activeDocument?.repoFullName;
+  const archiveEditorKey = JSON.stringify([archiveId, archivePath, archiveAccount, archiveRepository]);
+  const documentChatUpdateContent = useCallback((text: string) => {
+    const store = useDocumentChatStore.getState();
+    const doc = store.activeDocument;
+    if (doc && doc.archiveId === archiveId && doc.path === archivePath && doc.accountEmail === archiveAccount && doc.repoFullName === archiveRepository) store.updateContent(text);
+  }, [archiveId, archivePath, archiveAccount, archiveRepository]);
   // Rendered markdown by default (fast to scroll, matches how the file
   // actually looks) — tapping the pencil switches to the raw editable text.
   // Resets to preview whenever a different file is opened.
@@ -2666,23 +2685,35 @@ export default function SimpleChatScreen() {
   const [docCardCollapsed, setDocCardCollapsed] = useState(false);
   const [docCommitting, setDocCommitting] = useState(false);
   const docDirty = !!activeDocument && activeDocument.content !== activeDocument.original;
+  const closeFullArchiveEditor = () => { flushArchiveEditor(); Keyboard.dismiss(); setDocFullView(false); };
+  const switchArchiveEditorMode = () => { flushArchiveEditor(); setDocViewMode((mode) => mode === 'preview' ? 'edit' : 'preview'); };
+  const archiveEditorPalette = { background: colors.surfaceRaised, border: colors.border, text: colors.text };
   const handleRetryDocumentPersistence = useCallback(() => {
     void retryDocumentPersistence().catch(() => {});
   }, [retryDocumentPersistence]);
   useEffect(() => {
     if (Platform.OS !== 'ios') return;
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') void flushDocumentPersistence().catch(() => {});
+      if (state !== 'active') {
+        flushArchiveEditor();
+        void flushDocumentPersistence().catch(() => {});
+      }
     });
     return () => subscription.remove();
-  }, [flushDocumentPersistence]);
+  }, [flushArchiveEditor, flushDocumentPersistence]);
 
+  const archiveCommitInFlight = useRef(false);
   const handleCommitDocument = useCallback(async () => {
-    if (!activeDocument) return;
+    if (archiveCommitInFlight.current) return;
+    flushArchiveEditor();
+    const activeDocument = useDocumentChatStore.getState().activeDocument;
+    if (!activeDocument || activeDocument.archiveId !== archiveId || activeDocument.path !== archivePath || activeDocument.accountEmail !== archiveAccount || activeDocument.repoFullName !== archiveRepository || activeDocument.content === activeDocument.original) return;
+    archiveCommitInFlight.current = true;
     setDocCommitting(true);
     try {
       if (activeDocument.source === 'managed') {
         const session = await getSession();
+        if (session?.email && activeDocument.accountEmail && session.email.trim().toLowerCase() !== activeDocument.accountEmail.trim().toLowerCase()) throw new Error('Reopen this document from the account it belongs to.');
         const account = session?.email || activeDocument.accountEmail;
         if (!account) throw new Error('Sign in while online once before editing this archive offline. [ARCHIVE-OFFLINE-002]');
         const cached = await writeManagedArchiveFileCache(account, activeDocument.archiveId, {
@@ -2732,12 +2763,34 @@ export default function SimpleChatScreen() {
         Alert.alert('Could not commit', err instanceof Error ? err.message : 'Please try again.');
       }
     } finally {
+      archiveCommitInFlight.current = false;
       setDocCommitting(false);
     }
-  }, [activeDocument, documentChatMarkCommitted]);
+  }, [archiveId, archivePath, archiveAccount, archiveRepository, documentChatMarkCommitted, flushArchiveEditor]);
+
+  const renderArchiveSave = () => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={docCommitting ? 'Saving archive document' : 'Save archive document'}
+      accessibilityState={{ disabled: !docDirty || docCommitting, busy: docCommitting }}
+      onPress={handleCommitDocument}
+      disabled={!docDirty || docCommitting}
+      style={{
+        minHeight: 44, minWidth: 52, paddingHorizontal: 8,
+        alignItems: 'center', justifyContent: 'center', borderRadius: 8,
+        backgroundColor: colors.accent, opacity: docDirty && !docCommitting ? 1 : 0.45,
+      }}
+    >
+      {docCommitting
+        ? <ActivityIndicator size="small" color={colors.onTint ?? '#fff'} />
+        : <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.onTint ?? '#fff' }}>Save</Text>}
+    </Pressable>
+  );
 
   const handleCloseDocument = useCallback(() => {
-    if (docDirty) {
+    flushArchiveEditor();
+    const current = useDocumentChatStore.getState().activeDocument;
+    if (current && current.content !== current.original) {
       Alert.alert('Discard unsaved edits?', 'This document has changes that were never committed to GitHub.', [
         { text: 'Keep editing', style: 'cancel' },
         { text: 'Discard', style: 'destructive', onPress: documentChatClose },
@@ -2745,7 +2798,7 @@ export default function SimpleChatScreen() {
     } else {
       documentChatClose();
     }
-  }, [docDirty, documentChatClose]);
+  }, [flushArchiveEditor, documentChatClose]);
 
   const handleOpenArchiveFile = useCallback(async (archive: Archive | ManagedArchive, path: string) => {
     try {
@@ -3124,6 +3177,7 @@ export default function SimpleChatScreen() {
               });
               const completedTimer = retryTimersRef.current.get(assistantId);
               if (completedTimer) { clearTimeout(completedTimer); retryTimersRef.current.delete(assistantId); }
+              flushArchiveEditor();
               const documentDisplayText = await maybeApplyDocumentEdit(fullText, targetDocForEdit, lastUserText);
               setMessages((prev) =>
                 prev.map((m) =>
@@ -4059,6 +4113,7 @@ export default function SimpleChatScreen() {
   }, [session, modelId, conversationId, nextTurnGeneration, releaseConversationSend, markScheduledTaskRunSafely, reconcileDurableJobs, aiDisclosureAccepted]);
 
   const sendText = useCallback(async (raw: string) => {
+    flushArchiveEditor();
     const text = raw.trim();
     const imageToSend = pendingImage;
     if (Platform.OS === 'ios' && !aiDisclosureAccepted) {
@@ -4183,7 +4238,7 @@ export default function SimpleChatScreen() {
       }
     }
     await runCompletion(history, assistantId, turnGeneration);
-  }, [runCompletion, runDurableCompletion, session, conversationId, modelId, maybeUpdateMemoryFromMessage, editingMessageId, pendingImage, releaseConversationSend, nextTurnGeneration, aiDisclosureAccepted]);
+  }, [runCompletion, runDurableCompletion, session, conversationId, modelId, maybeUpdateMemoryFromMessage, editingMessageId, pendingImage, releaseConversationSend, nextTurnGeneration, aiDisclosureAccepted, flushArchiveEditor]);
 
   const handleSend = useCallback(() => {
     sendText(input);
@@ -6187,15 +6242,16 @@ export default function SimpleChatScreen() {
             {docDirty ? <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#FF9500' }} /> : null}
             {!docCardCollapsed ? (
               <>
-                <Pressable onPress={() => setDocViewMode((m) => (m === 'preview' ? 'edit' : 'preview'))} hitSlop={8}>
+                {renderArchiveSave()}
+                <Pressable onPress={switchArchiveEditorMode} hitSlop={8}>
                   <Ionicons name={docViewMode === 'preview' ? 'pencil-outline' : 'eye-outline'} size={16} color={colors.textSecondary} />
                 </Pressable>
-                <Pressable onPress={() => setDocFullView(true)} hitSlop={8} accessibilityLabel="Open full view">
+                <Pressable onPress={() => { flushArchiveEditor(); Keyboard.dismiss(); setDocFullView(true); }} hitSlop={8} accessibilityLabel="Open full view">
                   <Ionicons name="expand-outline" size={16} color={colors.textSecondary} />
                 </Pressable>
               </>
             ) : null}
-            <Pressable onPress={() => setDocCardCollapsed((v) => !v)} hitSlop={8}>
+            <Pressable onPress={() => { flushArchiveEditor(); setDocCardCollapsed((v) => !v); }} hitSlop={8}>
               <Ionicons name={docCardCollapsed ? 'chevron-down' : 'chevron-up'} size={16} color={colors.textSecondary} />
             </Pressable>
             <Pressable onPress={handleCloseDocument} hitSlop={8}>
@@ -6216,17 +6272,21 @@ export default function SimpleChatScreen() {
               <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 11, color: colors.errorColor }}>Retry</Text>
             </Pressable>
           ) : null}
-          {!docCardCollapsed ? (
+          {!docCardCollapsed && !docFullView ? (
             <>
               {docViewMode === 'edit' ? (
                 <DocumentEditorInput
+                  key={archiveEditorKey}
+                  ref={inlineArchiveEditor}
+                  documentKey={archiveEditorKey}
+                  toolbarPalette={archiveEditorPalette}
                   value={activeDocument.content}
                   onChangeText={documentChatUpdateContent}
                   textAlignVertical="top"
                   placeholder="Empty file"
                   placeholderTextColor={colors.textTertiary}
                   style={{
-                    maxHeight: 300,
+                    maxHeight: isKeyboardVisible ? 135 : 260,
                     padding: 12,
                     fontFamily: 'monospace',
                     fontSize: 12.5,
@@ -6245,34 +6305,7 @@ export default function SimpleChatScreen() {
                   <DocumentMarkdownPreview text={activeDocument.content} textColor={colors.text} isDark={isDark} />
                 </ScrollView>
               )}
-              <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingBottom: 10, paddingTop: 4 }}>
-                <Text style={{ flex: 1, fontFamily: Fonts.sans, fontSize: 10, color: colors.textTertiary }}>
-                  Ask below to have the AI edit this — e.g. &ldquo;tighten the intro&rdquo;.
-                </Text>
-                <Pressable
-                  onPress={handleCommitDocument}
-                  disabled={!docDirty || docCommitting}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 6,
-                    backgroundColor: colors.accent,
-                    borderRadius: 8,
-                    paddingVertical: 6,
-                    paddingHorizontal: 12,
-                    opacity: docDirty && !docCommitting ? 1 : 0.5,
-                  }}
-                >
-                  {docCommitting ? (
-                    <ActivityIndicator size="small" color={colors.onTint ?? '#fff'} />
-                  ) : (
-                    <Ionicons name="cloud-upload-outline" size={13} color={colors.onTint ?? '#fff'} />
-                  )}
-                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.onTint ?? '#fff' }}>
-                    {docCommitting ? 'Committing…' : 'Commit to GitHub'}
-                  </Text>
-                </Pressable>
-              </View>
+              <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textTertiary, paddingHorizontal: 12, paddingVertical: 6 }}>Ask below to have the AI edit this document.</Text>
             </>
           ) : null}
         </View>
@@ -6282,9 +6315,9 @@ export default function SimpleChatScreen() {
         <Modal
           visible={docFullView}
           animationType="slide"
-          onRequestClose={() => setDocFullView(false)}
+          onRequestClose={closeFullArchiveEditor}
         >
-          <View style={{ flex: 1, backgroundColor: colors.background, paddingTop: insets.top }}>
+          <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, backgroundColor: colors.background, paddingTop: insets.top }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border }}>
               <Ionicons name="document-text-outline" size={18} color={colors.accent} />
               <View style={{ flex: 1 }}>
@@ -6295,10 +6328,11 @@ export default function SimpleChatScreen() {
                   {activeDocument.archiveName} · {docDirty ? 'Uncommitted edits' : 'Synced'}
                 </Text>
               </View>
-              <Pressable onPress={() => setDocViewMode((m) => (m === 'preview' ? 'edit' : 'preview'))} hitSlop={8}>
+              <Pressable onPress={switchArchiveEditorMode} hitSlop={8}>
                 <Ionicons name={docViewMode === 'preview' ? 'pencil-outline' : 'eye-outline'} size={20} color={colors.textSecondary} />
               </Pressable>
-              <Pressable onPress={() => setDocFullView(false)} hitSlop={8} accessibilityLabel="Close full view">
+              {renderArchiveSave()}
+              <Pressable onPress={closeFullArchiveEditor} hitSlop={8} accessibilityLabel="Close full view">
                 <Ionicons name="close" size={24} color={colors.textSecondary} />
               </Pressable>
             </View>
@@ -6318,8 +6352,12 @@ export default function SimpleChatScreen() {
               </Pressable>
             ) : null}
 
-            {docViewMode === 'edit' ? (
+            {docFullView && docViewMode === 'edit' ? (
               <DocumentEditorInput
+                key={archiveEditorKey}
+                ref={fullArchiveEditor}
+                documentKey={archiveEditorKey}
+                toolbarPalette={archiveEditorPalette}
                 value={activeDocument.content}
                 onChangeText={documentChatUpdateContent}
                 textAlignVertical="top"
@@ -6340,33 +6378,7 @@ export default function SimpleChatScreen() {
               </ScrollView>
             )}
 
-            <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingVertical: 10, paddingBottom: Math.max(10, insets.bottom), borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }}>
-              <Pressable
-                onPress={handleCommitDocument}
-                disabled={!docDirty || docCommitting}
-                style={{
-                  flex: 1,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 6,
-                  backgroundColor: colors.accent,
-                  borderRadius: 10,
-                  paddingVertical: 12,
-                  opacity: docDirty && !docCommitting ? 1 : 0.5,
-                }}
-              >
-                {docCommitting ? (
-                  <ActivityIndicator size="small" color={colors.onTint ?? '#fff'} />
-                ) : (
-                  <Ionicons name="cloud-upload-outline" size={15} color={colors.onTint ?? '#fff'} />
-                )}
-                <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.onTint ?? '#fff' }}>
-                  {docCommitting ? 'Committing…' : 'Commit to GitHub'}
-                </Text>
-              </Pressable>
-            </View>
-          </View>
+          </KeyboardAvoidingView>
         </Modal>
       ) : null}
 

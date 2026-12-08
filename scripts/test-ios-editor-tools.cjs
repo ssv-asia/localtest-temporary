@@ -1,0 +1,57 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const ts = require('typescript');
+const files = ['features/writing/editor-format.ts','features/writing/editor-toolbar.tsx','features/archives/document-editor-input.tsx','features/daily-notes/note-writer.tsx','features/daily-notes/note-markdown.tsx','features/agent/components/agent-chat-gateway-runtime.tsx','lib/cloud-agent.ts','components/github-panel.tsx'];
+const compiled = files.map(file => {
+ const res=ts.transpileModule(fs.readFileSync(file,'utf8'),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX},reportDiagnostics:true});
+ assert.equal(res.diagnostics.filter(d => d.category === ts.DiagnosticCategory.Error).length,0,file); return res.outputText;
+});
+const pure = {}; vm.runInNewContext(compiled[0], {exports:pure});
+const same = (actual, expected) => assert.deepEqual(JSON.parse(JSON.stringify(actual)),expected);
+same(pure.toggleInline('one word two', {start:4,end:8}, 'bold'), {text:'one **word** two', selection:{start:6,end:10}});
+same(pure.toggleInline('one **word** two', {start:6,end:10}, 'bold'), {text:'one word two', selection:{start:4,end:8}});
+same(pure.toggleInline('Cafe', {start:4,end:4}, 'italic'), {text:'Cafe__',selection:{start:5,end:5}});
+same(pure.toggleInline('😀', {start:2,end:0}, 'bold'), {text:'**😀**',selection:{start:2,end:4}});
+same(pure.toggleLinePrefix('\nnext',0,'heading'), {text:'## \nnext', caret:3});
+same(pure.toggleLinePrefix('top\n  - item',10,'task'), {text:'top\n  - [ ] item', caret:14});
+same(pure.toggleLinePrefix('Start here',0,'number'), {text:'1. Start here',caret:3});
+same(pure.toggleLinePrefix('3. Start here',3,'number'), {text:'Start here',caret:0});
+assert.equal(pure.adjustEditorSize(6,1),6); assert.equal(pure.adjustEditorSize(-2,-1),-2);
+assert.equal(pure.nextEditorFont('mono'),'default');
+const chat = fs.readFileSync('app/simple-chat.tsx','utf8');
+const note = fs.readFileSync('features/daily-notes/note-writer.tsx','utf8');
+assert.match(chat, /ref=\{inlineArchiveEditor\}/);
+assert.match(chat, /ref=\{fullArchiveEditor\}/);
+assert.match(chat, /<KeyboardAvoidingView behavior=\{Platform.OS === "ios" \? "padding" : undefined\}/);
+assert.match(chat, /if \(Platform.OS === "ios" && !isIncognito\) \{ flushArchiveEditor\(\); start\(\); \}/);
+assert.match(chat, /doc.accountEmail === archiveAccount && doc.repoFullName === archiveRepository/);
+assert.match(note, /<EditorToolbar[\s\S]*?<KeyboardAvoidingView/);
+assert.match(note, /if \(!\(await persistNow\(draftRef.current\)\)\) return/);
+console.log('PASS iOS editor tools: shared formatters and native editor integration.');
+const span = (start,end=start) => ({start,end});
+const selected = (text,at,unit) => { const p = pure.expandEditorSelection(text,at,unit); return text.slice(p.start,p.end); };
+const crlf = 'alpha\r\nbeta\r\n\r\ngamma';
+assert.equal(selected(crlf,span(3),'line'),'alpha');
+assert.equal(selected(crlf,span(6),'line'),'alpha','caret within CRLF belongs to preceding visual line');
+assert.equal(selected(crlf,span(8),'paragraph'),'alpha\r\nbeta');
+assert.equal(selected(crlf,span(13),'paragraph'),'','blank separator is not a neighboring paragraph');
+assert.equal(selected(crlf,span(16),'paragraph'),'gamma');
+assert.equal(selected('one\ntwo\nthree',span(8,1),'line'),'one\ntwo\n','exclusive end does not select the third line');
+assert.equal(selected('# Title\nFirst line\nsecond line\n\nNext',span(16),'paragraph'),'First line\nsecond line');
+assert.equal(selected('end\n',span(4),'line'),'');
+
+async function testClipboard() {
+ const clip = []; const edits = [];
+ const io = {writeClipboard: async value => (clip.push(value), true),isCurrent: () => true,applyCut:(text,selection)=>edits.push({text,selection})};
+ assert.equal(await pure.applyEditorClipboardAction('copy','keep THIS text',span(5,9),io),'done');
+ assert.deepEqual(clip,['THIS']); assert.deepEqual(edits,[]);
+ assert.equal(await pure.applyEditorClipboardAction('cut','keep THIS text',span(5,9),{...io,writeClipboard:async()=>false}),'failed');
+ assert.equal(await pure.applyEditorClipboardAction('cut','keep THIS text',span(5,9),{...io,isCurrent:()=>false}),'changed');
+ assert.deepEqual(edits,[]);
+ assert.equal(await pure.applyEditorClipboardAction('cut','keep THIS text',span(5,9),io),'done');
+ same(edits,[{text:'keep  text',selection:span(5,9)}]);
+ assert.equal(await pure.applyEditorClipboardAction('cut','keep THIS text',span(5),io),'empty');
+ console.log('PASS current line, Markdown paragraph, CRLF and explicit clipboard action safeguards');
+}
+testClipboard().catch(error => { console.error(error); process.exitCode=1; });

@@ -195,7 +195,23 @@ export async function getOrCreateTodayNote(): Promise<DailyNote> {
   return result!;
 }
 
+function captureArchiveBackupAuthor(id: string) {
+  if (Platform.OS !== 'ios' || id !== localDayKey()) return null;
+  return import("./auth").then(({ getSession }) => getSession())
+    .then(session => session?.email.trim().toLowerCase() ?? "").catch(() => "");
+}
+
+function offerSavedNoteToArchive(author: Promise<string> | null, note: DailyNote | undefined) {
+  if (!author || !note) return;
+  void author.then(async account => {
+    if (!account) return;
+    const { queueDailyBackupAfterLocalSave } = await import("@/features/daily-notes/archive-backup-auto");
+    await queueDailyBackupAfterLocalSave(account, note.updatedAt, note);
+  }).catch(() => {});
+}
+
 export async function saveDailyNoteBody(id: string, body: string): Promise<void> {
+  const backupAuthor = captureArchiveBackupAuthor(id);
   const operation = writeChain.then(async () => {
     cache = null;
     const all = await readAll();
@@ -207,14 +223,17 @@ export async function saveDailyNoteBody(id: string, body: string): Promise<void>
     const bounded = next.sort((a, b) => (a.id < b.id ? 1 : -1)).slice(0, MAX_NOTES);
     await writeRaw(JSON.stringify(bounded));
     cache = bounded;
+    return bounded.find(note => note.id === id);
   });
   writeChain = operation.then(() => undefined).catch(() => {});
-  await operation;
+  const saved = await operation;
+  offerSavedNoteToArchive(backupAuthor, saved);
 }
 
 /** Append a block of text under a "## From chat" heading in the given note
  *  (defaults to today). Used by "Save reply to note" in the chat. */
 export async function appendToDailyNote(id: string, block: string): Promise<void> {
+  const backupAuthor = captureArchiveBackupAuthor(id);
   // Read and append inside the serialized mutation. This prevents a pending
   // editor debounce from overwriting a newly saved chat response.
   const operation = writeChain.then(async () => {
@@ -232,9 +251,11 @@ export async function appendToDailyNote(id: string, block: string): Promise<void
       .sort((a, b) => (a.id < b.id ? 1 : -1)).slice(0, MAX_NOTES);
     await writeRaw(JSON.stringify(bounded));
     cache = bounded;
+    return bounded.find(note => note.id === id);
   });
   writeChain = operation.then(() => undefined).catch(() => {});
-  await operation;
+  const saved = await operation;
+  offerSavedNoteToArchive(backupAuthor, saved);
 }
 
 /** Execute the small, deterministic local note tool used by agentic chat.
