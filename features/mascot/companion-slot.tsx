@@ -1,16 +1,24 @@
 import { useIsFocused } from '@react-navigation/native';
 import { Image } from 'expo-image';
 import * as SecureStore from 'expo-secure-store';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AccessibilityInfo, AppState, Keyboard, PanResponder, Platform, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AccessibilityInfo, AppState, Keyboard, PanResponder, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { cleanOwlName, OWL_NAME_STORAGE_KEY } from './owl-name';
 import { COMPANION_HITBOX, COMPANION_NAME_HEIGHT, DEFAULT_COMPANION_ANCHOR, companionDragAnchor, companionOffsets, companionSlotPose, companionTravel, parseCompanionAnchor, shouldShowCompanionSlot, type CompanionAnchor, type CompanionSurface } from './companion-slot-policy';
+
+import { COMPANION_DOUBLE_DELAY_MS, COMPANION_REACTIONS, companionKeyboardBlocks, nextCompanionTapCount, nextCompanionReaction, type CompanionReaction } from './companion-gesture';
 
 export const COMPANION_ENABLED_KEY = 'expert-ai.android.companion-hidden.v1'; // Preserve the Android preference.
 const frames = {
   idle: { motion: require('./motion/idle.webp'), still: require('./motion/idle-still.webp') },
   working: { motion: require('./motion/working.webp'), still: require('./motion/working-still.webp') },
+  tap: { motion: require('./motion/tap.webp'), still: require('./motion/tap-still.webp') },
+  success: { motion: require('./motion/success.webp'), still: require('./motion/success-still.webp') },
+  thinking: { motion: require('./motion/thinking.webp'), still: require('./motion/thinking-still.webp') },
+  loading: { motion: require('./motion/loading.webp'), still: require('./motion/loading-still.webp') },
+  error: { motion: require('./motion/error.webp'), still: require('./motion/error-still.webp') },
+  sleeping: { motion: require('./motion/sleeping.webp'), still: require('./motion/sleeping-still.webp') },
 } as const;
 
 const MOVE_ACTIONS = [
@@ -19,7 +27,10 @@ const MOVE_ACTIONS = [
   { name: 'resetPosition', label: 'Reset position' },
 ];
 
-type SlotProps = { surface: CompanionSurface; blocked: boolean; busy: boolean; foregroundColor: string };
+type SlotProps = {
+  surface: CompanionSurface; blocked: boolean; busy: boolean; foregroundColor: string;
+  voiceListening?: boolean; onVoiceShortcut?: () => void;
+};
 
 // Wrap just the measured message viewport. The header, composer, sheets, and
 // editors are not part of the touch surface; web does not get a native overlay.
@@ -28,7 +39,7 @@ export function CompanionSlot({ children, ...props }: SlotProps & { children: Re
   return <View style={styles.viewport}>{children}<CompanionOverlay {...props} /></View>;
 }
 
-function CompanionOverlay({ blocked, busy, foregroundColor, surface }: SlotProps) {
+function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListening = false, onVoiceShortcut }: SlotProps) {
   const focused = useIsFocused();
   const native = Platform.OS === 'ios' || Platform.OS === 'android';
   const [hidden, setHidden] = useState<boolean | null>(null);
@@ -42,10 +53,56 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface }: SlotProps
   const positionKey = 'expert-ai.companion-position.v1.' + surface;
   const pendingPositionWrite = useRef(Promise.resolve());
   const travel = useMemo(() => companionTravel(bounds.width, bounds.height), [bounds.width, bounds.height]);
-  const visible = shouldShowCompanionSlot({ native, focused, active, blocked, keyboard, hidden });
+  const keyboardBlocks = companionKeyboardBlocks(surface, keyboard);
+  const visible = shouldShowCompanionSlot({ native, focused, active, blocked, keyboard: keyboardBlocks, hidden });
   const latest = useRef({ visible, travel, anchor, positionKey });
   latest.current = { visible, travel, anchor, positionKey };
   const dragStart = useRef<{ travel: CompanionAnchor; anchor: CompanionAnchor } | null>(null);
+  const gestures = surface === 'simple-chat' && Platform.OS === 'ios';
+  const canPreview = gestures && visible && !busy && !voiceListening;
+  const inputGate = useRef({ visible, canPreview, busy, voiceListening, onVoiceShortcut });
+  inputGate.current = { visible, canPreview, busy, voiceListening, onVoiceShortcut };
+  const [reaction, setReaction] = useState<{ current: CompanionReaction; at: number } | null>(null);
+  const reactionIndex = useRef(0);
+  const taps = useRef({ count: 0, at: 0 });
+  const waitingForTriple = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resetTaps = useCallback(() => {
+    taps.current = { count: 0, at: 0 };
+    if (waitingForTriple.current) clearTimeout(waitingForTriple.current);
+    waitingForTriple.current = null;
+  }, []);
+  useEffect(() => resetTaps, [resetTaps]);
+  useEffect(() => { if (!visible) resetTaps(); }, [visible, resetTaps]);
+  useEffect(() => { if (!canPreview) setReaction(null); }, [canPreview]);
+  useEffect(() => {
+    if (!reaction) return;
+    const timer = setTimeout(() => setReaction(null), reaction.current.ms);
+    return () => clearTimeout(timer);
+  }, [reaction]);
+  const playNextAnimation = () => {
+    if (inputGate.current.canPreview) setReaction({ current: nextCompanionReaction(reactionIndex.current++), at: Date.now() });
+  };
+  const handleTap = () => {
+    if (!inputGate.current.visible || !gestures) return;
+    const now = Date.now();
+    const count = nextCompanionTapCount(taps.current.count, taps.current.at, now);
+    taps.current = { count, at: now };
+    if (count === 3) {
+      resetTaps();
+      playNextAnimation();
+      return;
+    }
+    if (inputGate.current.canPreview) setReaction({ current: COMPANION_REACTIONS[0], at: now });
+    // Wait through the third-tap window before touching the composer mic.
+    if (count !== 2 || waitingForTriple.current) return;
+    waitingForTriple.current = setTimeout(() => {
+      resetTaps();
+      const current = inputGate.current;
+      if (current.visible && AppState.currentState === 'active' && (!current.busy || current.voiceListening)) {
+        current.onVoiceShortcut?.();
+      }
+    }, COMPANION_DOUBLE_DELAY_MS);
+  };
 
   useEffect(() => {
     let current = true;
@@ -72,6 +129,7 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface }: SlotProps
   const pan = useMemo(() => PanResponder.create({
     onMoveShouldSetPanResponder: (_event, gesture) => Math.hypot(gesture.dx, gesture.dy) >= 6,
     onPanResponderGrant: () => {
+      resetTaps();
       const { travel: geometry, anchor: origin, visible: allowed } = latest.current;
       dragStart.current = allowed && geometry && origin ? { travel: geometry, anchor: origin } : null;
     },
@@ -90,7 +148,7 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface }: SlotProps
       setPreview(null);
     },
     onPanResponderTerminate: () => { dragStart.current = null; setPreview(null); },
-  }), [save]);
+  }), [save, resetTaps]);
 
   useEffect(() => {
     if (!native) return;
@@ -111,7 +169,7 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface }: SlotProps
 
   useEffect(() => {
     setHidden(null);
-    if (!native || !focused || !active || blocked || keyboard) return;
+    if (!native || !focused || !active || blocked || keyboardBlocks) return;
     let current = true;
     void SecureStore.getItemAsync(COMPANION_ENABLED_KEY).then(value => {
       if (current) setHidden(value === 'true');
@@ -120,12 +178,13 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface }: SlotProps
       if (current) setName(cleanOwlName(value ?? ''));
     }).catch(() => { if (current) setName(''); });
     return () => { current = false; };
-  }, [native, focused, active, blocked, keyboard]);
+  }, [native, focused, active, blocked, keyboardBlocks]);
 
   if (!visible) return null;
-  const pose = companionSlotPose(busy);
+  const shownReaction = canPreview ? reaction : null;
+  const pose = shownReaction?.current.pose ?? companionSlotPose(busy || voiceListening);
   const frame = frames[pose];
-  const frameKey = pose + (reduceMotion ? ':still' : ':motion');
+  const frameKey = pose + (reduceMotion ? ':still' : ':' + (shownReaction?.at ?? 'live'));
   return (
     <View testID="in-app-companion-slot" pointerEvents="box-none" style={styles.overlay}
       onLayout={({ nativeEvent: { layout } }) => {
@@ -134,19 +193,25 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface }: SlotProps
       }}>
       {travel && anchor ? <View {...pan.panHandlers} style={[styles.position, companionOffsets(preview ?? anchor, travel)]}
         accessible accessibilityLabel={name || 'Owl companion'}
-        accessibilityHint="Drag the owl to move it within this chat"
-        accessibilityActions={MOVE_ACTIONS}
+        accessibilityHint={onVoiceShortcut ? 'Drag to move. Double-tap to dictate, triple-tap for an animation.'
+          : gestures ? 'Drag to move. Triple-tap for an animation.' : 'Drag to move the owl within this chat.'}
+        accessibilityActions={gestures ? [...MOVE_ACTIONS, { name: 'animation', label: 'Preview owl animation' },
+          ...(onVoiceShortcut ? [{ name: 'dictation', label: voiceListening ? 'Finish dictation' : 'Start dictation' }] : [])] : MOVE_ACTIONS}
         onAccessibilityAction={({ nativeEvent: { actionName } }) => {
           const { anchor: current, travel: extent } = latest.current;
           if (!latest.current.visible || !current || !extent) return;
+          if (actionName === 'animation') { resetTaps(); playNextAnimation(); return; }
+          if (actionName === 'dictation') { resetTaps(); onVoiceShortcut?.(); return; }
           if (actionName === 'resetPosition') { save(DEFAULT_COMPANION_ANCHOR); return; }
           const vector = actionName === 'moveLeft' ? [-40, 0] : actionName === 'moveRight' ? [40, 0]
             : actionName === 'moveUp' ? [0, -40] : actionName === 'moveDown' ? [0, 40] : null;
           if (vector) save(companionDragAnchor(current, extent, vector[0], vector[1]));
         }}>
-        <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          <CompanionFrame key={frameKey} frame={frame} still={reduceMotion} />
-          {name ? <Text numberOfLines={1} style={[styles.name, { color: foregroundColor }]}>{name}</Text> : null}
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <Pressable pointerEvents={gestures ? "auto" : "none"} accessible={false} onPress={gestures ? handleTap : undefined}>
+            <CompanionFrame key={frameKey} frame={frame} still={reduceMotion} />
+          </Pressable>
+          {name ? <View pointerEvents="none" style={StyleSheet.absoluteFill}><Text numberOfLines={1} style={[styles.name, { color: foregroundColor }]}>{name}</Text></View> : null}
         </View>
       </View> : null}
     </View>

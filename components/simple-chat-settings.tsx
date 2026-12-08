@@ -35,9 +35,12 @@ interface SimpleChatSettingsProps {
   visible: boolean;
   onClose: () => void;
   onReplayOnboarding?: () => void;
+  companionVoiceEnabled?: boolean | null;
+  companionVoiceSaving?: boolean;
+  onCompanionVoiceChange?: (value: boolean) => Promise<void>;
 }
 
-export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible, onClose, onReplayOnboarding }) => {
+export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible, onClose, onReplayOnboarding, companionVoiceEnabled, companionVoiceSaving, onCompanionVoiceChange }) => {
   const isDark = useColorScheme() === 'dark';
   const defaultColors = isDark ? Colors.dark : Colors.light;
   // useWindowDimensions (not Dimensions.get, which is only read once per
@@ -454,6 +457,15 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
                     disabled={companionShown === null || companionSaving}
                     onValueChange={shown => { void setCompanionVisibility(shown); }} />
                 </View>
+                {onCompanionVoiceChange ? <View style={[styles.settingRow, { backgroundColor: colors.surfaceRaised, borderColor: colors.border, justifyContent: 'space-between' }]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.settingLabel, { color: colors.text }]}>Double-tap companion to dictate</Text>
+                    <Text style={[styles.hint, { color: colors.textSecondary }]}>Uses the Simple Chat microphone. Review your draft before sending.</Text>
+                  </View>
+                  <Switch accessibilityLabel="Double-tap companion to dictate" value={companionVoiceEnabled === true}
+                    disabled={companionShown !== true || companionVoiceEnabled == null || companionVoiceSaving}
+                    onValueChange={enabled => { void onCompanionVoiceChange(enabled); }} />
+                </View> : null}
               </View>
             ) : null}
             {/* Answer style — quick global toggles that shape every reply in chat mode. */}

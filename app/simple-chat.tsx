@@ -50,9 +50,10 @@ import { AECKnowledgeService } from '@/lib/aec-knowledge-service';
 import { executeMcpToolOnGateway, getMcpToolPermission, isMcpToolApprovalRequired } from '@/lib/mcp-tool-executor';
 import { SimpleChatSettings } from '@/components/simple-chat-settings';
 import { CompanionSlot } from '@/features/mascot/companion-slot';
+import { COMPANION_VOICE_KEY } from '@/features/mascot/companion-gesture';
 import { GoogleSignInButton, clearGoogleAccount, isGoogleSignInAvailable } from '@/components/google-sign-in-button';
 import { AppleSignInButton } from '@/components/apple-sign-in-button';
-import { VoiceInputButton, VoiceRecordingIndicator } from '@/components/voice-input-button';
+import { VoiceInputButton, VoiceRecordingIndicator, type VoiceInputControls } from '@/components/voice-input-button';
 import { checkForFlexibleUpdate, installDownloadedUpdate } from '@/lib/in-app-update';
 import NetInfo from '@react-native-community/netinfo';
 import { APP_LOCK_AVAILABLE, authenticate, getAppLockMode } from '@/lib/app-lock';
@@ -1209,6 +1210,28 @@ export default function SimpleChatScreen() {
   // transcript appends to it instead of replacing it.
   const voiceBaseTextRef = useRef('');
   const [voiceListening, setVoiceListening] = useState(false);
+  const composerVoiceRef = useRef<VoiceInputControls | null>(null);
+  const [companionVoiceEnabled, setCompanionVoiceEnabled] = useState<boolean | null>(null);
+  const [companionVoiceSaving, setCompanionVoiceSaving] = useState(false);
+  const companionVoiceWrite = useRef(false);
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    let current = true;
+    void SecureStore.getItemAsync(COMPANION_VOICE_KEY).then(value => {
+      if (current) setCompanionVoiceEnabled(value === 'true');
+    }).catch(() => { if (current) setCompanionVoiceEnabled(false); });
+    return () => { current = false; };
+  }, []);
+  const updateCompanionVoice = async (enabled: boolean) => {
+    if (companionVoiceWrite.current) return;
+    companionVoiceWrite.current = true;
+    setCompanionVoiceSaving(true);
+    try {
+      await SecureStore.setItemAsync(COMPANION_VOICE_KEY, String(enabled));
+      setCompanionVoiceEnabled(enabled);
+    } catch { Alert.alert('Could not update Companion voice', 'Try again in Simple Chat settings.'); }
+    finally { companionVoiceWrite.current = false; setCompanionVoiceSaving(false); }
+  };
   type StreamRuntime = {
     controller: AbortController;
     conversationId: string;
@@ -6542,11 +6565,13 @@ export default function SimpleChatScreen() {
       ) : null}
 
       <CompanionSlot surface="simple-chat"
-        blocked={!taskViewFocused || !appLockChecked || isLocked || isKeyboardVisible || !!activeDocument || docFullView
+        blocked={!taskViewFocused || !appLockChecked || isLocked || !!activeDocument || docFullView
           || historyOpen || inChatSearchOpen || scheduleNewOpen || plannerOpen || noteWriterOpen || extractOpen
           || accountOpen || accountDeletionOpen || settingsOpen || sidePanelOpen || adminOpen || signInOpen
           || onboardingOpen || assistantOpen || trialGateOpen || helpCenterOpen || showAiDisclaimer}
         busy={agentPhase !== 'idle' || currentConversationDurableJobActive || currentConversationBusy}
+        voiceListening={voiceListening}
+        onVoiceShortcut={companionVoiceEnabled && !imageSearchActive ? () => { void composerVoiceRef.current?.toggle(); } : undefined}
         foregroundColor={colors.textSecondary}
       >
       <ScrollView
@@ -7007,6 +7032,7 @@ export default function SimpleChatScreen() {
             }}
           />
         <VoiceInputButton
+          controlsRef={composerVoiceRef}
           layoutSize={Platform.OS === 'ios' ? 40 : undefined}
           onLayout={(event) => registerOnboardingChild('voice', 'composer', event.nativeEvent.layout)}
             color={colors.textTertiary}
@@ -8734,6 +8760,9 @@ export default function SimpleChatScreen() {
       {/* Settings Sheet */}
       <SimpleChatSettings
         visible={settingsOpen}
+        companionVoiceEnabled={companionVoiceEnabled}
+        companionVoiceSaving={companionVoiceSaving}
+        onCompanionVoiceChange={updateCompanionVoice}
         onClose={() => setSettingsOpen(false)}
         onReplayOnboarding={() => {
           setSettingsOpen(false);

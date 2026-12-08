@@ -3,8 +3,8 @@
 // The platform speech-recognition service: tap, speak, and the recognized words
 // land in the text box like typing. Availability and offline support depend on
 // the OS, locale, and installed speech assets; the app does not send an API key.
-import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View, type LayoutChangeEvent } from 'react-native';
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { ActivityIndicator, Animated, AppState, Easing, Platform, Pressable, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import {
   ExpoSpeechRecognitionModule,
@@ -85,6 +85,8 @@ export function VoiceRecordingIndicator({ color }: { color: string }) {
   );
 }
 
+export type VoiceInputControls = { toggle: () => Promise<void> };
+
 export function VoiceInputButton({
   color,
   disabled,
@@ -94,6 +96,7 @@ export function VoiceInputButton({
   onListeningChange,
   onLayout,
   layoutSize = 32,
+  controlsRef,
 }: {
   color: string;
   disabled?: boolean;
@@ -110,6 +113,7 @@ export function VoiceInputButton({
   onLayout?: (event: LayoutChangeEvent) => void;
   /** Match the 40pt height of native composer actions where requested. */
   layoutSize?: 32 | 40;
+  controlsRef?: Ref<VoiceInputControls>;
 }) {
   const [listening, setListening] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -119,15 +123,20 @@ export function VoiceInputButton({
   // (false), so the "stop the mic on unmount" guard could never actually
   // fire. Mirrored into a ref on every change so the cleanup reads current state.
   const listeningRef = useRef(false);
+  const startingRef = useRef(false);
+  const mounted = useRef(false);
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
 
-  useSpeechRecognitionEvent('start', () => { listeningRef.current = true; setListening(true); setStarting(false); onStart?.(); onListeningChange?.(true); });
-  useSpeechRecognitionEvent('end', () => { listeningRef.current = false; setListening(false); onListeningChange?.(false); });
+  useSpeechRecognitionEvent('start', () => { listeningRef.current = true; startingRef.current = false; setListening(true); setStarting(false); onStart?.(); onListeningChange?.(true); });
+  useSpeechRecognitionEvent('end', () => { listeningRef.current = false; startingRef.current = false; setListening(false); setStarting(false); onListeningChange?.(false); });
   useSpeechRecognitionEvent('result', (event) => {
     const transcript = event.results[0]?.transcript;
     if (transcript) onTranscript(transcript);
   });
   useSpeechRecognitionEvent('error', (event) => {
     listeningRef.current = false;
+    startingRef.current = false;
     setListening(false);
     setStarting(false);
     onListeningChange?.(false);
@@ -143,17 +152,27 @@ export function VoiceInputButton({
   // Stop listening if this button unmounts (e.g. the user navigates away)
   // while still recording — never leave the mic open in the background.
   useEffect(() => {
+    mounted.current = true;
+    const lifecycle = AppState.addEventListener('change', state => {
+      if (state === 'background' && listeningRef.current) ExpoSpeechRecognitionModule.stop();
+    });
     return () => {
+      mounted.current = false;
+      startingRef.current = false;
+      lifecycle.remove();
       if (listeningRef.current) ExpoSpeechRecognitionModule.stop();
     };
   }, []);
 
   const handlePress = async () => {
-    if (listening) {
+    if (listeningRef.current) {
       ExpoSpeechRecognitionModule.stop();
       return;
     }
+    if (disabledRef.current || !mounted.current || startingRef.current || AppState.currentState !== 'active') return;
+    startingRef.current = true;
     setStarting(true);
+    let startingNative = false;
     try {
       const result = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
       if (!result.granted) {
@@ -168,11 +187,13 @@ export function VoiceInputButton({
       // English — that's the multilingual-by-default behavior; the Settings
       // "Voice input language" picker lets a user pin a specific one instead.
       const lang = await getSttLanguage();
+      if (!mounted.current || disabledRef.current || AppState.currentState !== 'active') return;
       ExpoSpeechRecognitionModule.start({
         ...(lang ? { lang } : {}),
         interimResults: true,
         continuous: false,
       });
+      startingNative = true;
     } catch (error) {
       setStarting(false);
       if (Platform.OS !== 'ios') {
@@ -183,8 +204,14 @@ export function VoiceInputButton({
       onError?.(detail
         ? `Voice input could not start: ${detail}`
         : 'Voice input could not start. Check microphone and speech-recognition access in Settings, then try again.');
+    } finally {
+      if (!startingNative) {
+        startingRef.current = false;
+        if (mounted.current) setStarting(false);
+      }
     }
   };
+  useImperativeHandle(controlsRef, () => ({ toggle: handlePress }));
 
   return (
     <Pressable

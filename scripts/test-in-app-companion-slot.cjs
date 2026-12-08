@@ -4,11 +4,26 @@ const path = require('node:path');
 const ts = require('typescript');
 const read = filename => fs.readFileSync(path.join(__dirname, '..', filename), 'utf8');
 const feature = 'features/mascot/';
-const { outputText } = ts.transpileModule(read(feature + 'companion-slot-policy.ts'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS },
-});
-const dest = {};
-new Function('exports', outputText)(dest);
+function compile(filename) {
+  const { outputText } = ts.transpileModule(read(feature + filename), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  });
+  const dest = {};
+  new Function('exports', outputText)(dest);
+  return dest;
+}
+const dest = compile('companion-slot-policy.ts');
+const gesture = compile('companion-gesture.ts');
+assert.equal(gesture.nextCompanionTapCount(0, 0, 100), 1);
+assert.equal(gesture.nextCompanionTapCount(1, 100, 400), 2);
+assert.equal(gesture.nextCompanionTapCount(2, 400, 700), 3);
+assert.equal(gesture.nextCompanionTapCount(2, 400, 701), 1);
+assert.ok(gesture.COMPANION_DOUBLE_DELAY_MS > gesture.COMPANION_TAP_WINDOW_MS);
+assert.equal(gesture.companionKeyboardBlocks('simple-chat', true), false);
+assert.equal(gesture.companionKeyboardBlocks('agent-cloud', true), true);
+assert.equal(gesture.companionKeyboardBlocks('agent-cloud', false), false);
+assert.equal(new Set(gesture.COMPANION_REACTIONS.map(entry => entry.pose)).size, 8);
+assert.equal(gesture.nextCompanionReaction(8).pose, gesture.nextCompanionReaction(0).pose);
 const { shouldShowCompanionSlot, companionSlotPose, companionTravel, companionOffsets, parseCompanionAnchor, companionDragAnchor } = dest;
 const ready = { native: true, focused: true, active: true, blocked: false, keyboard: false, hidden: false };
 assert.equal(shouldShowCompanionSlot(ready), true);
@@ -40,15 +55,18 @@ assert.equal(parseCompanionAnchor('{"x":-4,"y":78}').y, 1);
 assert.equal(parseCompanionAnchor('corrupt').x, .5);
 assert.match(slot, /still=\{reduceMotion\}/);
 assert.match(slot, /source=\{frame\.still\} autoplay=\{false\}/);
-for (const pose of ['idle', 'working']) {
+for (const { pose } of gesture.COMPANION_REACTIONS) {
   const asset = fs.readFileSync(path.join(__dirname, '..', feature, 'motion', pose + '.webp'));
   assert.equal(asset.toString('ascii', 8, 12), 'WEBP');
   assert.ok(asset.includes(Buffer.from('ANIM')), pose + ' uses an actual loop');
 }
-assert.doesNotMatch(slot, /start.*(Voice|Speech|Recording)|requestPermissionsAsync/);
+assert.doesNotMatch(slot, /requestPermissionsAsync|SpeechRecognitionModule/);
+assert.match(slot, /if \(count === 3\) \{\s*resetTaps\(\);\s*playNextAnimation\(\);\s*return;/);
+assert.match(slot, /const gestures = surface === 'simple-chat' && Platform\.OS === 'ios'/);
 const runtime = read('features/agent/components/agent-chat-gateway-runtime.tsx');
 assert.equal(runtime.split('<CompanionSlot').length, 2);
 assert.match(runtime, /<\/CompanionSlot>\s*<PromptInput/);
+assert.doesNotMatch(runtime, /onVoiceShortcut|companionVoiceEnabled/);
 for (const state of ['historyVisible', 'speechSettingsVisible', 'archivesVisible', 'createArchiveVisible', 'renameTarget']) {
   assert.ok(runtime.split('blocked={')[1].split('}')[0].includes(state), state);
 }
@@ -57,8 +75,15 @@ if (!read('app/simple-chat.tsx').includes('<FloatingOwl')) {
   assert.equal(simple.split('<CompanionSlot').length, 2);
   assert.match(simple, /<\/ScrollView>\s*<\/CompanionSlot>/);
   const blocked = simple.split('<CompanionSlot')[1].split('busy=')[0];
-  for (const gate of ['activeDocument', 'docFullView', 'accountOpen', 'accountDeletionOpen', 'settingsOpen', 'isKeyboardVisible', 'onboardingOpen', 'plannerOpen']) {
+  assert.doesNotMatch(blocked, /isKeyboardVisible/);
+  assert.match(simple, /companionVoiceEnabled && !imageSearchActive[\s\S]*composerVoiceRef\.current\?\.toggle/);
+  assert.match(simple, /<VoiceInputButton\s+controlsRef=\{composerVoiceRef\}/);
+  assert.match(simple, /setCompanionVoiceEnabled\(value === 'true'\)/);
+  const mic = read('components/voice-input-button.tsx');
+  assert.match(mic, /useImperativeHandle\(controlsRef, \(\) => \(\{ toggle: handlePress \}\)\)/);
+  assert.equal(mic.split('requestPermissionsAsync').length, 2);
+  for (const gate of ['activeDocument', 'docFullView', 'accountOpen', 'accountDeletionOpen', 'settingsOpen', 'onboardingOpen', 'plannerOpen']) {
     assert.ok(blocked.includes(gate), gate);
   }
 }
-console.log('Companion slot: route, privacy/sheet, keyboard, app state, reduced motion drag bounds, normalized persistence and touch contracts passed.');
+console.log('Companion slot: route, privacy/sheet, keyboard, app state, reduce-motion, keyboard continuity, drag, voice opt-in and animation contracts passed.');
