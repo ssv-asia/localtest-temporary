@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   AppState,
+  Platform,
   Linking,
   Pressable,
   StyleSheet,
@@ -41,7 +42,9 @@ export function QrScannerScanPanel({
       return;
     }
 
-    if (!permission || permission.granted || hasAskedOnce) {
+    // iOS pairing can restore this sheet or expose a manual setup path.
+    // Never show a system camera prompt from visibility alone there.
+    if (Platform.OS === 'ios' || !permission || permission.granted || hasAskedOnce) {
       return;
     }
 

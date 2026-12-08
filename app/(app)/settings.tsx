@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert,
+  Alert, AppState,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -40,6 +40,7 @@ import { deleteAutomationRecipe, listAutomationRecipes, type AutomationRecipe } 
 import * as Clipboard from 'expo-clipboard';
 import { buildSafeDiagnosticText } from '@/lib/diagnostics';
 import { NotificationsService } from '@/lib/notifications-service';
+import { useScheduledTasksStore } from '@/features/scheduled-tasks/store';
 const { version: getVersion } = sdk;
 
 // â”€â”€â”€ Shared components â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -286,6 +287,31 @@ export default function SettingsScreen() {
   const { themeMode, pushNotifications, soundEffects, diffPanelAutoOpen, loaded, load, update } =
     useAppSettingsStore();
 
+  const [iosNotificationsAllowed, setIosNotificationsAllowed] = useState(false);
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || !pushNotifications) return;
+    let current = true;
+    const refresh = async () => {
+      const allowed = await NotificationsService.hasPermission();
+      if (current) setIosNotificationsAllowed(allowed);
+    };
+    void refresh();
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') void refresh(); });
+    return () => { current = false; sub.remove(); };
+  }, [pushNotifications]);
+
+  const handleIosNotificationToggle = async (enabled: boolean) => {
+    if (enabled && !(await NotificationsService.requestPermission())) {
+      setIosNotificationsAllowed(false);
+      Alert.alert('Notifications are off', 'You can allow them in iPhone Settings. Your tasks will still appear in Planner.');
+      return;
+    }
+    await update({ pushNotifications: enabled });
+    if (enabled) await NotificationsService.init();
+    setIosNotificationsAllowed(enabled);
+    await NotificationsService.refreshIosHelpfulTips();
+  };
+
   const chatNoTools = useChatStore((s) => s.noTools);
   const setChatNoTools = useChatStore((s) => s.setNoTools);
   const chatLoaded = useChatStore((s) => s.loaded);
@@ -444,12 +470,16 @@ export default function SettingsScreen() {
         <SettingsSection title="Notifications" icon={Bell} isDark={isDark} textPrimary={textPrimary}>
           <SettingsRow
             label="Push Notifications"
-            description="Task results, reminders, and occasional Expert AI tips"
+            description={Platform.OS === 'ios' ? 'Task results and reminders. Manage optional tips in Simple Chat Settings.' : 'Task results, reminders, and occasional Expert AI tips'}
             isDark={isDark}
             right={
               <Switch
-                value={pushNotifications}
+                value={pushNotifications && (Platform.OS !== 'ios' || iosNotificationsAllowed)}
                 onValueChange={(v) => {
+                  if (Platform.OS === 'ios') {
+                    void handleIosNotificationToggle(v).catch(() => Alert.alert('Could not update notifications', 'Please try again.'));
+                    return;
+                  }
                   void update({ pushNotifications: v }).then(async () => {
                     if (v) await NotificationsService.init();
                     await NotificationsService.scheduleByTheWayNotifications(v);

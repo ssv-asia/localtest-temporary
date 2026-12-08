@@ -4720,7 +4720,6 @@ export default function SimpleChatScreen() {
     try {
       await saveConversation(saved.id, nextMessages, saved.modelId);
       conversationUpdated = true;
-      if (Platform.OS === 'ios') await NotificationsService.requestPermission();
       const pushToken = await NotificationsService.getPushToken();
       const idempotencyKey = `scheduled-${assistantId}`;
       await rememberChatJobIntent({
@@ -7244,7 +7243,6 @@ export default function SimpleChatScreen() {
           let gatewaySubmissionStarted = false;
           try {
             await saveConversation(taskConversationId, [userMessage, scheduledAssistant], modelId);
-            if (Platform.OS === 'ios') await NotificationsService.requestPermission();
             const pushToken = await NotificationsService.getPushToken();
             if (Platform.OS === 'ios') {
               localTask = await useScheduledTasksStore.getState().addTask(prompt, scheduledFor);
@@ -7318,7 +7316,7 @@ export default function SimpleChatScreen() {
               if (!pushToken && savedTask.reminderId) {
                 Alert.alert('Task reminder set', 'This iPhone will remind you when the task is due. Completion notifications depend on Gateway push registration; open Scheduled Tasks to check its result.');
               } else if (!savedTask.reminderId) {
-                Alert.alert('Task scheduled without a due reminder', 'The Gateway accepted the task, but this iPhone could not save a local due reminder. Enable notifications in iPhone Settings; completion notifications still depend on Gateway push registration. The task will appear in Scheduled Tasks.');
+                Alert.alert('Task scheduled without a due reminder', 'The Gateway accepted the task, but this iPhone could not save a local due reminder. In Scheduled Tasks, tap Enable task alerts to set up local reminders. The task still appears there. Completion alerts depend on push registration when scheduling.');
               }
             } catch (error) {
               closeScheduleAndShowPlanner();
@@ -7350,7 +7348,7 @@ export default function SimpleChatScreen() {
             await deleteConversation(taskConversationId).catch(() => {});
             if (!localTask) localTask = await useScheduledTasksStore.getState().addTask(prompt, scheduledFor);
             if (!localTask.reminderId) {
-              Alert.alert('Task saved without a device reminder', 'iPhone notifications are unavailable or disabled. Enable them in iPhone Settings, or tap Play in Scheduled Tasks when the task is due.');
+              Alert.alert('Task saved without a device reminder', 'iPhone notifications are unavailable or disabled. In Scheduled Tasks, tap Enable task alerts to set up reminders, or tap Play when the task is due.');
             }
           }
           closeScheduleAndShowPlanner();

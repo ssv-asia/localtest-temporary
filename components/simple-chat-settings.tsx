@@ -188,7 +188,10 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
     setPreferenceError(null);
     const previousValue = notificationsEnabled;
     try {
-      const notificationResult = await NotificationsService.scheduleByTheWayNotificationsWithResult(value);
+      // Only this explicit switch gesture may request iOS notification access.
+      const notificationResult = Platform.OS === 'ios' && value && !(await NotificationsService.requestPermission())
+        ? { ok: false as const, reason: 'permission-denied' as const }
+        : await NotificationsService.scheduleByTheWayNotificationsWithResult(value);
       if (Platform.OS === 'ios' && value && !notificationResult.ok) {
         try {
           await SecureStore.setItemAsync(NOTIFICATIONS_STORAGE_KEY, 'false');

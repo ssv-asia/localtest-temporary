@@ -148,10 +148,10 @@ function RootLayout() {
   useEffect(() => {
     if (Platform.OS !== 'ios') return;
     void (async () => {
-      await NotificationsService.init();
       const settings = useAppSettingsStore.getState();
       if (!settings.loaded) await settings.load();
-      await NotificationsService.scheduleByTheWayNotifications(useAppSettingsStore.getState().pushNotifications);
+      await NotificationsService.init();
+      await NotificationsService.refreshIosHelpfulTips();
     })().catch(() => {});
   }, []);
 

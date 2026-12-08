@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, AppState, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
+import { NotificationsService } from '@/lib/notifications-service';
+import { useAppSettingsStore } from '@/features/settings/store';
 import { Fonts } from '@/constants/theme';
 import { useScheduledTasksStore, type ScheduledTask } from '../store';
 import { ScheduleTaskSheet } from './schedule-task-sheet';
@@ -105,6 +107,41 @@ function TaskRow({
 export function ScheduledTasksSheet({ visible, isDark, colors, onClose, onOpenScheduleNew, onRunTask, onRescheduleRemote, onReplaceRemoteTask, onSwitchToNotes }: ScheduledTasksSheetProps) {
   const { tasks, loaded, load, persistenceError, retryPersistence, rescheduleTask, removeTask } = useScheduledTasksStore();
   const [rescheduling, setRescheduling] = useState<ScheduledTask | null>(null);
+  const [hasTaskAlerts, setHasTaskAlerts] = useState<boolean | null>(null);
+  const [enablingTaskAlerts, setEnablingTaskAlerts] = useState(false);
+  const pushEnabled = useAppSettingsStore((settings) => settings.pushNotifications);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || !visible) return;
+    let current = true;
+    const refresh = async () => {
+      const granted = pushEnabled && await NotificationsService.hasPermission();
+      if (current) setHasTaskAlerts(granted);
+    };
+    void refresh();
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') void refresh(); });
+    return () => { current = false; sub.remove(); };
+  }, [visible, pushEnabled]);
+
+  const enableTaskAlerts = async () => {
+    if (Platform.OS !== 'ios' || enablingTaskAlerts) return;
+    setEnablingTaskAlerts(true);
+    try {
+      if (!(await NotificationsService.requestPermission())) {
+        Alert.alert('Task alerts are off', 'Allow notifications in iPhone Settings to receive reminders. Scheduled tasks still appear in Planner.', [
+          { text: 'Not now', style: 'cancel' },
+          { text: 'Open Settings', onPress: () => { void Linking.openSettings().catch(() => {}); } },
+        ]);
+        return;
+      }
+      await useAppSettingsStore.getState().update({ pushNotifications: true });
+      await NotificationsService.init();
+      setHasTaskAlerts(true);
+      await useScheduledTasksStore.getState().restoreMissingReminders();
+    } catch {
+      Alert.alert('Could not enable task alerts', 'Open Planner and try again. Your tasks are unchanged.');
+    } finally { setEnablingTaskAlerts(false); }
+  };
 
   useEffect(() => {
     if (visible && !loaded) load();
@@ -154,6 +191,12 @@ export function ScheduledTasksSheet({ visible, isDark, colors, onClose, onOpenSc
                 </Pressable>
               </View>
 
+              {Platform.OS === 'ios' && hasTaskAlerts === false ? (
+                <Pressable accessibilityRole="button" accessibilityState={{ disabled: enablingTaskAlerts, busy: enablingTaskAlerts }} disabled={enablingTaskAlerts}
+                  onPress={() => { void enableTaskAlerts(); }} style={{ minHeight: 44, justifyContent: 'center' }}>
+                  <Text style={{ color: colors.accent, fontFamily: Fonts.sansSemiBold }}>{enablingTaskAlerts ? 'Checking alerts…' : 'Enable task alerts'}</Text>
+                </Pressable>
+              ) : null}
               {Platform.OS === 'ios' && persistenceError ? (
                 <View style={{ marginBottom: 8, padding: 10, borderRadius: 10, backgroundColor: isDark ? '#35242A' : '#FFF1F0', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                   <Ionicons name="warning-outline" size={16} color="#D92D20" />

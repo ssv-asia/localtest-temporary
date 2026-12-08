@@ -88,6 +88,13 @@ export class NotificationsService {
     else await SecureStore.setItemAsync(BY_THE_WAY_PREFERENCE_KEY, value);
   }
 
+  /** Startup refresh is passive and does not opt people into tips. */
+  static async refreshIosHelpfulTips(): Promise<void> {
+    if (Platform.OS !== 'ios') return;
+    const preference = await SecureStore.getItemAsync(BY_THE_WAY_PREFERENCE_KEY);
+    await this.scheduleByTheWayNotifications(preference === 'true' && useAppSettingsStore.getState().pushNotifications);
+  }
+
   /** Subscribe to taps on a system notification so callers can reconcile or
    * route immediately, including when the app was already in memory. */
   static addResponseListener(listener: (data: Record<string, unknown>) => void) {
@@ -262,7 +269,7 @@ export class NotificationsService {
   ): Promise<NotificationScheduleResult> {
     if (Platform.OS === 'web') return { ok: false, reason: 'unsupported' };
 
-    if (enabled && Platform.OS === 'ios' && !(await this.requestPermission())) {
+    if (enabled && Platform.OS === 'ios' && !(await this.hasPermission())) {
       return { ok: false, reason: 'permission-denied' };
     }
 
@@ -277,7 +284,7 @@ export class NotificationsService {
     }
     if (!useAppSettingsStore.getState().pushNotifications) return { ok: false, reason: 'permission-denied' };
     const permission = await Notifications.getPermissionsAsync().catch(() => ({ status: 'undetermined' as const }));
-    if (permission.status !== 'granted' && !(await this.requestPermission())) return { ok: false, reason: 'permission-denied' };
+    if (permission.status !== 'granted' && (Platform.OS === 'ios' || !(await this.requestPermission()))) return { ok: false, reason: 'permission-denied' };
     // Do not reset the notification clock every time the app opens. Refill the
     // rolling queue only after half of its three-hour reminders have fired.
     if (tips.length >= 8) return { ok: true, scheduled: tips.length };
@@ -425,7 +432,7 @@ export class NotificationsService {
     const when = new Date(whenMs);
     if (when.getTime() <= Date.now()) return null; // past
     try {
-      if (Platform.OS === 'ios' && !(await this.requestPermission())) return null;
+      if (Platform.OS === 'ios' && !(await this.hasPermission())) return null;
       return await Notifications.scheduleNotificationAsync({
         content: {
           title: '⏰ Scheduled task is due',
