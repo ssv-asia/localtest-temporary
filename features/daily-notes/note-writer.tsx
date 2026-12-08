@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Keyboard,
-  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -20,6 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Fonts } from '@/constants/theme';
 import * as Clipboard from 'expo-clipboard';
+import { EditorKeyboardViewport } from '@/features/writing/editor-keyboard-viewport';
 import { EditorToolbar, getEditorViewStyle } from '@/features/writing/editor-toolbar';
 import { applyEditorClipboardAction, defaultEditorView, expandEditorSelection, normalizeEditorSelection, type SelectionAction, toggleInline, toggleLinePrefix, type EditorSelection, type InlineFormat } from '@/features/writing/editor-format';
 import {
@@ -100,7 +100,6 @@ export function NoteWriter({
   const [saveState, setSaveState] = useState<'saved' | 'pending' | 'error'>('saved');
   const [words, setWords] = useState(() => wordCount(body));
   const [keyboardHeight, setKeyboardHeight] = useState(0);
-  const [iosKeyboardVisible, setIosKeyboardVisible] = useState(false);
   const inputRef = useRef<TextInput>(null);
   const activeNote = useRef({ visible, noteId, mode });
   activeNote.current = { visible, noteId, mode };
@@ -129,16 +128,9 @@ export function NoteWriter({
     }
   }, [visible, noteId, body]);
 
-  // Preserve Android's manual inset path. On iOS the safe-area spacer is useful
-  // while the keyboard is hidden, but must be removed while KeyboardAvoidingView
-  // is moving the formatting bar above the keyboard.
+  // Preserve Android's manual inset path; the iOS Modal uses one measured viewport.
   useEffect(() => {
-    if (Platform.OS === 'web') return;
-    if (Platform.OS === 'ios') {
-      const show = Keyboard.addListener('keyboardWillShow', () => setIosKeyboardVisible(true));
-      const hide = Keyboard.addListener('keyboardWillHide', () => setIosKeyboardVisible(false));
-      return () => { show.remove(); hide.remove(); };
-    }
+    if (Platform.OS !== 'android') return;
     const show = Keyboard.addListener('keyboardDidShow', (event) => {
       setKeyboardHeight(event.endCoordinates.height);
     });
@@ -300,15 +292,11 @@ export function NoteWriter({
     onClose();
   };
 
-  // The iOS toolbar should touch the keyboard while it is visible; retain the
-  // bottom safe area only when the editor is not using the keyboard.
-  const bottomPad = Platform.OS === 'ios'
-    ? iosKeyboardVisible ? 0 : Math.max(insets.bottom, 8)
-    : keyboardHeight > 0 ? keyboardHeight : Math.max(insets.bottom, 8);
+  const bottomPad = keyboardHeight > 0 ? keyboardHeight : Math.max(insets.bottom, 8);
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={() => { if (backupDraft) setBackupDraft(null); else void close(); }}>
-      <View style={[styles.root, { backgroundColor: colors.background, paddingTop: insets.top }]}>
+      <EditorKeyboardViewport safeBottom={backupDraft ? 0 : insets.bottom} restingGap={backupDraft ? 0 : 8} style={[styles.root, { backgroundColor: colors.background, paddingTop: insets.top }]}>
         {backupDraft ? <DailyNoteArchiveBackup draft={backupDraft} colors={colors} onClose={() => setBackupDraft(null)} /> : <>
         {/* Top bar */}
         <View style={[styles.topBar, { borderBottomColor: colors.border }]}>
@@ -432,12 +420,8 @@ export function NoteWriter({
       />
         ) : null}
 
-        {/* Body */}
-        <KeyboardAvoidingView
-          style={{ flex: 1, paddingBottom: bottomPad }}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top + 48 : 0}
-        >
+        {/* Native multiline input is the only vertical scroller while writing. */}
+        <View style={{ flex: 1, minHeight: 0, paddingBottom: Platform.OS === 'ios' ? 0 : bottomPad }}>
           {mode === 'write' ? (
             <>
               <TextInput
@@ -454,6 +438,7 @@ export function NoteWriter({
                   if (applySel) setApplySel(false);
                 }}
                 selection={applySel ? selection : undefined}
+                onTouchStart={Platform.OS === 'ios' && applySel ? () => setApplySel(false) : undefined}
                 onBlur={() => persistNow(draftRef.current)}
                 multiline
                 autoFocus
@@ -466,6 +451,9 @@ export function NoteWriter({
                 keyboardAppearance={isDark ? 'dark' : 'default'}
               />
             </>
+          ) : Platform.OS === 'ios' && draft.trim() !== '' ? (
+            <NoteMarkdown body={draft} palette={palette} fontScale={1.05} virtualizedPadding={styles.readPad}
+              onToggleTask={(next) => { setDraft(next); persistNow(next); }} />
           ) : (
             <ScrollView
               style={{ flex: 1 }}
@@ -489,10 +477,10 @@ export function NoteWriter({
               )}
             </ScrollView>
           )}
-        </KeyboardAvoidingView>
+        </View>
         </>}
 
-      </View>
+      </EditorKeyboardViewport>
     </Modal>
   );
 }

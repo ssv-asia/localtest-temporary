@@ -1,5 +1,5 @@
-import { Fragment } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Fragment, useMemo } from 'react';
+import { FlatList, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
 import { Fonts } from '@/constants/theme';
@@ -267,18 +267,18 @@ export function NoteMarkdown({
   palette,
   onToggleTask,
   fontScale = 1,
+  virtualizedPadding,
 }: {
   body: string;
   palette: NotePalette;
   /** Called with the FULL updated body when a checkbox is tapped. */
   onToggleTask?: (nextBody: string) => void;
   fontScale?: number;
+  virtualizedPadding?: StyleProp<ViewStyle>;
 }) {
-  const lines = parseNote(body);
+  const lines = useMemo(() => parseNote(body), [body]);
   const s = fontScale;
-  return (
-    <View>
-      {lines.map((ln, i) => {
+  const renderLine = (ln: NoteLine, i: number) => {
         switch (ln.kind) {
           case 'blank':
             return <View key={i} style={{ height: 9 * s }} />;
@@ -372,9 +372,14 @@ export function NoteMarkdown({
               </Text>
             );
         }
-      })}
-    </View>
-  );
+  };
+  if (virtualizedPadding) {
+    return <FlatList data={lines} renderItem={({ item, index }) => renderLine(item, index)}
+      keyExtractor={(_, index) => String(index)} style={{ flex: 1, minHeight: 0 }}
+      contentContainerStyle={virtualizedPadding} keyboardShouldPersistTaps="handled"
+      contentInsetAdjustmentBehavior="never" />;
+  }
+  return <View>{lines.map(renderLine)}</View>;
 }
 
 const styles = StyleSheet.create({

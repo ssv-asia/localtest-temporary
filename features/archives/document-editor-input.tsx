@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { Alert, Keyboard, StyleSheet, TextInput, View, type TextInputProps } from 'react-native';
+import { Alert, Keyboard, Platform, StyleSheet, TextInput, View, type TextInputProps } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { EditorToolbar, getEditorViewStyle, type EditorToolbarPalette } from '@/features/writing/editor-toolbar';
 import { applyEditorClipboardAction, defaultEditorView, expandEditorSelection, normalizeEditorSelection, type SelectionAction, toggleInline, toggleLinePrefix, type EditorSelection, type InlineFormat } from '@/features/writing/editor-format';
@@ -142,6 +142,7 @@ export const DocumentEditorInput = forwardRef<DocumentEditorHandle, Props>(funct
           if (selection) setSelection(undefined);
         }}
         selection={selection}
+        onTouchStart={Platform.OS === 'ios' && selection ? () => setSelection(undefined) : undefined}
         multiline
         scrollEnabled
       />

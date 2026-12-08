@@ -6,6 +6,7 @@ import { IosAccountTerms } from '@/features/auth/ios-account-terms';
 import { useIosComposerInset } from '@/features/chat/ios-composer-inset';
 import { Component, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import type { StyleProp, ViewStyle } from 'react-native';
 import {
   ActivityIndicator,
   Alert,
@@ -13,7 +14,6 @@ import {
   AppState,
   Easing,
   Keyboard,
-  KeyboardAvoidingView,
   FlatList,
   Modal,
   Platform,
@@ -160,6 +160,7 @@ import { ScheduleTaskSheet } from '@/features/scheduled-tasks/components/schedul
 import { useScheduledTasksStore, type ScheduledTask } from '@/features/scheduled-tasks/store';
 import { PlannerSheet, type PlannerTab } from '@/features/planner/planner-sheet';
 import { NoteWriter, type NoteWriterAction } from '@/features/daily-notes/note-writer';
+import { EditorKeyboardViewport } from '@/features/writing/editor-keyboard-viewport';
 import { DocumentEditorInput, type DocumentEditorHandle } from '@/features/archives/document-editor-input';
 import { ExtractedTasksSheet } from '@/features/daily-notes/extracted-tasks-sheet';
 import {
@@ -660,7 +661,9 @@ class MarkdownErrorBoundary extends Component<
 // ScrollView already. A separate component (rather than inlining the hook in
 // the doc card) so the hook is called unconditionally whenever this mounts,
 // never skipped based on view-mode state in the parent.
-function DocumentMarkdownPreview({ text, textColor, isDark }: { text: string; textColor: string; isDark: boolean }) {
+function DocumentMarkdownPreview({ text, textColor, isDark, viewport, padding }: {
+  text: string; textColor: string; isDark: boolean; viewport?: StyleProp<ViewStyle>; padding?: StyleProp<ViewStyle>;
+}) {
   const renderer = useMemo(() => createLowDataMarkdownRenderer(textColor), [textColor]);
   const elements = useMarkdown(text || '_Empty file_', {
     renderer,
@@ -677,6 +680,12 @@ function DocumentMarkdownPreview({ text, textColor, isDark }: { text: string; te
       paragraph: { marginTop: 0, marginBottom: 0 },
     },
   });
+  if (viewport) {
+    return <FlatList data={elements} style={viewport} contentContainerStyle={padding}
+      renderItem={({ item }) => <View style={{ width: '100%' }}>{item}</View>}
+      keyExtractor={(_, index) => String(index)} contentInsetAdjustmentBehavior="never"
+      keyboardShouldPersistTaps="handled" />;
+  }
   return (
     <>
       {elements.map((el, i) => (
@@ -6331,6 +6340,7 @@ export default function SimpleChatScreen() {
             borderColor: colors.border,
             backgroundColor: colors.surface,
             overflow: 'hidden',
+            ...(Platform.OS === 'ios' && !docCardCollapsed && !docFullView ? { flexShrink: 1, minHeight: 0 } : {}),
           }}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10 }}>
@@ -6390,7 +6400,8 @@ export default function SimpleChatScreen() {
                   placeholder="Empty file"
                   placeholderTextColor={colors.textTertiary}
                   style={{
-                    maxHeight: isKeyboardVisible ? 135 : 260,
+                    maxHeight: Platform.OS === 'ios' ? 260 : isKeyboardVisible ? 135 : 260,
+                    ...(Platform.OS === 'ios' ? { flexShrink: 1 } : {}),
                     padding: 12,
                     fontFamily: 'monospace',
                     fontSize: 12.5,
@@ -6402,7 +6413,7 @@ export default function SimpleChatScreen() {
                 />
               ) : (
                 <ScrollView
-                  style={{ maxHeight: 300, borderTopWidth: 1, borderTopColor: colors.border }}
+                  style={{ maxHeight: 300, borderTopWidth: 1, borderTopColor: colors.border, ...(Platform.OS === 'ios' ? { flexShrink: 1 } : {}) }}
                   contentContainerStyle={{ padding: 12 }}
                   nestedScrollEnabled
                 >
@@ -6421,7 +6432,7 @@ export default function SimpleChatScreen() {
           animationType="slide"
           onRequestClose={closeFullArchiveEditor}
         >
-          <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, backgroundColor: colors.background, paddingTop: insets.top }}>
+          <EditorKeyboardViewport safeBottom={insets.bottom} style={{ backgroundColor: colors.background, paddingTop: insets.top }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border }}>
               <Ionicons name="document-text-outline" size={18} color={colors.accent} />
               <View style={{ flex: 1 }}>
@@ -6476,13 +6487,16 @@ export default function SimpleChatScreen() {
                   color: colors.text,
                 }}
               />
+            ) : Platform.OS === 'ios' ? (
+              <DocumentMarkdownPreview text={activeDocument.content} textColor={colors.text} isDark={isDark}
+                viewport={{ flex: 1, minHeight: 0 }} padding={{ padding: 16, paddingBottom: 40 }} />
             ) : (
               <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
                 <DocumentMarkdownPreview text={activeDocument.content} textColor={colors.text} isDark={isDark} />
               </ScrollView>
             )}
 
-          </KeyboardAvoidingView>
+          </EditorKeyboardViewport>
         </Modal>
       ) : null}
 

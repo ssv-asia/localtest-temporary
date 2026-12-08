@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Fonts } from '@/constants/theme';
 import { localDayKey, type DailyNote } from '@/lib/daily-notes';
+import { useIosComposerInset } from '@/features/chat/ios-composer-inset';
 import { useScheduledTasksStore, type ScheduledTask } from '@/features/scheduled-tasks/store';
 import { ScheduleTaskSheet } from '@/features/scheduled-tasks/components/schedule-task-sheet';
 import { NoteMarkdown, notePaletteFrom } from '@/features/daily-notes/note-markdown';
@@ -106,20 +107,14 @@ export function PlannerSheet(props: PlannerSheetProps) {
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
 
-  // --- Keyboard (edge-to-edge: the modal window is NOT resized, lift in JS) ---
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const iosKeyboard = useIosComposerInset(0);
+  const [androidKeyboardHeight, setAndroidKeyboardHeight] = useState(0);
+  const keyboardHeight = Platform.OS === 'ios' ? iosKeyboard.bottom : androidKeyboardHeight;
   useEffect(() => {
-    const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvt = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const updateFrame = (e: { endCoordinates?: { height?: number } }) => setKeyboardHeight(e?.endCoordinates?.height ?? 0);
-    const s = Keyboard.addListener(showEvt, updateFrame);
-    const frame = Platform.OS === 'ios' ? Keyboard.addListener('keyboardWillChangeFrame', updateFrame) : null;
-    const h = Keyboard.addListener(hideEvt, () => setKeyboardHeight(0));
-    return () => {
-      s.remove();
-      frame?.remove();
-      h.remove();
-    };
+    if (Platform.OS === 'ios') return;
+    const s = Keyboard.addListener('keyboardDidShow', e => setAndroidKeyboardHeight(e.endCoordinates?.height ?? 0));
+    const h = Keyboard.addListener('keyboardDidHide', () => setAndroidKeyboardHeight(0));
+    return () => { s.remove(); h.remove(); };
   }, []);
 
   // Fixed sheet height keeps the size stable across tab switches (no jump), and
@@ -149,7 +144,10 @@ export function PlannerSheet(props: PlannerSheetProps) {
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} onDismiss={onDismiss}>
-      <View style={styles.overlay}>
+      <View style={styles.overlay}
+        ref={Platform.OS === 'ios' ? iosKeyboard.rootRef : undefined}
+        onLayout={Platform.OS === 'ios' ? iosKeyboard.measure : undefined}
+        collapsable={Platform.OS === 'ios' ? false : undefined}>
         <Pressable
           style={StyleSheet.absoluteFill}
           onPress={() => {
