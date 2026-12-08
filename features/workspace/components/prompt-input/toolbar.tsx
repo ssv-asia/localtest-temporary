@@ -65,6 +65,8 @@ function ToolbarComponent({
 
   // config is passed in from PromptInput (shared instance)
   const models = config.models;
+  const isGateway = config.source === "gateway";
+  const reloadModels = config.reload;
   const agentState = config.state;
   const configError = config.error;
   const configRetry = config.retry;
@@ -87,6 +89,7 @@ function ToolbarComponent({
   const displayedMode = pendingMode ?? currentMode;
 
   const [activeDropdown, setActiveDropdown] = useState<DropdownType>(null);
+  useEffect(() => { if (activeDropdown === "model" && isGateway) void reloadModels(); }, [activeDropdown, isGateway, reloadModels]);
   const [popoverIndex, setPopoverIndex] = useState(0);
   const [modelSearch, setModelSearch] = useState('');
   const toolbarDropdownAnim = useRef(new Animated.Value(0)).current;
@@ -171,8 +174,13 @@ function ToolbarComponent({
     }
   }, [popoverIndex, activeDropdown]);
 
-  const handleSelectModel = useCallback((provider: string, modelId: string) => {
-    config.setModel({ provider, modelId });
+  const handleSelectModel = useCallback(async (provider: string, modelId: string) => {
+    try {
+      await config.setModel({ provider, modelId });
+    } catch (error) {
+      console.warn('[AGT-301] Could not apply the selected model:', error);
+      return;
+    }
     setActiveDropdown(null);
     setTimeout(() => inputRef.current?.focus(), 0);
   }, [config, inputRef]);

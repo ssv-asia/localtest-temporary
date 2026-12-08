@@ -29,6 +29,10 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Linking from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
 import { openExternalUrl } from '@/lib/open-external-url';
+import { imageReferenceSearchUrl } from '@/features/chat/image-reference-search';
+import { ENABLE_NATIVE_OPENUI, NATIVE_OPENUI_INSTRUCTION, requestsOpenUiSource, splitOpenUiAnswer } from '@/features/openui/contract';
+import { NativeOpenUiCard } from '@/features/openui/native-card';
+
 import { useMarkdown } from 'react-native-marked';
 
 import { Colors, Fonts } from '@/constants/theme';
@@ -178,7 +182,10 @@ const confirmedBalanceByToken = new Map<string, BalanceInfo>();
  *  and for scheduled tasks (a task that fires at 9am should know it's 9am, not
  *  guess from training data). Regenerated fresh on every send rather than cached,
  *  so it's always the real current time, not whenever the chat was opened. */
+const nativeOpenUiEnabled = Platform.OS === 'ios' && ENABLE_NATIVE_OPENUI;
+
 function buildSystemContextMessage(opts?: {
+  openUi?: boolean;
   concise?: boolean;
   cite?: boolean;
   english?: boolean;
@@ -242,6 +249,9 @@ function buildSystemContextMessage(opts?: {
     const truncated = opts.document.content.length > DOCUMENT_CONTEXT_CAP;
     const docForModel = truncated ? `${opts.document.content.slice(0, DOCUMENT_CONTEXT_CAP)}\n\n[...document truncated for length — ${opts.document.content.length} characters total...]` : opts.document.content;
     content += `\n\nThe user has this document open in the editor above the chat: "${opts.document.path}". Its ${truncated ? 'content (truncated below — see note)' : 'current content'} is:\n\n---\n${docForModel}\n---\n\nIf the user is just asking a question about it, answer normally in plain prose — do not repeat the document back. If the user asks you to change, save, write, store, or commit content to it, act like a careful document agent: make the smallest possible targeted edit and preserve all unrelated text. If the user says to save, write, or store a previous response verbatim, use that previous assistant response as the source and apply it to this file; do not merely print a ready-to-copy version. If the file already contains that exact content, report that no change is needed. Reply with a short summary followed by a fenced \`\`\`patchjson block containing JSON with an \"operations\" array. Each operation must be one of: {\"type\":\"replace\",\"find\":\"exact unique old text\",\"replace\":\"new text\"}, {\"type\":\"delete\",\"find\":\"exact unique text\"}, {\"type\":\"insert_before\" or \"insert_after\",\"find\":\"exact unique anchor\",\"content\":\"text\"}, or {\"type\":\"append\",\"content\":\"text\"}. Use exact text copied from the document, never broad guesses, and keep each operation local. Use a full-document replacement only when the user explicitly asks to replace the entire file and the complete file is present in context. If the requested change cannot be safely anchored, explain that instead of rewriting the whole document. Do not return a full replacement document for a normal edit.`;
+  }
+  if (opts?.openUi && !opts.document && !opts.agentTask && !opts.outputFormat) {
+    content += '\n\n' + NATIVE_OPENUI_INSTRUCTION;
   }
   return { role: 'system', content };
 }
@@ -542,13 +552,14 @@ const FOUNDER_EMAILS = ['ghost@ssv.asia', 'samarvirdi@gmail.com'];
 
 // Shown on the empty screen so a first-time user sees, in one glance, the kind of
 // thing this is good at — and can start with one tap instead of a blank box.
-const PROMPT_STARTERS: { label: string; prompt: string }[] = [
+const PROMPT_STARTERS: ({ label: string; prompt: string } | { label: string; action: 'images' })[] = [
   { label: 'Explain a concept', prompt: 'Explain how this works, step by step, assuming I know the basics: ' },
   { label: 'Summarise & fact-check', prompt: 'Summarise the key points of the following and flag anything that looks inaccurate:\n\n' },
   { label: 'Draft a reply', prompt: 'Help me write a clear, professional reply to this message:\n\n' },
   { label: 'Plan it out', prompt: 'Break this goal into a realistic step-by-step plan: ' },
   { label: 'Building code / standard', prompt: 'What does the applicable building code say about ' },
   { label: 'Compare options', prompt: 'Compare these options and tell me which fits my situation best: ' },
+  { label: 'Search images', action: 'images' },
 ];
 
 // One-tap ways to push the last answer further — the pattern the major assistants use.
@@ -768,6 +779,7 @@ function WaitingHint({ textColor }: { textColor: string }) {
 
 function MessageBubble({
   item,
+  preserveOpenUiSource,
   isDark,
   textColor,
   isLast,
@@ -790,6 +802,7 @@ function MessageBubble({
   colors,
 }: {
   item: DisplayMessage;
+  preserveOpenUiSource: boolean;
   isDark: boolean;
   textColor: string;
   isLast: boolean;
@@ -812,10 +825,13 @@ function MessageBubble({
   colors: any;
 }) {
   const isUser = item.role === 'user';
+  const display = nativeOpenUiEnabled && !isUser && !item.queued && !item.failed
+    ? splitOpenUiAnswer(item.text, Boolean(item.streaming), preserveOpenUiSource)
+    : { text: item.text, card: undefined };
   // Copy is available on any settled message, user or assistant. Regenerate only
   // ever applies to an assistant reply — mid-stream there's nothing finished to
   // copy, and regenerating a partial answer isn't meaningful.
-  const showActions = !item.streaming && item.text.length > 0;
+  const showActions = !item.streaming && display.text.length > 0;
   // Assistant replies can have up to 6 secondary actions (Regenerate, Adjust,
   // Save to note, Read aloud, Save to workspace, Report) — a single horizontal
   // row of all of them plus Copy/Share overflowed off narrow screens. They now
@@ -862,7 +878,7 @@ function MessageBubble({
           )}
           {isUser ? (
             <Text selectable style={{ fontFamily: Fonts.sans, fontSize: 15, lineHeight: 21, color: colors.text }}>
-              {item.text}
+              {display.text}
             </Text>
           ) : item.streaming ? (
             // Plain text while streaming: useMarkdown re-lexes the full string on
@@ -870,17 +886,17 @@ function MessageBubble({
             // batched token flush is real overhead we don't want to add on top of
             // the app's existing perceived-speed problem. Switch to full markdown
             // only once the message is done.
-            item.text ? (
+            display.text ? (
               <Text selectable style={{ fontFamily: Fonts.sans, fontSize: 15, lineHeight: 21, color: textColor }}>
-                {item.text}
+                {display.text}
               </Text>
             ) : (
               <WaitingHint textColor={textColor} />
             )
           ) : item.queued ? (
             <View>
-              {item.text ? <SafeAssistantMarkdown text={item.text} textColor={textColor} isDark={isDark} /> : null}
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: item.text ? 8 : 0 }}>
+              {display.text ? <SafeAssistantMarkdown text={display.text} textColor={textColor} isDark={isDark} /> : null}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: display.text ? 8 : 0 }}>
                 <ActivityIndicator size="small" color={textColor} />
                 <Text style={{ fontFamily: Fonts.sans, fontSize: 14, color: textColor }}>
                   Response continuing in the background…
@@ -894,8 +910,8 @@ function MessageBubble({
             </View>
           ) : item.failed ? (
             <View>
-              {item.text ? <SafeAssistantMarkdown text={item.text} textColor={textColor} isDark={isDark} /> : null}
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: item.text ? 8 : 0 }}>
+              {display.text ? <SafeAssistantMarkdown text={display.text} textColor={textColor} isDark={isDark} /> : null}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: display.text ? 8 : 0 }}>
                 <Text style={{ fontFamily: Fonts.sans, fontSize: 14, color: isDark ? '#FF8A80' : '#C62828' }}>
                   Couldn&apos;t get a response.
                 </Text>
@@ -908,9 +924,10 @@ function MessageBubble({
                 ) : null}
               </View>
             </View>
-          ) : item.text ? (
-            <SafeAssistantMarkdown text={item.text} textColor={textColor} isDark={isDark} />
+          ) : display.text ? (
+            <SafeAssistantMarkdown text={display.text} textColor={textColor} isDark={isDark} />
           ) : null}
+          {display.card ? <NativeOpenUiCard card={display.card} isDark={isDark} /> : null}
           {!isUser && !item.streaming && !item.failed && (item.servedModel || (item.usedTools && item.usedTools.length > 0)) ? (
             <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textTertiary, marginTop: 8 }}>
               {item.servedModel ? `Used: ${displayModelName(item.servedModel)} · ${routingReason(item.servedModel, item.usedTools)}` : ''}{item.servedModel && item.usedTools?.length ? ' · ' : ''}{item.usedTools?.length ? `🔍 ${friendlyToolLabels(item.usedTools)}` : ''}
@@ -927,16 +944,16 @@ function MessageBubble({
                 justifyContent: isUser ? 'flex-end' : 'flex-start',
               }}
             >
-              <Pressable onPress={() => onCopy(item.text)} hitSlop={8}>
+              <Pressable onPress={() => onCopy(display.text)} hitSlop={8}>
                 <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary }}>Copy</Text>
               </Pressable>
-              <Pressable onPress={() => onShare(item.text)} hitSlop={8}>
+              <Pressable onPress={() => onShare(display.text)} hitSlop={8}>
                 <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary }}>Share</Text>
               </Pressable>
               {!isUser ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                   <Pressable
-                    onPress={() => { setFeedback('positive'); onFeedback(item.text, 'positive'); }}
+                    onPress={() => { setFeedback('positive'); onFeedback(display.text, 'positive'); }}
                     hitSlop={8}
                     accessibilityRole="button"
                     accessibilityLabel="Helpful response"
@@ -944,7 +961,7 @@ function MessageBubble({
                     <Ionicons name="thumbs-up-outline" size={15} color={feedback === 'positive' ? colors.text : colors.textTertiary} />
                   </Pressable>
                   <Pressable
-                    onPress={() => { setFeedback('negative'); onFeedback(item.text, 'negative'); }}
+                    onPress={() => { setFeedback('negative'); onFeedback(display.text, 'negative'); }}
                     hitSlop={8}
                     accessibilityRole="button"
                     accessibilityLabel="Unhelpful response"
@@ -954,7 +971,7 @@ function MessageBubble({
                 </View>
               ) : null}
               {isUser && isLastUser ? (
-                <Pressable onPress={() => onEdit(item.id, item.text)} hitSlop={8}>
+                <Pressable onPress={() => onEdit(item.id, display.text)} hitSlop={8}>
                   <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary }}>Edit</Text>
                 </Pressable>
               ) : null}
@@ -1016,7 +1033,7 @@ function MessageBubble({
                   </Pressable>
                 ) : null}
                 <Pressable
-                  onPress={() => onSaveToNote(item.text)}
+                  onPress={() => onSaveToNote(display.text)}
                   hitSlop={6}
                   style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 5, paddingHorizontal: 10, borderRadius: 14, backgroundColor: colors.surface }}
                 >
@@ -1024,7 +1041,7 @@ function MessageBubble({
                   <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textSecondary }}>Save to note</Text>
                 </Pressable>
                 <Pressable
-                  onPress={() => onToggleReadAloud(item.id, item.text)}
+                  onPress={() => onToggleReadAloud(item.id, display.text)}
                   hitSlop={6}
                   style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 5, paddingHorizontal: 10, borderRadius: 14, backgroundColor: colors.surface }}
                 >
@@ -1034,7 +1051,7 @@ function MessageBubble({
                   </Text>
                 </Pressable>
                 <Pressable
-                  onPress={() => onSaveDocument(item.text)}
+                  onPress={() => onSaveDocument(display.text)}
                   hitSlop={6}
                   style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 5, paddingHorizontal: 10, borderRadius: 14, backgroundColor: colors.surface }}
                 >
@@ -1042,7 +1059,7 @@ function MessageBubble({
                   <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textSecondary }}>Save to workspace</Text>
                 </Pressable>
                 <Pressable
-                  onPress={() => onScheduleFollowup(item.text)}
+                  onPress={() => onScheduleFollowup(display.text)}
                   hitSlop={6}
                   style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 5, paddingHorizontal: 10, borderRadius: 14, backgroundColor: colors.surface }}
                 >
@@ -1050,7 +1067,7 @@ function MessageBubble({
                   <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textSecondary }}>Schedule follow-up</Text>
                 </Pressable>
                 <Pressable
-                  onPress={() => onSaveRecipe(item.text)}
+                  onPress={() => onSaveRecipe(display.text)}
                   hitSlop={6}
                   style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 5, paddingHorizontal: 10, borderRadius: 14, backgroundColor: colors.surface }}
                 >
@@ -1058,7 +1075,7 @@ function MessageBubble({
                   <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textSecondary }}>Save as recipe</Text>
                 </Pressable>
                 <Pressable
-                  onPress={() => onReport(item.text)}
+                  onPress={() => onReport(display.text)}
                   hitSlop={6}
                   style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 5, paddingHorizontal: 10, borderRadius: 14, backgroundColor: colors.surface }}
                 >
@@ -1077,6 +1094,7 @@ const MemoBubble = memo(
   MessageBubble,
   (prev, next) =>
     prev.item === next.item &&
+    prev.preserveOpenUiSource === next.preserveOpenUiSource &&
     prev.isDark === next.isDark &&
     prev.textColor === next.textColor &&
     prev.isLast === next.isLast &&
@@ -1292,6 +1310,25 @@ export default function SimpleChatScreen() {
   // this fills the actual gap, which was "I remember something was said further
   // up in THIS chat" with no way to find it besides scrolling.
   const [inChatSearchOpen, setInChatSearchOpen] = useState(false);
+  const [imageSearchActive, setImageSearchActive] = useState(false);
+  const [imageSearchQuery, setImageSearchQuery] = useState('');
+  const imageSearchOpening = useRef(false);
+  const imageSearchUrl = imageSearchActive ? imageReferenceSearchUrl(imageSearchQuery) : null;
+  const closeImageSearch = useCallback(() => {
+    setImageSearchActive(false);
+    setImageSearchQuery('');
+  }, []);
+  useEffect(() => { closeImageSearch(); }, [conversationId, closeImageSearch]);
+  const submitImageSearch = async () => {
+    if (!imageSearchUrl || imageSearchOpening.current) return;
+    imageSearchOpening.current = true;
+    Keyboard.dismiss();
+    try {
+      if (await openExternalUrl(imageSearchUrl, 'Google Images')) closeImageSearch();
+    } finally {
+      imageSearchOpening.current = false;
+    }
+  };
   const [inChatQuery, setInChatQuery] = useState('');
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
   // The message list is a plain ScrollView (see its own comment further down —
@@ -4098,7 +4135,7 @@ export default function SimpleChatScreen() {
     try {
       history = await buildHistoryForSend(
         conversationId,
-        buildSystemContextMessage(currentStyleOpts(text)),
+        buildSystemContextMessage({ ...currentStyleOpts(text), openUi: nativeOpenUiEnabled && !requestsOpenUiSource(text) }),
         scopedMessages,
         session,
         modelId,
@@ -5628,6 +5665,17 @@ export default function SimpleChatScreen() {
     return -1;
   }, [messages]);
 
+  const preserveOpenUiSources = useMemo(() => {
+    const preserve = new Set<string>();
+    if (!nativeOpenUiEnabled) return preserve;
+    let sourceRequested = false;
+    for (const message of messages) {
+      if (message.role === 'user') sourceRequested = requestsOpenUiSource(message.text);
+      else if (sourceRequested) preserve.add(message.id);
+    }
+    return preserve;
+  }, [messages]);
+
   const renderBubble = useCallback(
     (item: DisplayMessage, index: number) => (
       <View
@@ -5641,6 +5689,7 @@ export default function SimpleChatScreen() {
       >
       <MemoBubble
         item={item}
+        preserveOpenUiSource={preserveOpenUiSources.has(item.id)}
         isDark={isDark}
         textColor={colors.text}
         isLast={index === messages.length - 1}
@@ -5664,7 +5713,7 @@ export default function SimpleChatScreen() {
       />
       </View>
     ),
-    [colors, isDark, messages.length, lastUserIndex, speakingMessageId, handleCopyMessage, handleRegenerate, handleRegenerateMenu, regenerateWith, retryMessage, handleReportMessage, handleResponseFeedback, handleShareMessage, handleSaveReplyToNote, handleScheduleFollowup, handleSaveRecipe, handleEditMessage, handleToggleReadAloud, handleSaveDocument, inChatMatchIds, activeMatchIndex],
+    [colors, isDark, messages.length, preserveOpenUiSources, lastUserIndex, speakingMessageId, handleCopyMessage, handleRegenerate, handleRegenerateMenu, regenerateWith, retryMessage, handleReportMessage, handleResponseFeedback, handleShareMessage, handleSaveReplyToNote, handleScheduleFollowup, handleSaveRecipe, handleEditMessage, handleToggleReadAloud, handleSaveDocument, inChatMatchIds, activeMatchIndex],
   );
 
   const handleStartSignIn = useCallback(async () => {
@@ -6416,10 +6465,18 @@ export default function SimpleChatScreen() {
                 <Ionicons name="document-text-outline" size={13} color={colors.text} />
                 <Text style={{ fontFamily: Fonts.sans, fontSize: 13, color: colors.text }}>Today&apos;s note</Text>
               </Pressable>
-              {PROMPT_STARTERS.map((s) => (
+              {PROMPT_STARTERS.filter((s) => Platform.OS === 'ios' ? s.label !== 'Building code / standard' : !('action' in s)).map((s) => (
                 <Pressable
                   key={s.label}
+                  accessibilityRole="button"
                   onPress={() => {
+                    if ('action' in s) {
+                      if (voiceListening) return;
+                      setImageSearchActive(true);
+                      inputRef.current?.focus();
+                      return;
+                    }
+                    closeImageSearch();
                     setInput(s.prompt);
                     inputRef.current?.focus();
                   }}
@@ -6749,14 +6806,29 @@ export default function SimpleChatScreen() {
       >
         <TextInput
           ref={inputRef}
-          value={input}
-          onChangeText={setInput}
-          placeholder="Message"
+          value={imageSearchActive ? imageSearchQuery : input}
+          onChangeText={imageSearchActive ? setImageSearchQuery : setInput}
+          accessibilityLabel={imageSearchActive ? 'Google Images search phrase' : 'Message'}
+          placeholder={imageSearchActive ? 'Enter a search phrase' : 'Message'}
+          maxLength={imageSearchActive ? 160 : undefined}
+          returnKeyType={imageSearchActive ? 'search' : undefined}
+          submitBehavior={imageSearchActive ? 'submit' : undefined}
           placeholderTextColor={colors.textTertiary}
           style={[styles.textInput, { color: colors.text, backgroundColor: colors.buttonBackground }]}
           multiline
-          onSubmitEditing={handleSend}
+          onSubmitEditing={imageSearchActive ? submitImageSearch : handleSend}
         />
+        {imageSearchActive ? (
+          <>
+            <Pressable accessibilityRole="button" accessibilityLabel="Cancel image search" onPress={closeImageSearch} style={styles.composerAction}>
+              <Ionicons name="close-outline" size={21} color={colors.textTertiary} />
+            </Pressable>
+            <Pressable accessibilityRole="button" disabled={!imageSearchUrl} onPress={() => void submitImageSearch()}
+              style={({ pressed }) => [styles.sendButton, { backgroundColor: colors.accent, opacity: !imageSearchUrl ? 0.4 : pressed ? 0.75 : 1 }]}>
+              <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.onTint, textAlign: 'center' }}>Search images</Text>
+            </Pressable>
+          </>
+        ) : (<>
         {currentConversationDurableJobActive ? (
           <Pressable
             onPress={handlePauseResume}
@@ -6813,6 +6885,7 @@ export default function SimpleChatScreen() {
             {currentConversationHasActiveWork ? 'Stop' : 'Send'}
           </Text>
         </Pressable>
+        </>)}
       </View>
 
       {/* Chat history */}

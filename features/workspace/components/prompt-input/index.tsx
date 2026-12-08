@@ -744,6 +744,9 @@ export function PromptInput({
             </Pressable>
           </View>
         ) : null}
+        {cloudMode && agentConfigOverride?.source === "gateway" && runtimeTarget === "computer" ? (
+          <Text style={{ color: theme.textMuted, fontFamily: Fonts.sans, fontSize: 11 }}>Direct paired runs use the computer’s own model.</Text>
+        ) : null}
         <Toolbar
           sessionId={sessionId}
           isWideScreen={isWideScreen}

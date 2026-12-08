@@ -7,6 +7,7 @@ const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 1500;
 
 export interface AgentConfigHandle {
+  source?: "gateway";
   state: AgentStateData | null;
   models: ModelInfo[] | null;
   isLoading: boolean;

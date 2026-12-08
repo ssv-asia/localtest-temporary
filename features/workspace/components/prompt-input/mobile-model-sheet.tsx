@@ -30,6 +30,9 @@ function MobileModelSheetComponent({
   const overlayAnim = useRef(new Animated.Value(0)).current;
 
   const models = config.models;
+  const isGateway = config.source === 'gateway';
+  const reloadModels = config.reload;
+  useEffect(() => { if (visible && isGateway) void reloadModels(); }, [visible, isGateway, reloadModels]);
   const currentModel = config.state?.model;
 
   useEffect(() => {
@@ -62,7 +65,7 @@ function MobileModelSheetComponent({
     setSelectingModel(selectionKey);
     try {
       await config.setModel({ provider, modelId });
-      const serverId = useAuthStore.getState().activeServerId;
+      const serverId = isGateway ? null : useAuthStore.getState().activeServerId;
       if (serverId) {
         await saveAgentModelPreference(serverId, { provider, modelId }).catch((error) => {
           console.warn('[AGT-302] Could not save the preferred model for new chats:', error);
@@ -81,7 +84,7 @@ function MobileModelSheetComponent({
 
   const providers = (() => {
     if (!models) return [];
-    const grouped = new Map<string, { id: string; name: string; provider: string; reasoning?: boolean }[]>();
+    const grouped = new Map<string, { id: string; name: string; provider: string; reasoning?: boolean; description?: string }[]>();
     const order: string[] = [];
     for (const m of models) {
       const provider = m.provider ?? "unknown";
@@ -137,7 +140,8 @@ function MobileModelSheetComponent({
           </View>
           {config.isLoading && !models && <View style={styles.modelLoading}><ActivityIndicator color={theme.accentColor} /><Text style={[styles.statusText, { color: theme.textMuted }]}>Loading available models…</Text></View>}
           {config.error && !models && <Pressable onPress={config.retry} style={styles.modelLoading}><Text style={[styles.statusText, { color: theme.accentColor }]}>Model list unavailable · Tap to retry</Text></Pressable>}
-          {config.error && models && <Text accessibilityLiveRegion="polite" style={[styles.statusText, { color: '#ef4444', paddingHorizontal: 20, paddingBottom: 8 }]}>{config.error}</Text>}
+          {config.isLoading && models && isGateway && <Text accessibilityLiveRegion="polite" style={[styles.statusText, { color: theme.textMuted }]}>Checking models for your account…</Text>}
+          {config.error && models && <Pressable accessibilityRole="button" onPress={config.retry}><Text accessibilityLiveRegion="polite" style={[styles.statusText, { color: theme.textMuted }]}>{config.error}</Text></Pressable>}
           {models?.length === 0 && !config.isLoading && <Text style={[styles.statusText, { color: theme.textMuted }]}>No models are available for this computer.</Text>}
           <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             {providers.map((provider) => (
@@ -151,6 +155,8 @@ function MobileModelSheetComponent({
                   return (
                     <Pressable
                       key={model.id}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: isActive, disabled: !!selectingModel }}
                       onPress={() => handleSelect(model.provider, model.id)}
                       disabled={!!selectingModel}
                       style={({ pressed }) => [
@@ -160,9 +166,10 @@ function MobileModelSheetComponent({
                     >
                       <View style={styles.modelRow}>
                         {isSelecting ? <ActivityIndicator size="small" color={theme.accentColor} /> : <ProviderIcon provider={model.provider} size={14} color={isActive ? theme.accentColor : theme.textMuted} />}
-                        <Text style={[styles.modelName, { color: isActive ? theme.accentColor : theme.textPrimary }]}>
-                          {model.name}
-                        </Text>
+                        <View style={styles.modelLabels}>
+                          <Text style={[styles.modelName, { color: isActive ? theme.accentColor : theme.textPrimary }]}>{model.name}</Text>
+                          {isGateway && !!model.description && <Text style={[styles.modelDescription, { color: theme.textMuted }]}>{model.description}</Text>}
+                        </View>
                       </View>
                       {isActive && <Check size={16} color={theme.accentColor} strokeWidth={2} />}
                     </Pressable>
@@ -248,7 +255,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 14,
   },
+  modelLabels: { flex: 1, gap: 4 },
+  modelDescription: { fontSize: 12, fontFamily: Fonts.sans },
   modelRow: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,

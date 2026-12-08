@@ -74,6 +74,7 @@ export type ModelInputType = "text" | "image";
 export interface ModelInfo {
   id: string;
   name?: string;
+  description?: string;
   provider?: string;
   api?: string;
   baseUrl?: string;
