@@ -62,6 +62,9 @@ for (const { pose } of gesture.COMPANION_REACTIONS) {
 }
 assert.doesNotMatch(slot, /requestPermissionsAsync|SpeechRecognitionModule/);
 assert.match(slot, /if \(count === 3\) \{\s*resetTaps\(\);\s*playNextAnimation\(\);\s*return;/);
+assert.match(slot, /const openSettings = \(\) => \{\s*resetTaps\(\);\s*if \(gestures && inputGate.current.visible && !inputGate.current.voiceListening\) onOpenSettings\?\.\(\);/);
+assert.match(slot, /onLongPress=\{gestures && onOpenSettings \? openSettings : undefined\}/);
+assert.match(slot, /actionName === 'settings'\) \{ openSettings\(\); return; \}/);
 assert.match(slot, /const gestures = surface === 'simple-chat' && Platform\.OS === 'ios'/);
 const runtime = read('features/agent/components/agent-chat-gateway-runtime.tsx');
 assert.equal(runtime.split('<CompanionSlot').length, 2);
@@ -78,6 +81,10 @@ if (!read('app/simple-chat.tsx').includes('<FloatingOwl')) {
   assert.doesNotMatch(blocked, /isKeyboardVisible/);
   assert.match(simple, /companionVoiceEnabled && !imageSearchActive[\s\S]*composerVoiceRef\.current\?\.toggle/);
   assert.match(simple, /<VoiceInputButton\s+controlsRef=\{composerVoiceRef\}/);
+  assert.match(simple, /onOpenSettings=\{Platform.OS === 'ios' \? \(\) => \{ Keyboard.dismiss\(\); setSettingsTarget\('companion'\);/);
+  assert.match(simple, /startAtCompanion=\{settingsTarget === 'companion'\}/);
+  const settings=read('components/simple-chat-settings.tsx');
+  assert.match(settings, /startAtCompanion \? companionSection : null[\s\S]*?Theme Presets[\s\S]*?!startAtCompanion \? companionSection : null/);
   assert.match(simple, /setCompanionVoiceEnabled\(value === 'true'\)/);
   const mic = read('components/voice-input-button.tsx');
   assert.match(mic, /useImperativeHandle\(controlsRef, \(\) => \(\{ toggle: handlePress \}\)\)/);

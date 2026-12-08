@@ -35,12 +35,13 @@ interface SimpleChatSettingsProps {
   visible: boolean;
   onClose: () => void;
   onReplayOnboarding?: () => void;
+  startAtCompanion?: boolean;
   companionVoiceEnabled?: boolean | null;
   companionVoiceSaving?: boolean;
   onCompanionVoiceChange?: (value: boolean) => Promise<void>;
 }
 
-export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible, onClose, onReplayOnboarding, companionVoiceEnabled, companionVoiceSaving, onCompanionVoiceChange }) => {
+export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible, onClose, onReplayOnboarding, startAtCompanion = false, companionVoiceEnabled, companionVoiceSaving, onCompanionVoiceChange }) => {
   const isDark = useColorScheme() === 'dark';
   const defaultColors = isDark ? Colors.dark : Colors.light;
   // useWindowDimensions (not Dimensions.get, which is only read once per
@@ -290,6 +291,31 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
     light: 'Light',
   };
 
+  const companionSection = Platform.OS === 'ios' ? (
+      <View style={styles.section}>
+        <Text style={[styles.sectionTitle, { color: colors.text }]}>Companion</Text>
+        <View style={[styles.settingRow, { backgroundColor: colors.surfaceRaised, borderColor: colors.border, justifyContent: 'space-between' }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.settingLabel, { color: colors.text }]}>Show companion</Text>
+            <Text style={[styles.hint, { color: colors.textSecondary }]}>Show the owl in Simple Chat and Agent Cloud.</Text>
+            {companionError ? <Text accessibilityRole="alert" style={[styles.hint, { color: colors.textSecondary }]}>Could not update your companion preference.</Text> : null}
+          </View>
+          <Switch accessibilityLabel="Show companion" value={companionShown === true}
+            disabled={companionShown === null || companionSaving}
+            onValueChange={shown => { void setCompanionVisibility(shown); }} />
+        </View>
+        {onCompanionVoiceChange ? <View style={[styles.settingRow, { backgroundColor: colors.surfaceRaised, borderColor: colors.border, justifyContent: 'space-between' }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.settingLabel, { color: colors.text }]}>Double-tap companion to dictate</Text>
+            <Text style={[styles.hint, { color: colors.textSecondary }]}>Uses the Simple Chat microphone. Review your draft before sending.</Text>
+          </View>
+          <Switch accessibilityLabel="Double-tap companion to dictate" value={companionVoiceEnabled === true}
+            disabled={companionShown !== true || companionVoiceEnabled == null || companionVoiceSaving}
+            onValueChange={enabled => { void onCompanionVoiceChange(enabled); }} />
+        </View> : null}
+      </View>
+    ) : null;
+
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.overlay}>
@@ -332,6 +358,7 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="interactive"
           >
+            {startAtCompanion ? companionSection : null}
             {/* Theme Presets */}
             <View style={styles.section}>
               <Text style={[styles.sectionTitle, { color: colors.text }]}>Theme</Text>
@@ -444,30 +471,7 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
               {Platform.OS === 'ios' ? <IosCheckInSettings visible={visible} colors={colors} /> : null}
             </View>
 
-            {Platform.OS === 'ios' ? (
-              <View style={styles.section}>
-                <Text style={[styles.sectionTitle, { color: colors.text }]}>Companion</Text>
-                <View style={[styles.settingRow, { backgroundColor: colors.surfaceRaised, borderColor: colors.border, justifyContent: 'space-between' }]}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.settingLabel, { color: colors.text }]}>Show companion</Text>
-                    <Text style={[styles.hint, { color: colors.textSecondary }]}>Show the owl in Simple Chat and Agent Cloud.</Text>
-                    {companionError ? <Text accessibilityRole="alert" style={[styles.hint, { color: colors.textSecondary }]}>Could not update your companion preference.</Text> : null}
-                  </View>
-                  <Switch accessibilityLabel="Show companion" value={companionShown === true}
-                    disabled={companionShown === null || companionSaving}
-                    onValueChange={shown => { void setCompanionVisibility(shown); }} />
-                </View>
-                {onCompanionVoiceChange ? <View style={[styles.settingRow, { backgroundColor: colors.surfaceRaised, borderColor: colors.border, justifyContent: 'space-between' }]}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.settingLabel, { color: colors.text }]}>Double-tap companion to dictate</Text>
-                    <Text style={[styles.hint, { color: colors.textSecondary }]}>Uses the Simple Chat microphone. Review your draft before sending.</Text>
-                  </View>
-                  <Switch accessibilityLabel="Double-tap companion to dictate" value={companionVoiceEnabled === true}
-                    disabled={companionShown !== true || companionVoiceEnabled == null || companionVoiceSaving}
-                    onValueChange={enabled => { void onCompanionVoiceChange(enabled); }} />
-                </View> : null}
-              </View>
-            ) : null}
+            {!startAtCompanion ? companionSection : null}
             {/* Answer style — quick global toggles that shape every reply in chat mode. */}
             <View style={styles.section}>
               <Text style={[styles.sectionTitle, { color: colors.text }]}>Answer style</Text>

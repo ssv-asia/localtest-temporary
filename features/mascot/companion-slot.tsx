@@ -29,7 +29,7 @@ const MOVE_ACTIONS = [
 
 type SlotProps = {
   surface: CompanionSurface; blocked: boolean; busy: boolean; foregroundColor: string;
-  voiceListening?: boolean; onVoiceShortcut?: () => void;
+  voiceListening?: boolean; onVoiceShortcut?: () => void; onOpenSettings?: () => void;
 };
 
 // Wrap just the measured message viewport. The header, composer, sheets, and
@@ -39,7 +39,7 @@ export function CompanionSlot({ children, ...props }: SlotProps & { children: Re
   return <View style={styles.viewport}>{children}<CompanionOverlay {...props} /></View>;
 }
 
-function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListening = false, onVoiceShortcut }: SlotProps) {
+function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListening = false, onVoiceShortcut, onOpenSettings }: SlotProps) {
   const focused = useIsFocused();
   const native = Platform.OS === 'ios' || Platform.OS === 'android';
   const [hidden, setHidden] = useState<boolean | null>(null);
@@ -79,6 +79,10 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
     const timer = setTimeout(() => setReaction(null), reaction.current.ms);
     return () => clearTimeout(timer);
   }, [reaction]);
+  const openSettings = () => {
+    resetTaps();
+    if (gestures && inputGate.current.visible && !inputGate.current.voiceListening) onOpenSettings?.();
+  };
   const playNextAnimation = () => {
     if (inputGate.current.canPreview) setReaction({ current: nextCompanionReaction(reactionIndex.current++), at: Date.now() });
   };
@@ -193,13 +197,15 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
       }}>
       {travel && anchor ? <View {...pan.panHandlers} style={[styles.position, companionOffsets(preview ?? anchor, travel)]}
         accessible accessibilityLabel={name || 'Owl companion'}
-        accessibilityHint={onVoiceShortcut ? 'Drag to move. Double-tap to dictate, triple-tap for an animation.'
-          : gestures ? 'Drag to move. Triple-tap for an animation.' : 'Drag to move the owl within this chat.'}
+        accessibilityHint={onVoiceShortcut ? 'Drag to move. Double-tap to dictate, triple-tap for an animation, or hold for settings.'
+          : gestures ? 'Drag to move. Triple-tap for an animation, or hold for settings.' : 'Drag to move the owl within this chat.'}
         accessibilityActions={gestures ? [...MOVE_ACTIONS, { name: 'animation', label: 'Preview owl animation' },
-          ...(onVoiceShortcut ? [{ name: 'dictation', label: voiceListening ? 'Finish dictation' : 'Start dictation' }] : [])] : MOVE_ACTIONS}
+          ...(onVoiceShortcut ? [{ name: 'dictation', label: voiceListening ? 'Finish dictation' : 'Start dictation' }] : []),
+          ...(onOpenSettings && !voiceListening ? [{ name: 'settings', label: 'Open companion settings' }] : [])] : MOVE_ACTIONS}
         onAccessibilityAction={({ nativeEvent: { actionName } }) => {
           const { anchor: current, travel: extent } = latest.current;
           if (!latest.current.visible || !current || !extent) return;
+          if (actionName === 'settings') { openSettings(); return; }
           if (actionName === 'animation') { resetTaps(); playNextAnimation(); return; }
           if (actionName === 'dictation') { resetTaps(); onVoiceShortcut?.(); return; }
           if (actionName === 'resetPosition') { save(DEFAULT_COMPANION_ANCHOR); return; }
@@ -208,7 +214,8 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
           if (vector) save(companionDragAnchor(current, extent, vector[0], vector[1]));
         }}>
         <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          <Pressable pointerEvents={gestures ? "auto" : "none"} accessible={false} onPress={gestures ? handleTap : undefined}>
+          <Pressable pointerEvents={gestures ? "auto" : "none"} accessible={false} onPress={gestures ? handleTap : undefined}
+            onLongPress={gestures && onOpenSettings ? openSettings : undefined}>
             <CompanionFrame key={frameKey} frame={frame} still={reduceMotion} />
           </Pressable>
           {name ? <View pointerEvents="none" style={StyleSheet.absoluteFill}><Text numberOfLines={1} style={[styles.name, { color: foregroundColor }]}>{name}</Text></View> : null}

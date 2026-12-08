@@ -1744,7 +1744,8 @@ export default function SimpleChatScreen() {
   const [webPaymentHistory, setWebPaymentHistory] = useState<any[]>([]);
   const [webHistoryLoading, setWebHistoryLoading] = useState(false);
   const [webSettingsOpen, setWebSettingsOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTarget, setSettingsTarget] = useState<'general' | 'companion' | null>(null);
+  const settingsOpen = settingsTarget !== null;
   const [sidePanelOpen, setSidePanelOpen] = useState(false);
   // Bumped whenever a document is saved from a message action, so the panel's
   // Documents tab picks up the new entry even if it's already open.
@@ -6572,6 +6573,7 @@ export default function SimpleChatScreen() {
         busy={agentPhase !== 'idle' || currentConversationDurableJobActive || currentConversationBusy}
         voiceListening={voiceListening}
         onVoiceShortcut={companionVoiceEnabled && !imageSearchActive ? () => { void composerVoiceRef.current?.toggle(); } : undefined}
+        onOpenSettings={Platform.OS === 'ios' ? () => { Keyboard.dismiss(); setSettingsTarget('companion'); } : undefined}
         foregroundColor={colors.textSecondary}
       >
       <ScrollView
@@ -7097,7 +7099,7 @@ export default function SimpleChatScreen() {
                 <Pressable
                   onPress={() => {
                     setHistoryOpen(false);
-                    setSettingsOpen(true);
+                    setSettingsTarget('general');
                   }}
                   hitSlop={8}
                   accessibilityRole="button"
@@ -8760,12 +8762,13 @@ export default function SimpleChatScreen() {
       {/* Settings Sheet */}
       <SimpleChatSettings
         visible={settingsOpen}
+        startAtCompanion={settingsTarget === 'companion'}
         companionVoiceEnabled={companionVoiceEnabled}
         companionVoiceSaving={companionVoiceSaving}
         onCompanionVoiceChange={updateCompanionVoice}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => setSettingsTarget(null)}
         onReplayOnboarding={() => {
-          setSettingsOpen(false);
+          setSettingsTarget(null);
           setOnboardingOpen(true);
         }}
       />
