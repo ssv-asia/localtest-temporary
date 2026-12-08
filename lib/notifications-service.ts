@@ -88,7 +88,25 @@ function serializeIosTips<T>(work: () => Promise<T>): Promise<T> {
   return result;
 }
 
+let iosTaskAlarmQueue: Promise<unknown> = Promise.resolve();
+function serializeIosTaskAlarm<T>(work: () => Promise<T>): Promise<T> {
+  const result = iosTaskAlarmQueue.then(work);
+  iosTaskAlarmQueue = result.catch(() => {});
+  return result;
+}
+
 export class NotificationsService {
+  /** Removes pending local due alerts without mutating any Planner task or Gateway job. */
+  static async pauseIosTaskReminders(): Promise<void> {
+    if (Platform.OS !== 'ios') return;
+    await serializeIosTaskAlarm(async () => {
+      if (useAppSettingsStore.getState().pushNotifications) return;
+      const queued = await Notifications.getAllScheduledNotificationsAsync();
+      const dueAlerts = queued.filter(({ content }) => content.data?.kind === 'scheduled_task');
+      await Promise.all(dueAlerts.map(({ identifier }) => Notifications.cancelScheduledNotificationAsync(identifier)));
+    });
+  }
+
   static async setByTheWayNotificationsPreference(enabled: boolean): Promise<void> {
     const value = String(enabled);
     if (Platform.OS === 'web') localStorage.setItem(BY_THE_WAY_PREFERENCE_KEY, value);
@@ -99,8 +117,10 @@ export class NotificationsService {
   static async refreshIosHelpfulTips(): Promise<void> {
     if (Platform.OS !== 'ios') return;
     await serializeIosTips(async () => {
-      const preference = await SecureStore.getItemAsync(BY_THE_WAY_PREFERENCE_KEY);
-      await this.scheduleIosHelpfulTips(preference === 'true' && useAppSettingsStore.getState().pushNotifications);
+      const enabled = useAppSettingsStore.getState().pushNotifications;
+      const preference = enabled && await SecureStore.getItemAsync(BY_THE_WAY_PREFERENCE_KEY);
+      const result = await this.scheduleIosHelpfulTips(enabled && preference === 'true');
+      if (!enabled && !result.ok) throw new Error('Could not pause Helpful Tips');
     });
   }
 
@@ -218,7 +238,7 @@ export class NotificationsService {
 
   static async init() {
     if (Platform.OS === 'web') return;
-    if (!useAppSettingsStore.getState().pushNotifications) return;
+    if (Platform.OS === 'android' && !useAppSettingsStore.getState().pushNotifications) return;
 
     // Preserve Android's existing startup permission behavior. iOS requests
     // permission contextually when the user schedules work or enables alerts.
@@ -239,13 +259,11 @@ export class NotificationsService {
 
     if (!notificationHandlerConfigured) {
       Notifications.setNotificationHandler({
-        handleNotification: async () => ({
-          shouldShowAlert: true,
-          shouldPlaySound: true,
-          shouldSetBadge: true,
-          shouldShowBanner: true,
-          shouldShowList: true,
-        }),
+        handleNotification: async () => {
+          const show = Platform.OS !== 'ios' || useAppSettingsStore.getState().pushNotifications;
+          return { shouldShowAlert: show, shouldPlaySound: show, shouldSetBadge: show,
+            shouldShowBanner: show, shouldShowList: show };
+        },
       });
       notificationHandlerConfigured = true;
     }
@@ -326,6 +344,7 @@ export class NotificationsService {
         return undefined;
       }
       if (Platform.OS === 'android' && cachedAndroidPushToken) return cachedAndroidPushToken;
+      if (Platform.OS === 'ios' && !useAppSettingsStore.getState().pushNotifications) return undefined;
       if (cachedExpoPushToken) return cachedExpoPushToken;
       if (!projectId) {
         if (Platform.OS === 'android') cachedAndroidPushToken = null;
@@ -335,6 +354,7 @@ export class NotificationsService {
       const token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
       if (Platform.OS === 'android') cachedAndroidPushToken = token || null;
       else cachedExpoPushToken = token || null;
+      if (Platform.OS === 'ios' && !useAppSettingsStore.getState().pushNotifications) return undefined;
       return token || undefined;
     } catch (err) {
       if (Platform.OS === 'android') cachedAndroidPushToken = null;
@@ -513,6 +533,11 @@ export class NotificationsService {
     whenMs: number,
   ): Promise<string | null> {
     if (Platform.OS === 'web') return null;
+    const schedule = () => this.enqueueTaskReminder(taskId, _prompt, whenMs);
+    return Platform.OS === 'ios' ? serializeIosTaskAlarm(schedule) : schedule();
+  }
+
+  private static async enqueueTaskReminder(taskId: string, _prompt: string, whenMs: number): Promise<string | null> {
     if (!useAppSettingsStore.getState().pushNotifications) return null;
     const when = new Date(whenMs);
     if (when.getTime() <= Date.now()) return null; // past

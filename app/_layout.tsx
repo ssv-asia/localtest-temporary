@@ -9,7 +9,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { router, Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import * as SplashScreen from "expo-splash-screen";
-import { DAILY_NOTE_CHECK_IN_KIND, reconcileIosCheckIn } from '@/features/daily-notes/ios-check-in';
+import { reconcileIosLocalAlerts } from '@/features/scheduled-tasks/ios-local-alerts';
+import { DAILY_NOTE_CHECK_IN_KIND } from '@/features/daily-notes/ios-check-in';
 import { NotificationsService } from "@/lib/notifications-service";
 import { useFonts } from "expo-font";
 import {
@@ -152,11 +153,11 @@ function RootLayout() {
       const settings = useAppSettingsStore.getState();
       if (!settings.loaded) await settings.load();
       await NotificationsService.init();
-      await Promise.allSettled([NotificationsService.refreshIosHelpfulTips(), reconcileIosCheckIn()]);
+      await reconcileIosLocalAlerts();
     })().catch(() => {});
     const alerts = AppState.addEventListener('change', (state) => {
       if (state === 'active' && useAppSettingsStore.getState().loaded) {
-        void NotificationsService.refreshIosHelpfulTips().catch(() => {});
+        void reconcileIosLocalAlerts().catch(() => {});
       }
     });
     return () => alerts.remove();

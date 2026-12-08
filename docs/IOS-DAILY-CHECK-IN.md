@@ -10,3 +10,9 @@ Apple developer references:
 - https://docs.expo.dev/versions/v54.0.0/sdk/notifications/
 
 Physical acceptance on a disposable signed-in account: check fresh launch makes no permission request; choose a time two minutes ahead; handle Allow and Don't Allow; test on foreground, locked, backgrounded in app switcher, swiped closed and after relaunch. Confirm banner vs Notification Center under Focus, tap opens today's note after unlock, edit time without duplicate, switch off and confirm no future reminders. Repeat separately for an actual remote scheduled task with a healthy APNs registration and inspect Gateway/Expo receipts on failure. Test time zone changes, reboot and a duplicate notification tap. No physical run or release has been performed.
+
+### iPhone app alert switch
+
+Turning **Expert AI alerts** off clears this app's queued task due alarms, Helpful Tips, and the Daily Note check-in without cancelling tasks or resetting the chosen check-in time or tips preference. Turning it back on restores eligible future due alarms and opted-in extras with granted OS permission. Launch and resume only reconcile; they never show a permission prompt.
+
+The switch also suppresses foreground alerts and prevents new push-token attachment. It cannot revoke the token already captured by a previously scheduled Gateway job. iPhone Settings can silence those notifications on the device; Gateway installation-level disable and a send-time check would be required to stop them at the source. Verify both paths on a physical iPhone before claiming delivery or revocation. Job completion remains visible in Planner and saved chat.

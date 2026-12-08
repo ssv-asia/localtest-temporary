@@ -79,8 +79,12 @@ export function saveIosCheckIn(config: CheckInConfig): Promise<Result> {
 export function reconcileIosCheckIn(): Promise<void> {
   return serial(async () => {
     if (Platform.OS !== 'ios') return;
+    if (!useAppSettingsStore.getState().pushNotifications) {
+      await Notifications.cancelScheduledNotificationAsync(SCHEDULE_ID);
+      return;
+    }
     const config = await readIosCheckIn();
-    if (!config.enabled || !useAppSettingsStore.getState().pushNotifications || !(await NotificationsService.hasPermission())) {
+    if (!config.enabled || !(await NotificationsService.hasPermission())) {
       await Notifications.cancelScheduledNotificationAsync(SCHEDULE_ID);
       return;
     }

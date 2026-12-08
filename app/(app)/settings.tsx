@@ -39,7 +39,7 @@ import { fetchMemory, hasMemorySupport, saveMemory, MEMORY_MAX_CHARS } from '@/l
 import { deleteAutomationRecipe, listAutomationRecipes, type AutomationRecipe } from '@/lib/automation-recipes';
 import * as Clipboard from 'expo-clipboard';
 import { buildSafeDiagnosticText } from '@/lib/diagnostics';
-import { reconcileIosCheckIn } from '@/features/daily-notes/ios-check-in';
+import { reconcileIosLocalAlerts } from '@/features/scheduled-tasks/ios-local-alerts';
 import { NotificationsService } from '@/lib/notifications-service';
 import { useScheduledTasksStore } from '@/features/scheduled-tasks/store';
 const { version: getVersion } = sdk;
@@ -289,6 +289,7 @@ export default function SettingsScreen() {
     useAppSettingsStore();
 
   const [iosNotificationsAllowed, setIosNotificationsAllowed] = useState(false);
+  const [changingIosAlerts, setChangingIosAlerts] = useState(false);
   useEffect(() => {
     if (Platform.OS !== 'ios' || !pushNotifications) return;
     let current = true;
@@ -302,15 +303,20 @@ export default function SettingsScreen() {
   }, [pushNotifications]);
 
   const handleIosNotificationToggle = async (enabled: boolean) => {
-    if (enabled && !(await NotificationsService.requestPermission())) {
-      setIosNotificationsAllowed(false);
-      Alert.alert('Notifications are off', 'You can allow them in iPhone Settings. Your tasks will still appear in Planner.');
-      return;
+    setChangingIosAlerts(true);
+    try {
+      if (enabled && !(await NotificationsService.requestPermission())) {
+        setIosNotificationsAllowed(false);
+        Alert.alert('Notifications are off', 'You can allow them in iPhone Settings. Your tasks will still appear in Planner.');
+        return;
+      }
+      await update({ pushNotifications: enabled });
+      await NotificationsService.init();
+      setIosNotificationsAllowed(enabled);
+      await reconcileIosLocalAlerts();
+    } finally {
+      setChangingIosAlerts(false);
     }
-    await update({ pushNotifications: enabled });
-    if (enabled) await NotificationsService.init();
-    setIosNotificationsAllowed(enabled);
-    await Promise.allSettled([NotificationsService.refreshIosHelpfulTips(), reconcileIosCheckIn()]);
   };
 
   const chatNoTools = useChatStore((s) => s.noTools);
@@ -464,12 +470,13 @@ export default function SettingsScreen() {
         {/* Notifications */}
         <SettingsSection title="Notifications" icon={Bell} isDark={isDark} textPrimary={textPrimary}>
           <SettingsRow
-            label="Push Notifications"
-            description={Platform.OS === 'ios' ? 'Task results and reminders. Manage optional tips in Simple Chat Settings.' : 'Task results, reminders, and occasional Expert AI tips'}
+            label={Platform.OS === 'ios' ? 'Expert AI alerts' : 'Push Notifications'}
+            description={Platform.OS === 'ios' ? 'Pauses local reminders and tips and stops attaching this iPhone to new result alerts. An already scheduled result may still arrive. To silence all alerts, use iPhone Settings.' : 'Task results, reminders, and occasional Expert AI tips'}
             isDark={isDark}
             right={
               <Switch
                 value={pushNotifications && (Platform.OS !== 'ios' || iosNotificationsAllowed)}
+                disabled={Platform.OS === 'ios' && (!loaded || changingIosAlerts)}
                 onValueChange={(v) => {
                   if (Platform.OS === 'ios') {
                     void handleIosNotificationToggle(v).catch(() => Alert.alert('Could not update notifications', 'Please try again.'));
@@ -503,10 +510,10 @@ export default function SettingsScreen() {
         <SettingsSection title="Data" icon={Shield} isDark={isDark} textPrimary={textPrimary}>
           <SettingsRow
             label={Platform.OS === 'ios' ? 'Reset Preferences' : 'Clear Local Data'}
-            description={Platform.OS === 'ios' ? 'Restore theme, notification, and sound defaults' : 'Remove cached data and preferences'}
+            description={Platform.OS === 'ios' ? 'Restore theme and sound defaults' : 'Remove cached data and preferences'}
             isDark={isDark}
             onPress={() => {
-              update({ themeMode: 'system', pushNotifications: true, soundEffects: false });
+              update({ themeMode: 'system', soundEffects: false, ...(Platform.OS !== 'ios' ? { pushNotifications: true } : {}) });
             }}
             right={<Trash2 size={16} color={textMuted} strokeWidth={1.8} />}
           />

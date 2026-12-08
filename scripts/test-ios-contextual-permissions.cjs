@@ -61,7 +61,7 @@ function loadService(platform) {
   await android.svc.init();
   assert.equal(android.state.requests,1,'unchanged Android startup');
   const source = (p) => fs.readFileSync(p,'utf8');
-  assert.match(source('app/_layout.tsx'),/NotificationsService\.refreshIosHelpfulTips\(\)/);
+  assert.match(source('app/_layout.tsx'),/reconcileIosLocalAlerts\(\)/);
   assert.doesNotMatch(source('app/simple-chat.tsx'),/NotificationsService\.requestPermission\(\)/);
   assert.match(source('features/scheduled-tasks/components/scheduled-tasks-sheet.tsx'),/onPress=\{\(\) => \{ void enableTaskAlerts\(\)/);
   assert.match(source('features/servers/components/qr-scanner/scan-panel.native.tsx'),/if \(Platform.OS === 'ios' \|\| !permission/);

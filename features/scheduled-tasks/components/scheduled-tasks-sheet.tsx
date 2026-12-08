@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Alert, AppState, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
+import { reconcileIosLocalAlerts } from '@/features/scheduled-tasks/ios-local-alerts';
 import { NotificationsService } from '@/lib/notifications-service';
 import { useAppSettingsStore } from '@/features/settings/store';
 import { Fonts } from '@/constants/theme';
@@ -137,7 +138,7 @@ export function ScheduledTasksSheet({ visible, isDark, colors, onClose, onOpenSc
       await useAppSettingsStore.getState().update({ pushNotifications: true });
       await NotificationsService.init();
       setHasTaskAlerts(true);
-      await useScheduledTasksStore.getState().restoreMissingReminders();
+      await reconcileIosLocalAlerts();
     } catch {
       Alert.alert('Could not enable task alerts', 'Open Planner and try again. Your tasks are unchanged.');
     } finally { setEnablingTaskAlerts(false); }

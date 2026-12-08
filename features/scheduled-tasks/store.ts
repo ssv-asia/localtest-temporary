@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import * as FileSystem from 'expo-file-system/legacy';
 import { NotificationsService } from '@/lib/notifications-service';
+import { useAppSettingsStore } from '@/features/settings/store';
 import { cancelChatJob } from '@/lib/chat-jobs';
 import { getActiveToken, getSession } from '@/lib/auth';
 
@@ -194,7 +195,8 @@ export const useScheduledTasksStore = create<ScheduledTasksState>((set, get) => 
     },
 
     restoreMissingReminders: async () => {
-      if (Platform.OS !== 'ios') return 0;
+      const prefs = useAppSettingsStore.getState();
+      if (Platform.OS !== 'ios' || !prefs.loaded || !prefs.pushNotifications) return 0;
       if (reminderRestorePromise) return reminderRestorePromise;
       const operation = (async () => {
         if (!get().loaded) await get().load();
@@ -202,10 +204,11 @@ export const useScheduledTasksStore = create<ScheduledTasksState>((set, get) => 
         if (!(await NotificationsService.hasPermission())) return 0;
 
         const scheduledIds = await NotificationsService.getScheduledNotificationIds();
+        if (!scheduledIds) return 0; // Never duplicate when iOS cannot enumerate its queue.
         const previousTasks = get().tasks;
         const scheduled = new Map<string, { notificationId: string; scheduledFor: number; prompt: string; previousReminderId?: string | null }>();
         for (const task of previousTasks) {
-          const hasQueuedReminder = task.reminderId && (scheduledIds === null || scheduledIds.has(task.reminderId));
+          const hasQueuedReminder = task.reminderId && scheduledIds.has(task.reminderId);
           if (task.status !== 'pending' || hasQueuedReminder || task.scheduledFor <= Date.now() + 5000) continue;
           const reminderId = await NotificationsService.scheduleTaskReminder(task.id, task.prompt, task.scheduledFor);
           if (reminderId) scheduled.set(task.id, {
