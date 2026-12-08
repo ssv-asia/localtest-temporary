@@ -16,7 +16,7 @@ const grant='test-deletion-grant';
 const uuid='5efa2536-b63b-48bd-8af8-f33570230191';
 const capability={aiConsentVersion:'v2',supportsVerifiedDeletion:true,supportsFullIosAiConsent:true};
 const consent={policyVersion:'v2',accepted:true,categories:['Text'],recipients:[{name:'Verified test processor',purpose:'Answer'}],policyUrl:'https://ssv.asia/privacy-policy/'};
-const deletion={state:'pending',operationId:'delete-1',statusToken:scoped};
+const deletion={state:'pending',operationId:uuid,statusToken:scoped};
 function mock(...responses) {
   const seen=[];
   const fn=async (url, input)=>{
@@ -59,7 +59,7 @@ function mock(...responses) {
   q=mock('timeout');
   await assert.rejects(q.client.beginDeletion(account,grant,uuid,true),{code:'unavailable'});
   assert.equal(q.seen.length,1,'no duplicate POST, no fallback');
-  q=mock([200,capability],[200,{challengeId:'fixture-challenge'}],[200,{deletionGrant:grant}],[202,deletion],[200,{operationId:'delete-1',state:'pending'}],[200,{operationId:'delete-1',state:'completed'}]);
+  q=mock([200,capability],[200,{challengeId:'fixture-challenge'}],[200,{deletionGrant:grant}],[202,deletion],[200,{operationId:uuid,state:'pending'}],[200,{operationId:uuid,state:'completed'}]);
   const challenge = await q.client.beginDeletionVerification(account);
   assert.equal(challenge, 'fixture-challenge');
   assert.equal(await q.client.verifyDeletionCode(account, challenge, '123456'), grant);

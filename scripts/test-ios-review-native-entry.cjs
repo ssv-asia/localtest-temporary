@@ -27,7 +27,7 @@ assert.match(chat,/handleDeleteAccountFromHelp = useCallback\(\(\) => \{\n    if
 assert.match(settings,/handleDeleteAccount = useCallback\(\(\) => \{\n    if \(Platform.OS === 'ios'\) \{[\s\S]*?iosAccountDeletion: '1'[\s\S]*?return;[\s\S]*?\/account\/delete/);
 assert.match(deletion,/verifyDeletionCode[\s\S]*?text: 'Delete Account', style: 'destructive'/);
 assert.match(deletion,/uuid\.v4\(\)[\s\S]*?SecureStore\.setItemAsync\(ATTEMPT_KEY[\s\S]*?api\.beginDeletion/);
-assert.match(deletion,/setStatus\('pending'\)[\s\S]*?onAccepted\(\)/);
+assert.match(deletion,/setReceipt\(scoped\)[\s\S]*?onAccepted\(\)/);
 assert.match(deletion,/readDeletionStatus\(receipt.statusToken, receipt.operationId, signal\)/);
 assert.match(deletion,/status === 'completed' \? 'Expert AI confirmed/);
 assert.match(deletion,/Manage Apple Subscription/);

@@ -56,13 +56,16 @@ export function decodeConsentReceipt(json: unknown, expectedVersion: string): Pr
     categories: value.categories.slice(), recipients, policyUrl: policyUrl.href };
 }
 
-export function decodeDeletionStart(httpStatus: number, json: unknown, verifiedCapability: boolean) {
+export function decodeDeletionStart(httpStatus: number, json: unknown, verifiedCapability: boolean, expectedOperationId?: string) {
   const value = record(json);
-  if (!verifiedCapability || httpStatus !== 202 || !value || value.state !== 'pending' ||
-    !opaque(value.operationId, 1, 100) || !opaque(value.statusToken, 16, 512)) return null;
-  // The draft permits direct 200 completion, but this client won't interpret
-  // any start response as completion until the receipt contract is verified.
-  return { state: 'pending' as const, operationId: value.operationId, statusToken: value.statusToken };
+  if (!verifiedCapability || httpStatus !== 202 || !value ||
+    !opaque(value.operationId, 1, 100) || !opaque(value.statusToken, 16, 512) ||
+    (expectedOperationId !== undefined && value.operationId !== expectedOperationId)) return null;
+  const status = decodeDeletionStatus(200, value, value.operationId);
+  if (!status) return null;
+  // A typed replay may be terminal, but the UI confirms completion separately
+  // through the scoped GET, never from the authenticated POST alone.
+  return { ...status, statusToken: value.statusToken };
 }
 
 export function decodeDeletionStatus(httpStatus: number, json: unknown, operationId: string) {

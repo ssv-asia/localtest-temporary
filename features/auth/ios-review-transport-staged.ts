@@ -113,7 +113,7 @@ export function createStagedIosReviewClient(gatewayBase: string, transport: Tran
       // have revoked the session, and the server owns idempotent receipt recovery.
       const { httpStatus, json } = await request('/account/deletion', accountToken, 'POST', signal, undefined,
         { 'X-Deletion-Grant': grant, 'Idempotency-Key': requestId });
-      const receipt = decodeDeletionStart(httpStatus, json, true);
+      const receipt = decodeDeletionStart(httpStatus, json, true, requestId);
       if (!receipt) return fail('invalid_receipt');
       return receipt;
     },
