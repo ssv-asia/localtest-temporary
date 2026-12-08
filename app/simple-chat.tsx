@@ -74,7 +74,7 @@ import { AppleSubscriptions } from '@/features/billing/apple-subscriptions';
 import { acknowledgePlayPurchase, prefetchPlayProducts, queryPlayPurchases } from '@/lib/play-billing';
 import { TIER_PRODUCT_IDS } from '@/lib/plan-catalog';
 import { makeDocumentId, saveDocument } from '@/lib/documents-store';
-import { consumeGoogleRedirectSession, getActiveTier, getActiveToken, getSession, getStoredAccountEmail, requestSsvAsiaCode, restoreSession, signOut, startFreeTrial, verifySsvAsiaCode, type EmailCodeChallenge, type Session } from '@/lib/auth';
+import { consumeGoogleRedirectSession, getActiveTier, getActiveToken, getSession, getStoredAccountEmail, requestSsvAsiaCode, restoreSession, signOut, startFreeTrial, subscribeIosAiSessionRotation, verifySsvAsiaCode, type EmailCodeChallenge, type Session } from '@/lib/auth';
 import {
   fetchAudit,
   fetchKpis,
@@ -1330,6 +1330,7 @@ export default function SimpleChatScreen() {
   const pendingScheduleSheetOpenRef = useRef(false);
   const consentAfterScheduleRef = useRef(false);
   const reopenScheduleAfterConsentRef = useRef(false);
+  const reauthAfterConsentRef = useRef(false);
   const pendingPlannerAfterScheduleDismissRef = useRef(false);
   const scheduleOpenedFromPlannerRef = useRef(false);
   const [plannerTab, setPlannerTab] = useState<PlannerTab>('scheduled');
@@ -1819,6 +1820,9 @@ export default function SimpleChatScreen() {
   const closeAiDisclosure = useCallback(() => setShowAiDisclaimer(false), []);
   const verifiedIosConsent = useVerifiedIosConsent(token || undefined, showAiDisclaimer, closeAiDisclosure);
   const aiDisclosureAccepted = verifiedIosConsent.accepted;
+  useEffect(() => subscribeIosAiSessionRotation((previousToken, next) => {
+    setSession(current => current?.token === previousToken ? next : current);
+  }), []);
   // `tier` above is the session's static ENTITLEMENT (what Ghost says this member is allowed to
   // buy — e.g. "researcher" the moment their Ghost account carries that label), not what's
   // actually gating requests right now. A member can be entitled to "researcher" and still be
@@ -8746,7 +8750,18 @@ export default function SimpleChatScreen() {
         onAccept={() => { void verifiedIosConsent.decide('accept'); }}
         onWithdraw={() => { void verifiedIosConsent.decide('withdraw'); }}
         onRetry={() => { void verifiedIosConsent.load(); }} onClose={closeAiDisclosure}
+        onReauthenticate={verifiedIosConsent.state?.needsSignIn ? () => {
+          reauthAfterConsentRef.current = true;
+          closeAiDisclosure();
+        } : undefined}
         onDismiss={() => {
+          if (!showAiDisclaimer && reauthAfterConsentRef.current) {
+            reauthAfterConsentRef.current = false;
+            reopenScheduleAfterConsentRef.current = false;
+            setAccountMode('signin');
+            setSignInOpen(true);
+            return;
+          }
           if (!showAiDisclaimer && reopenScheduleAfterConsentRef.current) {
             reopenScheduleAfterConsentRef.current = false;
             setScheduleNewOpen(true);

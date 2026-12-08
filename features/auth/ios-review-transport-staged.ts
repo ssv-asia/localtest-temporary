@@ -1,11 +1,11 @@
-import { decodeConsentReceipt, decodeDeletionStart, decodeDeletionStatus, decodeReviewCapabilities } from './ios-review-contract-proposal';
+import { IOS_AI_SESSION_SCOPE, decodeConsentReceipt, decodeDeletionStart, decodeDeletionStatus, decodeReviewCapabilities } from './ios-review-contract-proposal';
 
-/** Staging transport only. No default fetcher, production binding or runtime import. */
+/** Capability-gated protocol. An injected transport keeps the same request paths testable without live traffic. */
 type Transport = (url: string, request: {
   method: 'GET' | 'POST'; headers: Record<string, string>; body?: string; signal?: AbortSignal;
   redirect: 'error'; cache: 'no-store';
 }) => Promise<{ status: number; json(): Promise<unknown> }>;
-type Code = 'unsupported' | 'unauthorized' | 'version_changed' | 'unavailable' | 'invalid_receipt';
+type Code = 'reauthenticate' | 'unsupported' | 'unauthorized' | 'version_changed' | 'unavailable' | 'invalid_receipt';
 export class IosReviewContractError extends Error {
   constructor(public readonly code: Code) { super(code); }
 }
@@ -49,6 +49,26 @@ export function createStagedIosReviewClient(gatewayBase: string, transport: Tran
     return valid;
   }
   return {
+    async canUpgradeAiSession(accountToken: string, signal?: AbortSignal) {
+      const cap = await capabilities(accountToken, signal);
+      return Boolean(cap.fullIosConsent && cap.consentVersion && cap.iosSessionUpgrade);
+    },
+    /** This POST can retire the bearer. The caller durably marks it pending before dispatch. */
+    async upgradeAiSession(accountToken: string, signal?: AbortSignal) {
+      try {
+        const { httpStatus, json } = await request('/v1/ai/session', accountToken, 'POST', signal);
+        const result = json as {scope?: unknown; token?: unknown} | null;
+        if (httpStatus !== 200 || !result || result.scope !== IOS_AI_SESSION_SCOPE ||
+            ('token' in result && typeof result.token !== 'string')) return fail('invalid_receipt');
+        if (typeof result.token === 'string') bearer(result.token);
+        return typeof result.token === 'string' ? result.token : null;
+      } catch (error) {
+        if (error instanceof IosReviewContractError && (error.code === 'version_changed' || error.code === 'unauthorized')) {
+          return fail('reauthenticate');
+        }
+        throw error;
+      }
+    },
     async readConsent(accountToken: string, signal?: AbortSignal, paired = false) {
       const cap = await capabilities(accountToken, signal);
       if (!cap.fullIosConsent || !cap.consentVersion || (paired && !cap.pairedIosConsent)) return fail('unsupported');

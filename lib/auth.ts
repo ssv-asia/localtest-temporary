@@ -8,6 +8,7 @@
 import { AppState, Platform } from 'react-native';
 import * as Linking from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
+import { IOS_AI_SESSION_SCOPE } from '@/features/auth/ios-review-contract-proposal';
 import * as WebBrowser from 'expo-web-browser';
 
 import { GATEWAY_BASE_URL, GATEWAY_HOSTS, resilientFetch, type Tier } from './gateway-client';
@@ -145,9 +146,22 @@ export interface Session {
   email: string;
   tier: Tier;
   expiresAt: number; // epoch seconds
+  /** This exact predecessor may already have been retired. Never replay its AI upgrade. */
+  iosAiUpgradePending?: true;
 }
 
 let cached: Session | null | undefined; // undefined = not loaded yet
+let iosAuthWrites: Promise<unknown> = Promise.resolve();
+const rotatedSessionListeners = new Set<(previousToken: string, next: Session) => void>();
+function serializeIosAuth<T>(action: () => Promise<T>): Promise<T> {
+  const operation = iosAuthWrites.then(action);
+  iosAuthWrites = operation.catch(() => {});
+  return operation;
+}
+export function subscribeIosAiSessionRotation(listener: (previousToken: string, next: Session) => void) {
+  if (Platform.OS === 'ios') rotatedSessionListeners.add(listener);
+  return () => { rotatedSessionListeners.delete(listener); };
+}
 
 async function loadStored(): Promise<Session | null> {
   const raw = Platform.OS === 'web'
@@ -166,7 +180,10 @@ async function loadStored(): Promise<Session | null> {
 /** Returns the signed-in session if present and not expired, else null — callers must not send
  *  a gateway request without one; there is no anonymous fallback. */
 export async function getSession(): Promise<Session | null> {
-  if (cached === undefined) cached = await loadStored();
+  if (cached === undefined) {
+    const stored = await loadStored();
+    if (cached === undefined) cached = stored;
+  }
   return cached;
 }
 
@@ -198,7 +215,11 @@ export function getActiveTier(session: Session | null): Tier {
   return session?.tier ?? 'community';
 }
 
-async function persist(session: Session) {
+function persist(session: Session) {
+  return Platform.OS === 'ios' ? serializeIosAuth(() => writeSession(session)) : writeSession(session);
+}
+
+async function writeSession(session: Session) {
   const value = JSON.stringify(session);
   if (Platform.OS === 'web') {
     try { localStorage.setItem(STORE_KEY, value); } catch { /* browser storage may be blocked */ }
@@ -211,7 +232,11 @@ async function persist(session: Session) {
   cached = session;
 }
 
-export async function signOut(): Promise<void> {
+export function signOut(): Promise<void> {
+  return Platform.OS === 'ios' ? serializeIosAuth(clearSession) : clearSession();
+}
+
+async function clearSession() {
   cached = null;
   if (Platform.OS === 'web') {
     try { localStorage.removeItem(STORE_KEY); } catch { /* no-op */ }
@@ -276,15 +301,22 @@ export async function restoreSession(): Promise<Session | null> {
     // a user out after a transient gateway problem; keep the 30-day session
     // and let the next foreground/API retry recover normally.
     if (response.status === 401 || response.status === 403) {
+      if (Platform.OS === 'ios') {
+        return serializeIosAuth(async () => {
+          const current = await getSession();
+          if (current?.token !== session.token || current.iosAiUpgradePending) return current;
+          await clearSession();
+          return null;
+        });
+      }
       await signOut();
       return null;
     }
-    if (!response.ok) return session;
-    return session;
+    return Platform.OS === 'ios' ? getSession() : session;
   } catch {
     // Keep a non-expired token during a transient offline launch; normal API calls
     // will retry and the next successful launch will validate it again.
-    return session;
+    return Platform.OS === 'ios' ? getSession() : session;
   }
 }
 
@@ -610,6 +642,8 @@ interface SessionTokenPayload {
   e: string; // email
   t: string; // tier
   exp: number; // epoch seconds
+  sid?: string;
+  scope?: string;
   u?: string; // Ghost member uuid — only present when the session went through
   // a real Ghost-backed sign-in (magic-link or Google); a synthetic trial
   // identity has no Ghost record and so no uuid.
@@ -633,6 +667,71 @@ function decodeSessionToken(token: string): SessionTokenPayload | null {
   } catch {
     return null;
   }
+}
+
+/** Client screening only: the Gateway verifies the token signature on every API call. */
+export function isIosAiScopedToken(token: string) {
+  const claim = decodeSessionToken(token);
+  return Boolean(/^[-_A-Za-z0-9]+[.][-_A-Za-z0-9]+$/.test(token) &&
+    claim?.scope === IOS_AI_SESSION_SCOPE && /^[a-f0-9]{32}$/i.test(claim.sid ?? '') &&
+    Number.isSafeInteger(claim.exp) && claim.exp * 1000 > Date.now());
+}
+
+export class IosAiSessionUpgradeError extends Error {
+  constructor(public readonly reason: 'reauthenticate' | 'session_changed' | 'storage') { super(reason); }
+}
+
+const inFlightAiUpgrades = new Map<string, Promise<Session>>();
+
+/**
+ * Reserve the exact persisted predecessor before network dispatch. No automatic
+ * or manual replay of a potentially retired token, including after restart.
+ * A fresh sign-in is the only recovery from ambiguous server acceptance.
+ */
+export function rotateIosAiSession(previousToken: string, exchange: () => Promise<string | null>, signal?: AbortSignal): Promise<Session> {
+  if (Platform.OS !== 'ios') return Promise.reject(new IosAiSessionUpgradeError('session_changed'));
+  const existing = inFlightAiUpgrades.get(previousToken);
+  if (existing) return existing;
+  const operation = (async () => {
+    const before = await serializeIosAuth(async () => {
+      const current = await getSession();
+      if (!current || current.token !== previousToken || signal?.aborted) throw new IosAiSessionUpgradeError('session_changed');
+      if (isIosAiScopedToken(current.token) && !current.iosAiUpgradePending) return current;
+      const claims = decodeSessionToken(previousToken);
+      if (current.iosAiUpgradePending || !/^[a-f0-9]{32}$/i.test(claims?.sid ?? '')) throw new IosAiSessionUpgradeError('reauthenticate');
+      try { await writeSession({...current, iosAiUpgradePending: true}); }
+      catch { throw new IosAiSessionUpgradeError('storage'); }
+      return current;
+    });
+    if (isIosAiScopedToken(before.token)) return before;
+    if (signal?.aborted || (await getSession())?.token !== previousToken) throw new IosAiSessionUpgradeError('session_changed');
+    let token: string | null;
+    try { token = await exchange(); }
+    catch { throw new IosAiSessionUpgradeError('reauthenticate'); }
+    const previous = decodeSessionToken(previousToken);
+    const next = token ? decodeSessionToken(token) : null;
+    if (!token || !isIosAiScopedToken(token) || !previous || !next ||
+      next.sid === previous.sid || next.e !== previous.e || next.e !== before.email.trim().toLowerCase() ||
+      next.t !== previous.t || next.u !== previous.u || next.exp > previous.exp || next.exp > before.expiresAt ||
+      (next.se ?? 0) !== (previous.se ?? 0) || (next.g ?? 0) !== (previous.g ?? 0)) {
+      throw new IosAiSessionUpgradeError('reauthenticate');
+    }
+    return serializeIosAuth(async () => {
+      const current = await getSession();
+      if (!current || current.token !== previousToken || !current.iosAiUpgradePending) {
+        throw new IosAiSessionUpgradeError('session_changed');
+      }
+      const replacement = {token, email: before.email, tier: before.tier, expiresAt: next.exp};
+      try { await writeSession(replacement); }
+      catch { throw new IosAiSessionUpgradeError('reauthenticate'); }
+      // Once accepted by Gateway, persist a valid response even if the modal closed.
+      rotatedSessionListeners.forEach(notify => { try { notify(previousToken, replacement); } catch { /* view only */ } });
+      return replacement;
+    });
+  })();
+  inFlightAiUpgrades.set(previousToken, operation);
+  void operation.finally(() => { if (inFlightAiUpgrades.get(previousToken) === operation) inFlightAiUpgrades.delete(previousToken); }).catch(() => {});
+  return operation;
 }
 
 /**

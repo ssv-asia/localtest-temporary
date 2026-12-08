@@ -4,10 +4,10 @@ import type { ProposedConsentReceipt } from './ios-review-contract-proposal';
 import { openExternalUrl } from '@/lib/open-external-url';
 
 type Props = { visible: boolean; isDark: boolean; receipt: ProposedConsentReceipt | null; busy: boolean;
-  error: string | null; onAccept: () => void; onWithdraw: () => void; onRetry: () => void; onClose: () => void; onDismiss?: () => void };
+  error: string | null; onAccept: () => void; onWithdraw: () => void; onRetry: () => void; onClose: () => void; onReauthenticate?: () => void; onDismiss?: () => void };
 
 export function IosAiConsentModal({ visible, isDark, receipt, busy, error,
-  onAccept, onWithdraw, onRetry, onClose, onDismiss }: Props) {
+  onAccept, onWithdraw, onRetry, onClose, onReauthenticate, onDismiss }: Props) {
   const colors = Colors[isDark ? 'dark' : 'light'];
   const action = (label: string, handler: () => void, disabled = busy) => (
     <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled}
@@ -37,7 +37,7 @@ export function IosAiConsentModal({ visible, isDark, receipt, busy, error,
                 <Text style={{ color: colors.text, textDecorationLine: 'underline' }}>Privacy Policy</Text>
               </Pressable>
               {receipt.accepted ? action('Withdraw permission', onWithdraw) : action('Allow AI data sharing', onAccept)}
-            </> : error ? action('Try again', onRetry) : null}
+            </> : error ? (onReauthenticate ? action('Sign in again', onReauthenticate) : action('Try again', onRetry)) : null}
             {action(receipt?.accepted ? 'Done' : 'Not now', onClose)}
           </ScrollView>
         </View>

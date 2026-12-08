@@ -1,7 +1,9 @@
 /**
- * Adaptation sketch only. No runtime imports, transport, storage or UI binding
- * until the authoritative Gateway contract has passed staging verification.
+ * Strict wire decoders for the capability-gated iOS review flows. The
+ * authoritative Gateway must pass staging checks before advertising support.
  */
+export const IOS_AI_SESSION_SCOPE = 'ios-ai-consent-v1';
+
 type Json = Record<string, unknown>;
 const record = (value: unknown): Json | null =>
   !!value && typeof value === 'object' && !Array.isArray(value) ? value as Json : null;
@@ -22,6 +24,7 @@ export function decodeReviewCapabilities(json: unknown) {
     verifiedDeletion: value.supportsVerifiedDeletion === true,
     fullIosConsent: value.supportsFullIosAiConsent === true,
     pairedIosConsent: value.supportsPairedIosAiConsent === true,
+    iosSessionUpgrade: value.supportsIosAiSessionUpgrade === true,
   };
 }
 
