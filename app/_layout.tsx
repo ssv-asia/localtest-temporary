@@ -188,7 +188,7 @@ function RootLayout() {
     canonical.href = 'https://app.ssv.asia/chat';
   }, []);
 
-  // Tapping a "scheduled task is due" notification opens Chat and runs that task.
+  // A due reminder opens the iOS Planner; a completed job opens its saved chat.
   // Covers both a warm tap (listener) and a cold start (last response).
   useEffect(() => {
     let lastResponseKey = '';
@@ -207,7 +207,7 @@ function RootLayout() {
       if (responseKey === lastResponseKey) return;
       lastResponseKey = responseKey;
       if (d?.kind === "scheduled_task" && d.taskId) {
-        router.navigate({ pathname: "/simple-chat", params: { runTaskId: d.taskId, runTaskAt: d.scheduledFor } });
+        router.navigate({ pathname: "/simple-chat", params: { openScheduledTasksId: d.taskId, openScheduledTasksAt: d.scheduledFor } });
       } else if (d?.kind === 'by_the_way') {
         router.navigate('/simple-chat');
       } else if ((d?.type === 'cloud_response_ready' || d?.type === 'cloud_task_failed') && d.conversationId) {
@@ -217,7 +217,7 @@ function RootLayout() {
       } else if (d?.type === "response_failed" && d.conversationId) {
         router.navigate({ pathname: "/simple-chat", params: { openConversationId: d.conversationId, openJobId: d.jobId || undefined } });
       } else if ((d?.type === "task_completed" || d?.type === "task_failed") && d.conversationId) {
-        router.navigate({ pathname: "/simple-chat", params: { openConversationId: d.conversationId } });
+        router.navigate({ pathname: "/simple-chat", params: { openConversationId: d.conversationId, openJobId: d.jobId || undefined, openTaskNotification: "1" } });
       }
     };
     NotificationsService.getLastResponseData()

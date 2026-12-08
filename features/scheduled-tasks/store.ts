@@ -429,6 +429,8 @@ export const useScheduledTasksStore = create<ScheduledTasksState>((set, get) => 
     markRun: async (id, status, resultPreview, run) => {
       const existing = get().tasks.find((t) => t.id === id);
       const previousTasks = get().tasks;
+      // A registered iOS due reminder is independent of successful execution.
+      const preserveDueAlert = Platform.OS === "ios" && status === "completed";
       const tasks = previousTasks.map((t) =>
         t.id === id
           ? {
@@ -437,7 +439,7 @@ export const useScheduledTasksStore = create<ScheduledTasksState>((set, get) => 
               submissionPending: false,
               lastRunAt: Date.now(),
               lastResultPreview: resultPreview,
-              reminderId: null,
+              reminderId: preserveDueAlert ? t.reminderId : null,
               conversationId: run?.conversationId ?? t.conversationId,
               assistantMessageId: run?.assistantMessageId ?? t.assistantMessageId,
             }
@@ -450,7 +452,7 @@ export const useScheduledTasksStore = create<ScheduledTasksState>((set, get) => 
         set({ tasks: previousTasks });
         throw error;
       }
-      await NotificationsService.cancelScheduled(existing?.reminderId);
+      if (!preserveDueAlert) await NotificationsService.cancelScheduled(existing?.reminderId);
     },
 
     markPending: async (id) => {

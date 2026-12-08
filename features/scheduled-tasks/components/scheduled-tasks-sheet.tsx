@@ -222,7 +222,7 @@ export function ScheduledTasksSheet({ visible, isDark, colors, onClose, onOpenSc
         isDark={isDark}
         colors={colors}
         initialPrompt={rescheduling?.prompt}
-        initialTime={rescheduling ? Math.max(rescheduling.scheduledFor, Date.now() + 5 * 60 * 1000) : undefined}
+        initialTime={rescheduling?.scheduledFor}
         isRescheduling={!!rescheduling}
         onClose={() => setRescheduling(null)}
         onSchedule={async (prompt, scheduledFor) => {

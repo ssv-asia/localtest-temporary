@@ -23,6 +23,8 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useIsFocused } from '@react-navigation/native';
+import { readUnreadTaskResults, shouldRecordUnreadTaskResult, updateUnreadTaskResults } from '@/features/scheduled-tasks/unread-results';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
@@ -62,6 +64,7 @@ import { WebPlanSelector } from '@/components/web-plan-selector';
 import { WebBalanceSummary } from '@/components/web-balance-summary';
 import { cancelTierSubscription, fetchPaymentHistory } from '@/lib/web-account-actions';
 import { WebOnboarding } from '@/features/onboarding/components/web-onboarding';
+import { IosOnboarding } from '@/features/onboarding/components/ios-onboarding';
 import { MobilePlanOverview } from '@/components/mobile-plan-overview';
 import { AppleSubscriptions } from '@/features/billing/apple-subscriptions';
 import { acknowledgePlayPurchase, prefetchPlayProducts, queryPlayPurchases } from '@/lib/play-billing';
@@ -1376,6 +1379,24 @@ export default function SimpleChatScreen() {
     : /^\/doc\b/i.test(input.trim()) ? 'Document context' : /^\/nodoc\b/i.test(input.trim()) ? 'No document context' : null;
   const [durableJobStates, setDurableJobStates] = useState<{ jobId: string; assistantMessageId: string; status: string; updatedAt: number; error: string | null; retryable?: boolean; phase?: string; nextRetryAt?: number | null; servedModel?: string | null }[]>([]);
   const [hydratedLastConversation, setHydratedLastConversation] = useState(false);
+  const taskResultAccount = Platform.OS === 'ios' ? session?.email.trim().toLowerCase() ?? '' : '';
+  const taskViewFocused = useIsFocused();
+  const taskViewRef = useRef({ account: '', conversationId: '', canSee: false });
+  const [unreadTaskResults, setUnreadTaskResults] = useState<{ account: string; ids: string[] }>({ account: '', ids: [] });
+  const unreadTaskResultIds = !isIncognito && taskResultAccount && unreadTaskResults.account === taskResultAccount ? unreadTaskResults.ids : [];
+  const changeUnreadTaskResult = useCallback(async (account: string, id: string, unread: boolean) => {
+    if (!account || account !== taskViewRef.current.account) return;
+    const ids = await updateUnreadTaskResults(account, id, unread);
+    if (taskViewRef.current.account === account) setUnreadTaskResults({ account, ids });
+  }, []);
+  useEffect(() => {
+    if (!taskResultAccount) return;
+    let current = true;
+    void readUnreadTaskResults(taskResultAccount).then(ids => {
+      if (current && taskViewRef.current.account === taskResultAccount) setUnreadTaskResults({ account: taskResultAccount, ids });
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [taskResultAccount]);
   const markScheduledTaskRun = useScheduledTasksStore((s) => s.markRun);
   const markScheduledTaskPending = useScheduledTasksStore((s) => s.markPending);
   const markScheduledTaskRunSafely = useCallback(async (
@@ -1403,7 +1424,9 @@ export default function SimpleChatScreen() {
     const generationsAtStart = new Map(turnGenerationRef.current);
     const generationIsCurrent = (assistantId: string) =>
       (turnGenerationRef.current.get(assistantId) ?? 0) === (generationsAtStart.get(assistantId) ?? 0);
+    if (taskResultAccount && !useScheduledTasksStore.getState().loaded) await useScheduledTasksStore.getState().load();
     const pending = await reconcilePendingChatJobs(activeToken);
+    if (taskResultAccount && taskViewRef.current.account !== taskResultAccount) return;
     let savedConversations: Conversation[] | null = null;
     const observedJobs: { jobId: string; assistantMessageId: string; status: string; updatedAt: number; error: string | null; retryable?: boolean; phase?: string; nextRetryAt?: number | null; servedModel?: string | null }[] = [];
     for (const item of pending) {
@@ -1578,6 +1601,7 @@ export default function SimpleChatScreen() {
           if (scheduled) {
             await markScheduledTaskRunSafely(scheduled.id, 'completed', item.state.text.slice(0, 160));
           }
+          let persistedResult = false;
           // Scheduled jobs can complete while a different chat is open. Update
           // the persisted conversation as well as the visible message list so
           // the answer is present when the push notification opens the chat.
@@ -1592,8 +1616,16 @@ export default function SimpleChatScreen() {
                   : message),
                 saved.modelId,
               );
+              persistedResult = saved.messages.some(message => message.id === item.assistantMessageId);
             }
           }
+          const view = taskViewRef.current;
+          if (item.conversationId && shouldRecordUnreadTaskResult({
+            persisted: persistedResult, status: item.state.status, text: item.state.text, error: item.state.error,
+            taskConversationId: scheduled?.conversationId, conversationId: item.conversationId,
+            visible: view.account === taskResultAccount && view.canSee && view.conversationId === item.conversationId
+              && loadedConversationIdRef.current === item.conversationId && AppState.currentState === 'active',
+          })) await changeUnreadTaskResult(taskResultAccount, item.conversationId, true).catch(() => {});
           if (scheduled) {
             void NotificationsService.notifyTaskCompleted(scheduled.prompt, scheduled.id, item.conversationId || conversationId);
           } else {
@@ -1664,7 +1696,7 @@ export default function SimpleChatScreen() {
     }
     setDurableJobStates(observedJobs.filter((job) => generationIsCurrent(job.assistantMessageId)));
     return observedJobs;
-  }, [session, hydratedLastConversation, conversationId, markScheduledTaskRunSafely]);
+  }, [session, hydratedLastConversation, conversationId, markScheduledTaskRunSafely, taskResultAccount, changeUnreadTaskResult]);
 
   useEffect(() => {
     if (session?.token) flushResponseFeedback(session.token).catch(() => {});
@@ -2512,6 +2544,7 @@ export default function SimpleChatScreen() {
   const handleOpenConversation = useCallback((conversation: Conversation) => {
     runAfterClosingDocument(() => {
       loadedConversationIdRef.current = conversation.id;
+      void changeUnreadTaskResult(taskResultAccount, conversation.id, false).catch(() => {});
       setConversationId(conversation.id);
       setMessages(conversation.messages.map((m) => ({ ...m })));
       if (isModelUnlocked(conversation.modelId, tier)) setModelId(conversation.modelId);
@@ -2522,7 +2555,7 @@ export default function SimpleChatScreen() {
       setHistoryQuery('');
       getDraft(conversation.id).then((d) => setInput(d)).catch(() => {});
     });
-  }, [tier, runAfterClosingDocument]);
+  }, [tier, runAfterClosingDocument, changeUnreadTaskResult, taskResultAccount]);
 
   const handleBranchConversation = useCallback(async (conversation: Conversation) => {
     if (!conversation.messages.length) return;
@@ -2543,10 +2576,11 @@ export default function SimpleChatScreen() {
 
   const handleDeleteConversation = useCallback(async (id: string) => {
     await deleteConversation(id);
+    void changeUnreadTaskResult(taskResultAccount, id, false).catch(() => {});
     clearCompactionState(id);
     refreshHistory();
     if (id === conversationId) handleNewChat();
-  }, [conversationId, handleNewChat, refreshHistory]);
+  }, [conversationId, handleNewChat, refreshHistory, changeUnreadTaskResult, taskResultAccount]);
 
   // Workspace's Projects tab hands back a bare conversation id (it only knows
   // ids, not full Conversation objects) — look it up against the already
@@ -2557,7 +2591,7 @@ export default function SimpleChatScreen() {
     setSidePanelOpen(false);
   }, [conversations, handleOpenConversation]);
 
-  const { openConversationId, openJobId, openWorkspace, agentSchedulePrompt } = useLocalSearchParams<{ openConversationId?: string; openJobId?: string; openWorkspace?: string; agentSchedulePrompt?: string }>();
+  const { openConversationId, openJobId, openTaskNotification, openScheduledTasksId, openScheduledTasksAt, openWorkspace, agentSchedulePrompt } = useLocalSearchParams<{ openConversationId?: string; openJobId?: string; openTaskNotification?: string; openScheduledTasksId?: string; openScheduledTasksAt?: string; openWorkspace?: string; agentSchedulePrompt?: string }>();
   useEffect(() => {
     const prompt = Array.isArray(agentSchedulePrompt) ? agentSchedulePrompt[0] : agentSchedulePrompt;
     if (!prompt) return;
@@ -2578,23 +2612,6 @@ export default function SimpleChatScreen() {
     setTimeout(() => inputRef.current?.focus(), 120);
     router.setParams({ recipePrompt: undefined });
   }, [recipePrompt, router]);
-  const handledOpenConversationRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!openConversationId || handledOpenConversationRef.current === openConversationId || !hydratedLastConversation) return;
-    const found = conversations.find((conversation) => conversation.id === openConversationId);
-    if (!found) return;
-    handledOpenConversationRef.current = openConversationId;
-    handleOpenConversation(found);
-    // Keep the job identifier through the notification-driven open path. The
-    // normal foreground reconciliation remains authoritative, but this makes
-    // the exact durable run available for targeted diagnostics and future
-    // handoff without changing legacy conversation links.
-    if (openJobId) {
-      void reconcileDurableJobs();
-    }
-    router.setParams({ openConversationId: undefined });
-    if (openJobId) router.setParams({ openJobId: undefined });
-  }, [openConversationId, openJobId, conversations, hydratedLastConversation, handleOpenConversation, reconcileDurableJobs, router]);
 
   // "New chat in this project" — same as handleNewChat, but the chat is
   // written to disk immediately (see createEmptyConversation) so it shows up
@@ -4426,15 +4443,19 @@ export default function SimpleChatScreen() {
   const isIncognitoRef = useRef(isIncognito);
   isIncognitoRef.current = isIncognito;
   const [isLocked, setIsLocked] = useState(false);
+  const [appLockChecked, setAppLockChecked] = useState(false);
+  taskViewRef.current = { account: taskResultAccount, conversationId, canSee: taskViewFocused && appLockChecked && !isLocked && !isIncognito && !historyOpen && !plannerOpen && !onboardingOpen && !showAiDisclaimer
+    && !scheduleNewOpen && !noteWriterOpen && !accountOpen && !settingsOpen && !sidePanelOpen && !signInOpen && !assistantOpen && !trialGateOpen && !docFullView };
   useEffect(() => {
     const checkLock = async () => {
       const mode = await getAppLockMode();
       const needsLock = mode === 'all' || (mode === 'incognito' && isIncognitoRef.current);
       setIsLocked(needsLock);
+      setAppLockChecked(true);
     };
-    checkLock();
+    checkLock().catch(() => { setIsLocked(true); setAppLockChecked(true); });
     const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') checkLock();
+      if (s === 'active') checkLock().catch(() => { setIsLocked(true); setAppLockChecked(true); });
     });
     return () => sub.remove();
   }, []);
@@ -5009,7 +5030,7 @@ export default function SimpleChatScreen() {
     [session, runCompletion, runDurableCompletion, markScheduledTaskRunSafely, markScheduledTaskPending, reconcileDurableJobs, nextTurnGeneration, replaceRemoteScheduledRun, aiDisclosureAccepted, modelId, releaseConversationSend],
   );
 
-  // Deep-link from a "task is due" notification tap: ?runTaskId=… → run it once.
+  // Older explicit Run Now deep links: ?runTaskId=… → run it once.
   const { runTaskId, runTaskAt } = useLocalSearchParams<{ runTaskId?: string; runTaskAt?: string }>();
   const handledRunTaskRef = useRef<string | null>(null);
   useEffect(() => {
@@ -5062,6 +5083,53 @@ export default function SimpleChatScreen() {
     },
     [ensureTodayNote],
   );
+
+  const handledOpenConversationRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!openConversationId) { handledOpenConversationRef.current = null; return; }
+    if (handledOpenConversationRef.current === openConversationId || !hydratedLastConversation) return;
+    if (Platform.OS === 'ios' && (!session || !appLockChecked || isLocked || onboardingOpen)) return;
+    const openSaved = (found: Conversation) => {
+      handledOpenConversationRef.current = openConversationId;
+      handleOpenConversation(found);
+      router.setParams({ openConversationId: undefined, openJobId: undefined, openTaskNotification: undefined });
+    };
+    if (Platform.OS === 'ios' && (openTaskNotification || openJobId)) {
+      let keep = true;
+      // Do not use a potentially stale in-memory row after a background task.
+      // Check the persisted transcript after reconciliation has had a chance to save it.
+      void reconcileDurableJobs().catch(() => {}).then(listConversations).then(items => {
+        if (!keep) return;
+        const found = items.find(item => item.id === openConversationId);
+        if (found) openSaved(found);
+      }).catch(() => {});
+      return () => { keep = false; };
+    }
+    const found = conversations.find((conversation) => conversation.id === openConversationId);
+    if (!found) return;
+    openSaved(found);
+    if (openJobId) void reconcileDurableJobs().catch(() => {});
+  }, [openConversationId, openJobId, openTaskNotification, conversations, hydratedLastConversation, handleOpenConversation, reconcileDurableJobs, router, session, appLockChecked, isLocked, onboardingOpen]);
+
+  const notificationOpenTarget = Platform.OS === 'ios' && (openTaskNotification || openJobId) ? openConversationId : undefined;
+  const [resolvedNotificationTimeout, setResolvedNotificationTimeout] = useState<string>();
+  useEffect(() => {
+    setResolvedNotificationTimeout(undefined);
+    if (!notificationOpenTarget || !appLockChecked || isLocked || !session || onboardingOpen) return;
+    const timer = setTimeout(() => {
+      setResolvedNotificationTimeout(notificationOpenTarget);
+      setError({ message: "Could not open that task chat. Check Chat History or Planner." });
+      router.setParams({ openConversationId: undefined, openJobId: undefined, openTaskNotification: undefined });
+    }, 3500);
+    return () => clearTimeout(timer);
+  }, [notificationOpenTarget, appLockChecked, isLocked, session, onboardingOpen, router]);
+  const waitingForNotificationChat = !!notificationOpenTarget && resolvedNotificationTimeout !== notificationOpenTarget;
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || !openScheduledTasksId || !session || !appLockChecked || isLocked || onboardingOpen || !scheduledTasksLoaded) return;
+    const task = useScheduledTasksStore.getState().tasks.find(item => item.id === openScheduledTasksId);
+    router.setParams({ openScheduledTasksId: undefined, openScheduledTasksAt: undefined });
+    if (task && (!openScheduledTasksAt || Number(openScheduledTasksAt) === task.scheduledFor)) void openPlanner('scheduled');
+  }, [openScheduledTasksId, openScheduledTasksAt, session, appLockChecked, isLocked, onboardingOpen, scheduledTasksLoaded, router, openPlanner]);
 
   const openNoteWriterAfterPlanner = useCallback(() => {
     if (Platform.OS !== 'ios') {
@@ -6441,7 +6509,12 @@ export default function SimpleChatScreen() {
         onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
         showsVerticalScrollIndicator={false}
       >
-        {messages.length === 0 ? (
+        {waitingForNotificationChat && messages.length === 0 ? (
+          <View style={styles.emptyState} accessibilityLiveRegion="polite">
+            <ActivityIndicator color={colors.accent} />
+            <Text style={{ color: colors.textSecondary, marginTop: 12 }}>Opening task chat...</Text>
+          </View>
+        ) : messages.length === 0 ? (
           <View style={styles.emptyState}>
             <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 20, color: colors.text }}>
               Expert AI
@@ -6746,10 +6819,11 @@ export default function SimpleChatScreen() {
           onPress={() => setHistoryOpen(true)}
           hitSlop={8}
           accessibilityRole="button"
-          accessibilityLabel="Chat history"
+          accessibilityLabel={unreadTaskResultIds.length ? "Chat history, unread task result" : "Chat history"}
           style={({ pressed }) => [styles.iconButton, { opacity: pressed ? 0.6 : 1 }]}
         >
           <Ionicons name="time-outline" size={22} color={colors.text} />
+          {unreadTaskResultIds.length ? <View pointerEvents="none" style={styles.dueDot} /> : null}
         </Pressable>
         {/* Single "planner" entry hosting both Daily notes and Scheduled tasks
             as tabs — a due-task dot and the notes streak both surface here. */}
@@ -6980,11 +7054,14 @@ export default function SimpleChatScreen() {
             ) : (
               <FlatList
                 data={filteredConversations}
+                extraData={unreadTaskResultIds}
                 keyExtractor={(c) => c.id}
                 renderItem={({ item }) => (
                   <View>
                     <Pressable
                       onPress={() => handleOpenConversation(item)}
+                      accessibilityRole="button"
+                      accessibilityLabel={unreadTaskResultIds.includes(item.id) ? item.title + ", unread task result" : item.title}
                       style={({ pressed }) => [
                         styles.historyRow,
                         {
@@ -6996,6 +7073,7 @@ export default function SimpleChatScreen() {
                     >
                       <View style={{ flex: 1 }}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                          {unreadTaskResultIds.includes(item.id) ? <View style={styles.historyUnreadDot} /> : null}
                           {item.pinned ? <Ionicons name="pin" size={11} color={colors.textTertiary} /> : null}
                           <Text
                             numberOfLines={1}
@@ -8684,7 +8762,18 @@ export default function SimpleChatScreen() {
         </Modal>
       ) : null}
 
-      {onboardingOpen ? (
+      {onboardingOpen ? (Platform.OS === 'ios' ? (
+        <IosOnboarding
+          dark={isDark}
+          token={session?.token}
+          guest={/^trial-[0-9a-f]{16}@ssv\.asia$/i.test(session?.email ?? '')}
+          onFinish={() => { void dismissOnboarding(); }}
+          onSignIn={(mode) => { void dismissOnboarding(); setAccountMode(mode); setSignInOpen(true); }}
+          onTrial={() => { void dismissOnboarding(); setTrialGateOpen(true); }}
+          onDraft={(prompt) => { void dismissOnboarding(); setInput(prompt); }}
+          onOpenArchive={() => { void dismissOnboarding().then(() => setSidePanelOpen(true)); }}
+        />
+      ) : (
         <WebOnboarding
           targetRects={onboardingTargets}
           onSkip={() => { void dismissOnboarding(); }}
@@ -8698,7 +8787,7 @@ export default function SimpleChatScreen() {
             }
           }}
         />
-      ) : null}
+      )) : null}
       </Animated.View>
   );
 }
@@ -8729,6 +8818,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: 18,
   },
+  historyUnreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: "#FF9500" },
   dueDot: {
     position: 'absolute',
     top: 6,

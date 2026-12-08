@@ -423,7 +423,7 @@ export class NotificationsService {
     if (Platform.OS === 'web') return null;
     if (!useAppSettingsStore.getState().pushNotifications) return null;
     const when = new Date(whenMs);
-    if (when.getTime() <= Date.now() + 5000) return null; // too soon / in the past
+    if (when.getTime() <= Date.now()) return null; // past
     try {
       if (Platform.OS === 'ios' && !(await this.requestPermission())) return null;
       return await Notifications.scheduleNotificationAsync({
@@ -431,7 +431,7 @@ export class NotificationsService {
           title: '⏰ Scheduled task is due',
           body: Platform.OS === 'android'
             ? (_prompt.length > 90 ? `${_prompt.slice(0, 90)}…` : _prompt)
-            : 'Open Expert AI to review or run your scheduled task.',
+            : 'Open Expert AI to review your scheduled task in Planner.',
           sound: 'default',
           data: Platform.OS === 'android'
             ? { kind: 'scheduled_task', taskId }

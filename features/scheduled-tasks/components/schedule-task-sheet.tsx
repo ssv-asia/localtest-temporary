@@ -85,7 +85,7 @@ export function ScheduleTaskSheet({
   const [customOpen, setCustomOpen] = useState(false);
   const [dayOffset, setDayOffset] = useState(0);
   const [hour12, setHour12] = useState(9); // 1-12
-  const [minute, setMinute] = useState(0); // 0-59, stepped by 5
+  const [minute, setMinute] = useState(0); // 0-59, one-minute increments
   const [isPM, setIsPM] = useState(false);
   const [selectedTime, setSelectedTime] = useState<Date | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -163,7 +163,7 @@ export function ScheduleTaskSheet({
     setMinute((m) => {
       const next = m + delta;
       if (next >= 60) return 0;
-      if (next < 0) return 55;
+      if (next < 0) return 59;
       return next;
     });
     setSelectedTime(null);
@@ -278,11 +278,11 @@ export function ScheduleTaskSheet({
                     </View>
                     <Text style={[styles.timeColon, { color: colors.text }]}>:</Text>
                     <View style={styles.stepperCol}>
-                      <Pressable onPress={() => stepMinute(5)} hitSlop={10} style={styles.stepBtn}>
+                      <Pressable accessibilityRole="button" accessibilityLabel="Increase minute" onPress={() => stepMinute(1)} hitSlop={10} style={styles.stepBtn}>
                         <Ionicons name="chevron-up" size={20} color={colors.text} />
                       </Pressable>
                       <Text style={[styles.stepperValue, { color: colors.text }]}>{String(minute).padStart(2, '0')}</Text>
-                      <Pressable onPress={() => stepMinute(-5)} hitSlop={10} style={styles.stepBtn}>
+                      <Pressable accessibilityRole="button" accessibilityLabel="Decrease minute" onPress={() => stepMinute(-1)} hitSlop={10} style={styles.stepBtn}>
                         <Ionicons name="chevron-down" size={20} color={colors.text} />
                       </Pressable>
                     </View>
