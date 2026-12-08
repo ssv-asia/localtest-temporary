@@ -1179,14 +1179,15 @@ export default function GatewayAgentChatRuntime() {
       {loading ? <View style={styles.center}><ActivityIndicator color={colors.accent} /><Text style={[styles.status, { color: muted }]}>Connecting…</Text></View> : !token ? <View style={styles.center}><Archive size={34} color={colors.accent} /><Text style={[styles.emptyTitle, { color: foreground }]}>Sign in to start your private archives</Text><Text style={[styles.status, { color: muted }]}>Sign in from Expert AI chat, then come back here. Your computer does not need to be online.</Text><Pressable style={[styles.primaryButton, { backgroundColor: colors.accent }]} onPress={() => router.replace('/simple-chat')}><Text style={{ color: colors.onTint, fontFamily: Fonts.sansSemiBold }}>Open Expert AI chat</Text></Pressable></View> : (
         <>
           <CompanionSlot
+            surface="agent-cloud"
             blocked={historyVisible || speechSettingsVisible || archivesVisible || createArchiveVisible || !!renameTarget || !!needsIosDisclosure}
             busy={!!currentJob || currentForegroundRun}
             foregroundColor={muted}
-            style={{ alignSelf: 'flex-end', marginHorizontal: 12 }}
-          />
+          >
           {current?.messages.length
             ? <MessageList sessionId={null} messagesOverride={agentMessages} isStreamingOverride={!!currentJob || currentForegroundRun} onRetryMessage={retryMessage} onMessageAction={(action, message) => { void handleMessageAction(action, message); }} />
             : <AgentChatHome runtime="cloud" connectionLabel={homeConnectionLabel} />}
+          </CompanionSlot>
           <PromptInput
             cloudMode
             agentConfigOverride={cloudAgentConfig}

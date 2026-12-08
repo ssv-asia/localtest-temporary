@@ -6541,15 +6541,14 @@ export default function SimpleChatScreen() {
         </Pressable>
       ) : null}
 
-      {Platform.OS === 'ios' ? <CompanionSlot
+      <CompanionSlot surface="simple-chat"
         blocked={!taskViewFocused || !appLockChecked || isLocked || isKeyboardVisible || !!activeDocument || docFullView
           || historyOpen || inChatSearchOpen || scheduleNewOpen || plannerOpen || noteWriterOpen || extractOpen
           || accountOpen || accountDeletionOpen || settingsOpen || sidePanelOpen || adminOpen || signInOpen
           || onboardingOpen || assistantOpen || trialGateOpen || helpCenterOpen || showAiDisclaimer}
         busy={agentPhase !== 'idle' || currentConversationDurableJobActive || currentConversationBusy}
         foregroundColor={colors.textSecondary}
-        style={messages.length ? { alignSelf: 'flex-end', marginHorizontal: 12 } : undefined}
-      /> : null}
+      >
       <ScrollView
         ref={listRef}
         style={{ flex: 1 }}
@@ -6674,6 +6673,7 @@ export default function SimpleChatScreen() {
           </>
         )}
       </ScrollView>
+      </CompanionSlot>
 
       {error ? (
         <View style={[styles.errorBanner, { flexDirection: 'row', alignItems: 'flex-start', gap: 10 }]}>
