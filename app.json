@@ -116,7 +116,10 @@
         }
       ],
       "expo-font",
-      "expo-secure-store",
+      [
+        "expo-secure-store",
+        { "faceIDPermission": false }
+      ],
       "expo-audio",
       [
         "expo-notifications",
@@ -174,7 +177,7 @@
       [
         "expo-local-authentication",
         {
-          "faceIDPermission": "Allow Expert AI to use Face ID to unlock the app."
+          "faceIDPermission": false
         }
       ],
       [

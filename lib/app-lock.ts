@@ -8,6 +8,7 @@
 // Fails OPEN, never closed: if the device has no biometric hardware or
 // nothing enrolled, locking is silently treated as unavailable rather than
 // trapping the user out of their own app.
+import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import * as LocalAuthentication from 'expo-local-authentication';
 
@@ -15,9 +16,13 @@ export type AppLockMode = 'off' | 'incognito' | 'all';
 
 const STORE_KEY = 'expert-ai.app-lock-mode';
 
+// Temporarily unavailable on iOS; keep saved choices dormant for a future audited release.
+export const APP_LOCK_AVAILABLE = Platform.OS !== 'ios';
+
 let cachedMode: AppLockMode | null = null;
 
 export async function getAppLockMode(): Promise<AppLockMode> {
+  if (!APP_LOCK_AVAILABLE) return 'off';
   if (cachedMode) return cachedMode;
   try {
     const raw = await SecureStore.getItemAsync(STORE_KEY);
@@ -29,6 +34,7 @@ export async function getAppLockMode(): Promise<AppLockMode> {
 }
 
 export async function setAppLockMode(mode: AppLockMode): Promise<void> {
+  if (!APP_LOCK_AVAILABLE) return;
   cachedMode = mode;
   try {
     await SecureStore.setItemAsync(STORE_KEY, mode);
@@ -41,6 +47,7 @@ export async function setAppLockMode(mode: AppLockMode): Promise<void> {
  *  something enrolled). Locking must never be "required" on a device that
  *  can't satisfy it. */
 export async function canUseBiometricLock(): Promise<boolean> {
+  if (!APP_LOCK_AVAILABLE) return false;
   try {
     const [hasHardware, isEnrolled] = await Promise.all([
       LocalAuthentication.hasHardwareAsync(),
@@ -53,6 +60,7 @@ export async function canUseBiometricLock(): Promise<boolean> {
 }
 
 export async function authenticate(): Promise<boolean> {
+  if (!APP_LOCK_AVAILABLE) return false;
   try {
     const result = await LocalAuthentication.authenticateAsync({
       promptMessage: 'Unlock Expert AI',

@@ -23,7 +23,7 @@ import { NotificationsService } from '@/lib/notifications-service';
 import { useAppSettingsStore } from '@/features/settings/store';
 import { AECKnowledgeSection } from '@/components/aec-knowledge-section';
 import { getSession, type Session } from '@/lib/auth';
-import { authenticate, canUseBiometricLock, getAppLockMode, setAppLockMode, type AppLockMode } from '@/lib/app-lock';
+import { APP_LOCK_AVAILABLE, authenticate, canUseBiometricLock, getAppLockMode, setAppLockMode, type AppLockMode } from '@/lib/app-lock';
 import { fetchMemory, hasMemorySupport, saveMemory, MEMORY_MAX_WORDS } from '@/lib/memory';
 import { isMaterialYouSupported, getMaterialYouThemeColors } from '@/lib/material-you';
 import { getAvailableVoices, speakText } from '@/lib/tts';
@@ -108,7 +108,7 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
     };
     loadSettings();
     loadSession();
-    loadAppLock();
+    if (APP_LOCK_AVAILABLE) loadAppLock();
     loadVoicePrefs();
   }, [visible]);
 
@@ -130,6 +130,7 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
   };
 
   const handleSetAppLockMode = async (mode: AppLockMode) => {
+    if (!APP_LOCK_AVAILABLE) return;
     if (mode === 'off') {
       setAppLockModeState(mode);
       await setAppLockMode(mode);
@@ -479,7 +480,7 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
 
             {/* Privacy — biometric app lock. Off by default; the user has to
                 deliberately opt in and choose what it protects. */}
-            <View style={styles.section}>
+            {APP_LOCK_AVAILABLE ? <View style={styles.section}>
               <Text style={[styles.sectionTitle, { color: colors.text }]}>Privacy</Text>
               <Text style={[styles.settingLabel, { color: colors.text, marginBottom: 8 }]}>
                 Require Face/Fingerprint unlock for
@@ -525,7 +526,7 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
                   );
                 })}
               </View>
-            </View>
+            </View> : null}
 
             {/* Voice — both halves of on-device voice: read-aloud (TTS: which
                 voice, how fast) and voice input (STT: which language to

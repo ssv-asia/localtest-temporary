@@ -54,7 +54,7 @@ import { AppleSignInButton } from '@/components/apple-sign-in-button';
 import { VoiceInputButton, VoiceRecordingIndicator } from '@/components/voice-input-button';
 import { checkForFlexibleUpdate, installDownloadedUpdate } from '@/lib/in-app-update';
 import NetInfo from '@react-native-community/netinfo';
-import { authenticate, getAppLockMode } from '@/lib/app-lock';
+import { APP_LOCK_AVAILABLE, authenticate, getAppLockMode } from '@/lib/app-lock';
 import { classifyMemoryTrigger, fetchMemory, hasMemorySupport, mergeMemoryFact, saveMemory } from '@/lib/memory';
 import { buildHistoryForSend, clearCompactionState } from '@/lib/compaction';
 import { speakText, stopSpeaking } from '@/lib/tts';
@@ -4437,10 +4437,11 @@ export default function SimpleChatScreen() {
   const isIncognitoRef = useRef(isIncognito);
   isIncognitoRef.current = isIncognito;
   const [isLocked, setIsLocked] = useState(false);
-  const [appLockChecked, setAppLockChecked] = useState(false);
+  const [appLockChecked, setAppLockChecked] = useState(!APP_LOCK_AVAILABLE);
   taskViewRef.current = { account: taskResultAccount, conversationId, canSee: taskViewFocused && appLockChecked && !isLocked && !isIncognito && !historyOpen && !plannerOpen && !onboardingOpen && !showAiDisclaimer
     && !scheduleNewOpen && !noteWriterOpen && !accountOpen && !settingsOpen && !sidePanelOpen && !signInOpen && !assistantOpen && !trialGateOpen && !docFullView };
   useEffect(() => {
+    if (!APP_LOCK_AVAILABLE) return;
     const checkLock = async () => {
       const mode = await getAppLockMode();
       const needsLock = mode === 'all' || (mode === 'incognito' && isIncognitoRef.current);
@@ -4460,7 +4461,7 @@ export default function SimpleChatScreen() {
   }, []);
 
   useEffect(() => {
-    if (isLocked) attemptUnlock();
+    if (APP_LOCK_AVAILABLE && isLocked) attemptUnlock();
   }, [isLocked, attemptUnlock]);
 
   // Play Store In-App Update: check on launch and every foreground return,
@@ -8768,7 +8769,7 @@ export default function SimpleChatScreen() {
       {/* Biometric app lock overlay — opt-in, see lib/app-lock.ts. Covers the
           whole screen (never a partial/dismissable scrim) so nothing behind
           it is visible until authentication succeeds. */}
-      {isLocked ? (
+      {APP_LOCK_AVAILABLE && isLocked ? (
         <View
           style={[
             StyleSheet.absoluteFillObject,
