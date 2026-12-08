@@ -1,3 +1,4 @@
+import { reconcileIosCheckIn } from '@/features/daily-notes/ios-check-in';
 import { IosAccountTerms } from '@/features/auth/ios-account-terms';
 import { useIosComposerInset } from '@/features/chat/ios-composer-inset';
 import { Component, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -1681,6 +1682,7 @@ export default function SimpleChatScreen() {
         if (session?.token) flushResponseFeedback(session.token).catch(() => {});
         reconcileDurableJobs().catch(() => {});
         useScheduledTasksStore.getState().restoreMissingReminders().catch(() => {});
+        void reconcileIosCheckIn().catch(() => {});
       }
     });
     const notificationSub = NotificationsService.addResponseListener((data) => {
@@ -2572,7 +2574,7 @@ export default function SimpleChatScreen() {
     setSidePanelOpen(false);
   }, [conversations, handleOpenConversation]);
 
-  const { openConversationId, openJobId, openTaskNotification, openScheduledTasksId, openScheduledTasksAt, openWorkspace, agentSchedulePrompt } = useLocalSearchParams<{ openConversationId?: string; openJobId?: string; openTaskNotification?: string; openScheduledTasksId?: string; openScheduledTasksAt?: string; openWorkspace?: string; agentSchedulePrompt?: string }>();
+  const { openConversationId, openJobId, openTaskNotification, openScheduledTasksId, openScheduledTasksAt, openDailyNoteCheckIn, openWorkspace, agentSchedulePrompt } = useLocalSearchParams<{ openConversationId?: string; openJobId?: string; openTaskNotification?: string; openScheduledTasksId?: string; openScheduledTasksAt?: string; openDailyNoteCheckIn?: string; openWorkspace?: string; agentSchedulePrompt?: string }>();
   useEffect(() => {
     const prompt = Array.isArray(agentSchedulePrompt) ? agentSchedulePrompt[0] : agentSchedulePrompt;
     if (!prompt) return;
@@ -5110,6 +5112,12 @@ export default function SimpleChatScreen() {
     router.setParams({ openScheduledTasksId: undefined, openScheduledTasksAt: undefined });
     if (task && (!openScheduledTasksAt || Number(openScheduledTasksAt) === task.scheduledFor)) void openPlanner('scheduled');
   }, [openScheduledTasksId, openScheduledTasksAt, session, appLockChecked, isLocked, onboardingOpen, scheduledTasksLoaded, router, openPlanner]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || openDailyNoteCheckIn !== '1' || !sessionResolved || !onboardingPreferenceLoaded || !appLockChecked || isLocked || onboardingOpen) return;
+    router.setParams({ openDailyNoteCheckIn: undefined });
+    void openPlanner('notes');
+  }, [openDailyNoteCheckIn, sessionResolved, onboardingPreferenceLoaded, appLockChecked, isLocked, onboardingOpen, openPlanner, router]);
 
   const openNoteWriterAfterPlanner = useCallback(() => {
     if (Platform.OS !== 'ios') {

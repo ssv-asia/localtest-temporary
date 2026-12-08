@@ -18,6 +18,7 @@ import * as SecureStore from 'expo-secure-store';
 import { Colors, Fonts } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useThemeStore, type ThemePreset } from '@/lib/theme-store';
+import { IosCheckInSettings } from '@/features/daily-notes/ios-check-in-settings';
 import { NotificationsService } from '@/lib/notifications-service';
 import { useScheduledTasksStore } from '@/features/scheduled-tasks/store';
 import { useAppSettingsStore } from '@/features/settings/store';
@@ -387,6 +388,7 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
               <Text style={[styles.hint, { color: colors.textSecondary, marginTop: 12 }]}>
                 Get research tips, use case ideas, and fascinating tech facts — or turn them off anytime
               </Text>
+              {Platform.OS === 'ios' ? <IosCheckInSettings visible={visible} colors={colors} /> : null}
             </View>
 
             {/* Answer style — quick global toggles that shape every reply in chat mode. */}

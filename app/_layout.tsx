@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { router, Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import * as SplashScreen from "expo-splash-screen";
+import { DAILY_NOTE_CHECK_IN_KIND, reconcileIosCheckIn } from '@/features/daily-notes/ios-check-in';
 import { NotificationsService } from "@/lib/notifications-service";
 import { useFonts } from "expo-font";
 import {
@@ -151,7 +152,7 @@ function RootLayout() {
       const settings = useAppSettingsStore.getState();
       if (!settings.loaded) await settings.load();
       await NotificationsService.init();
-      await NotificationsService.refreshIosHelpfulTips();
+      await Promise.allSettled([NotificationsService.refreshIosHelpfulTips(), reconcileIosCheckIn()]);
     })().catch(() => {});
   }, []);
 
@@ -193,7 +194,7 @@ function RootLayout() {
   useEffect(() => {
     let lastResponseKey = '';
     const route = (data: unknown) => {
-      const d = data as { kind?: string; type?: string; taskId?: string; scheduledFor?: string; conversationId?: string; jobId?: string } | undefined;
+      const d = data as { kind?: string; type?: string; taskId?: string; scheduledFor?: string; conversationId?: string; jobId?: string; checkInDelivery?: number } | undefined;
       if (!d) return;
       if (Platform.OS === 'android') {
         if (d.kind === 'scheduled_task' && d.taskId) {
@@ -203,11 +204,13 @@ function RootLayout() {
         }
         return;
       }
-      const responseKey = [d.kind, d.type, d.taskId, d.scheduledFor, d.conversationId, d.jobId].join(':');
+      const responseKey = [d.kind, d.type, d.taskId, d.scheduledFor, d.conversationId, d.jobId, d.checkInDelivery].join(':');
       if (responseKey === lastResponseKey) return;
       lastResponseKey = responseKey;
       if (d?.kind === "scheduled_task" && d.taskId) {
         router.navigate({ pathname: "/simple-chat", params: { openScheduledTasksId: d.taskId, openScheduledTasksAt: d.scheduledFor } });
+      } else if (Platform.OS === 'ios' && d.kind === DAILY_NOTE_CHECK_IN_KIND) {
+        router.navigate({ pathname: '/simple-chat', params: { openDailyNoteCheckIn: '1' } });
       } else if (d?.kind === 'by_the_way') {
         router.navigate('/simple-chat');
       } else if ((d?.type === 'cloud_response_ready' || d?.type === 'cloud_task_failed') && d.conversationId) {

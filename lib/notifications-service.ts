@@ -101,7 +101,9 @@ export class NotificationsService {
     if (Platform.OS === 'web') return null;
     return Notifications.addNotificationResponseReceivedListener((response) => {
       const data = response.notification.request.content.data;
-      listener(data && typeof data === 'object' ? data as Record<string, unknown> : {});
+      listener(data && typeof data === 'object'
+        ? { ...(data as Record<string, unknown>), ...(Platform.OS === 'ios' && data.kind === 'daily_note_check_in' ? { checkInDelivery: response.notification.date } : {}) }
+        : {});
     });
   }
 
@@ -111,7 +113,9 @@ export class NotificationsService {
     try {
       const response = await Notifications.getLastNotificationResponseAsync();
       const data = response?.notification.request.content.data;
-      return data && typeof data === 'object' ? data as Record<string, unknown> : null;
+      return data && typeof data === 'object'
+        ? { ...(data as Record<string, unknown>), ...(Platform.OS === 'ios' && data.kind === 'daily_note_check_in' ? { checkInDelivery: response?.notification.date } : {}) }
+        : null;
     } catch {
       return null;
     }

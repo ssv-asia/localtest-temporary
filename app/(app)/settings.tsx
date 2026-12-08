@@ -39,6 +39,7 @@ import { fetchMemory, hasMemorySupport, saveMemory, MEMORY_MAX_CHARS } from '@/l
 import { deleteAutomationRecipe, listAutomationRecipes, type AutomationRecipe } from '@/lib/automation-recipes';
 import * as Clipboard from 'expo-clipboard';
 import { buildSafeDiagnosticText } from '@/lib/diagnostics';
+import { reconcileIosCheckIn } from '@/features/daily-notes/ios-check-in';
 import { NotificationsService } from '@/lib/notifications-service';
 import { useScheduledTasksStore } from '@/features/scheduled-tasks/store';
 const { version: getVersion } = sdk;
@@ -309,7 +310,7 @@ export default function SettingsScreen() {
     await update({ pushNotifications: enabled });
     if (enabled) await NotificationsService.init();
     setIosNotificationsAllowed(enabled);
-    await NotificationsService.refreshIosHelpfulTips();
+    await Promise.allSettled([NotificationsService.refreshIosHelpfulTips(), reconcileIosCheckIn()]);
   };
 
   const chatNoTools = useChatStore((s) => s.noTools);
