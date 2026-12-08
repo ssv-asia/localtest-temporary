@@ -35,7 +35,7 @@ export function parseAgentModelCatalog(payload: unknown): AgentModelCatalog {
     const entry = asObject(value);
     // Catalog owns eligibility and the exact ID. Never accept a raw provider ID,
     // a locally guessed model, or a model read only from previous preferences.
-    if (!entry || typeof entry.id !== 'string' || !/^expert-ai\/[a-z0-9][a-z0-9-]{0,71}$/.test(entry.id) || usedIds.has(entry.id)) continue;
+    if (!entry || entry.eligible === false || entry.available === false || entry.enabled === false || typeof entry.id !== 'string' || !/^expert-ai\/[a-z0-9][a-z0-9-]{0,71}$/.test(entry.id) || usedIds.has(entry.id)) continue;
     if (typeof entry.label !== 'string' || !entry.label.trim() || entry.label.length > 100) continue;
     const description = typeof entry.description === 'string' ? entry.description.trim().slice(0, 180) : undefined;
     usedIds.add(entry.id);

@@ -23,7 +23,7 @@ assert.deepEqual(modelList([]),[auto]);
 assert.throws(()=>catalog.parseAgentModelCatalog({ok:true,models:null}));
 assert.throws(()=>catalog.parseAgentModelCatalog({ok:false,models:[]}));
 
-function setup() {
+function setup(strict = false) {
  let cursor=0;const cells=[];const effects=[];const calls=[];
  const react={
   useMemo(fn,deps){const key=cursor++;const seen=cells[key];if(seen&&seen[0].length===deps.length&&seen[0].every((x,i)=>Object.is(x,deps[i])))return seen[1];const value=fn();cells[key]=[deps,value];return value;},
@@ -35,7 +35,7 @@ function setup() {
  const nativeLoader=(token,signal)=>new Promise((resolve,reject)=>calls.push({token,signal,resolve:body=>resolve(catalog.parseAgentModelCatalog(body)),reject}));
  const h=evaluate(paths[1],name=>name==='react'?react:{...catalog,loadAgentModelCatalog:nativeLoader});
  let args=['a@ssv.asia','a-token','max'];
- return {calls,render(next){if(next)args=next;cursor=0;const out=h.useCloudAgentConfig(...args);while(effects.length)effects.shift()();return out;}};
+ return {calls,render(next){if(next)args=next;cursor=0;const out=h.useCloudAgentConfig(...args, strict);while(effects.length)effects.shift()();return out;}};
 }
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 (async()=>{
@@ -84,6 +84,19 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
  assert.ok(active.error?.includes('Only Expert AI is available'));assert.equal(active.modelIdForToken('b-token'),auto);
  const revoked=active.reload();h.calls[6].resolve(payload([],'community'));await revoked;active=h.render();
  assert.deepEqual(Array.from(active.models,m=>m.id),[auto]);
+ const ios=setup(true);
+ let v=ios.render();
+ ios.calls[0].resolve(payload([first,dynamic])); await flush(); v=ios.render();
+ await v.setModel({provider:'Expert AI',modelId:first});
+ assert.equal(v.modelIdForToken('a-token'),first,'iOS keeps exact entitled KLM ID');
+ const pending= v.reload();
+ assert.throws(()=>v.modelIdForToken('a-token'),/Checking the selected model/);
+ ios.calls[1].resolve({ok:true,entitlement:'community',models:[{id:first,label:'KLM',eligible:false},{id:dynamic,label:'Catalog pick'}]});
+ await pending;v=ios.render();
+ assert.deepEqual(Array.from(v.models,m=>m.id),[auto,dynamic]);
+ assert.throws(()=>v.modelIdForToken('a-token'),/no longer verified/);
+ await v.setModel({provider:'Expert AI',modelId:auto});
+ assert.equal(v.modelIdForToken('a-token'),auto);
  assert.match(sources[paths[2]],/startCloudAgentJob\(\{[^\n]*model: requestModel/s);
  assert.match(sources[paths[2]],/streamChatCompletion\(history,[\s\S]{1,140}model: requestModel/);
  assert.match(sources[paths[2]],/modelIdForToken\(activeToken\)/);

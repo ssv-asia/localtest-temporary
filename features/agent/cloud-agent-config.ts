@@ -12,15 +12,17 @@ function isSameScope(a: Scope | undefined, b: Scope): boolean {
   return !!a && a.token === b.token && a.account === b.account && a.tier === b.tier;
 }
 
-export function useCloudAgentConfig(account: string, token: string, tier: string): GatewayAgentConfig {
+export function useCloudAgentConfig(account: string, token: string, tier: string, requireExplicitModel = false): GatewayAgentConfig {
   const scope = useMemo(() => ({ account, token, tier }), [account, token, tier]);
   const activeScope = useRef(scope);
   activeScope.current = scope;
   const latest = useRef<CatalogState | null>(null);
   const choice = useRef<Choice | null>(null);
+  const invalidChoice = useRef<Scope | null>(null);
   const pending = useRef<{ scope: Scope; controller: AbortController; promise: Promise<void> } | null>(null);
   const [snapshot, setSnapshot] = useState<CatalogState | null>(null);
   const [mode, setMode] = useState<'chat' | 'plan'>('chat');
+  const [unavailableChoice, setUnavailableChoice] = useState<Scope | null>(null);
   const [selected, setSelected] = useState<Choice | null>(null);
 
   const load = useCallback((): Promise<void> => {
@@ -41,6 +43,7 @@ export function useCloudAgentConfig(account: string, token: string, tier: string
         && (!next.catalog || existing.entitlement !== next.catalog.entitlement || !next.catalog.models.some(model => model.id === existing.id))) {
         choice.current = null;
         setSelected(null);
+        if (requireExplicitModel) { invalidChoice.current = scope; setUnavailableChoice(scope); }
       }
       latest.current = next;
       setSnapshot(next);
@@ -53,12 +56,15 @@ export function useCloudAgentConfig(account: string, token: string, tier: string
       });
     pending.current = { scope, controller, promise };
     return promise;
-  }, [scope]);
+  }, [scope, requireExplicitModel]);
 
   useEffect(() => {
     if (choice.current && !isSameScope(choice.current.scope, scope)) {
       choice.current = null;
       setSelected(null);
+    }
+    if (invalidChoice.current && !isSameScope(invalidChoice.current, scope)) {
+      invalidChoice.current = null; setUnavailableChoice(null);
     }
     void load();
     return () => {
@@ -73,13 +79,19 @@ export function useCloudAgentConfig(account: string, token: string, tier: string
     const current = latest.current;
     const picked = choice.current;
     const auth = activeScope.current;
+    if (requireExplicitModel && requestToken === auth.token && isSameScope(invalidChoice.current ?? undefined, auth)) {
+      throw new Error('Your selected model is no longer verified. Choose a model again.');
+    }
+    if (requireExplicitModel && requestToken === auth.token && picked && isSameScope(picked.scope, auth) && current?.status === 'loading') {
+      throw new Error('Checking the selected model. Your draft is still here.');
+    }
     if (!requestToken || auth.token !== requestToken || !current?.catalog || current.status !== 'ready'
       || !isSameScope(current.scope, auth) || !picked || !isSameScope(picked.scope, auth)
       || picked.entitlement !== current.catalog.entitlement || !current.catalog.models.some(model => model.id === picked.id)) {
       return RECOMMENDED_AGENT_MODEL_ID;
     }
     return picked.id;
-  }, []);
+  }, [requireExplicitModel]);
 
   const setModel = useCallback(async ({ provider, modelId }: { provider: string; modelId: string }) => {
     if (provider !== GATEWAY_AGENT_MODEL_PROVIDER || !isSameScope(scope, activeScope.current)) {
@@ -88,6 +100,7 @@ export function useCloudAgentConfig(account: string, token: string, tier: string
     if (modelId === RECOMMENDED_AGENT_MODEL_ID) {
       choice.current = null;
       setSelected(null);
+      invalidChoice.current = null; setUnavailableChoice(null);
       return;
     }
     const current = latest.current;
@@ -96,6 +109,7 @@ export function useCloudAgentConfig(account: string, token: string, tier: string
       throw new Error('This model is not available through the Expert AI Gateway.');
     }
     const next = { scope, id: modelId, entitlement: current.catalog.entitlement };
+    invalidChoice.current = null; setUnavailableChoice(null);
     choice.current = next;
     setSelected(next);
   }, [scope]);
@@ -110,5 +124,5 @@ export function useCloudAgentConfig(account: string, token: string, tier: string
   }, []);
   const retry = useCallback(() => { void load(); }, [load]);
 
-  return { source: 'gateway', state, models, isLoading: !!token && (!active || active.status === 'loading'), error: active?.status === 'error' ? catalogError : null, setModel, setThinkingLevel, setMode: updateMode, reload: load, retry, modelIdForToken };
+  return { source: 'gateway', state, models, isLoading: !!token && (!active || active.status === 'loading'), error: isSameScope(unavailableChoice ?? undefined, scope) ? 'Your selected model is no longer verified. Choose Expert AI or another available model to continue.' : active?.status === 'error' ? catalogError : null, setModel, setThinkingLevel, setMode: updateMode, reload: load, retry, modelIdForToken };
 }
