@@ -3,6 +3,8 @@ import { FlatList, Pressable, StyleSheet, Text, View, type StyleProp, type ViewS
 import { Ionicons } from '@expo/vector-icons';
 
 import { Fonts } from '@/constants/theme';
+import { projectMath } from '@/features/writing/project-math';
+import { MathEquation } from '@/features/writing/math-equation';
 
 /** Markdown palette derived from the active theme, with light-safe heading/code
  *  accents so note content remains readable in every preset. */
@@ -63,7 +65,7 @@ const H2_RE = /^##\s+(.*)$/;
 const H3_RE = /^#{3,}\s+(.*)$/;
 const QUOTE_RE = /^>\s?(.*)$/;
 const HR_RE = /^\s*([-*_])\1{2,}\s*$/;
-const FENCE_RE = /^```/;
+const FENCE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
 export type NoteLine =
   | { kind: 'h1'; text: string }
@@ -81,13 +83,14 @@ export type NoteLine =
 export function parseNote(body: string): NoteLine[] {
   const raw = body.split('\n');
   const out: NoteLine[] = [];
-  let inFence = false;
+  let fence: string | null = null;
   raw.forEach((line, i) => {
-    if (FENCE_RE.test(line)) {
-      inFence = !inFence;
-      return; // don't render the fence markers themselves
+    const marker = FENCE_RE.exec(line);
+    if (marker && (!fence || (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()))) {
+      fence = fence ? null : marker[1];
+      return;
     }
-    if (inFence) {
+    if (fence) {
       out.push({ kind: 'code', text: line });
       return;
     }
@@ -228,19 +231,19 @@ export function toggleLinePrefix(
 const INLINE_RE = /(\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|_[^_\n]+_|`[^`\n]+`)/g;
 
 /** Render inline **bold**, *italic*, `code` spans within a line. */
-function inline(text: string, palette: NotePalette, dim?: boolean) {
+function inlinePlain(text: string, palette: NotePalette, dim?: boolean, decorate: (s: string) => React.ReactNode = s => s) {
   const nodes: React.ReactNode[] = [];
   let last = 0;
   let key = 0;
   let m: RegExpExecArray | null;
   INLINE_RE.lastIndex = 0;
   while ((m = INLINE_RE.exec(text))) {
-    if (m.index > last) nodes.push(<Fragment key={key++}>{text.slice(last, m.index)}</Fragment>);
+    if (m.index > last) nodes.push(<Fragment key={key++}>{decorate(text.slice(last, m.index))}</Fragment>);
     const tok = m[0];
     if (tok.startsWith('**') || tok.startsWith('__')) {
       nodes.push(
         <Text key={key++} style={{ fontFamily: Fonts.sansSemiBold }}>
-          {tok.slice(2, -2)}
+          {decorate(tok.slice(2, -2))}
         </Text>,
       );
     } else if (tok.startsWith('`')) {
@@ -252,13 +255,13 @@ function inline(text: string, palette: NotePalette, dim?: boolean) {
     } else {
       nodes.push(
         <Text key={key++} style={{ fontStyle: 'italic' }}>
-          {tok.slice(1, -1)}
+          {decorate(tok.slice(1, -1))}
         </Text>,
       );
     }
     last = m.index + tok.length;
   }
-  if (last < text.length) nodes.push(<Fragment key={key++}>{text.slice(last)}</Fragment>);
+  if (last < text.length) nodes.push(<Fragment key={key++}>{decorate(text.slice(last))}</Fragment>);
   return nodes;
 }
 
@@ -276,9 +279,17 @@ export function NoteMarkdown({
   fontScale?: number;
   virtualizedPadding?: StyleProp<ViewStyle>;
 }) {
-  const lines = useMemo(() => parseNote(body), [body]);
+  const equations = useMemo(() => projectMath(body), [body]);
+  const lines = useMemo(() => parseNote(equations.text), [equations.text]);
   const s = fontScale;
+  const inline = (text: string, palette: NotePalette, dim?: boolean) => inlinePlain(text, palette, dim, (chunk) => chunk.split(equations.slots).map((part, i) => {
+    const math = equations.spans.get(part);
+    return math ? <MathEquation key={i} math={math} color={dim ? palette.dim : palette.text} fontSize={15.5 * s} />
+      : <Fragment key={i}>{part}</Fragment>;
+  }));
   const renderLine = (ln: NoteLine, i: number) => {
+        const display = ln.kind === 'text' && equations.spans.get(ln.text);
+        if (display && display.display) return <MathEquation key={i} math={display} color={palette.text} fontSize={16 * s} />;
         switch (ln.kind) {
           case 'blank':
             return <View key={i} style={{ height: 9 * s }} />;

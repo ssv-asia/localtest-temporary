@@ -46,6 +46,9 @@ jobs:
           corepack enable
           yarn install --immutable
 
+      - name: Verify offline editor equation rendering
+        run: node scripts/test-editor-latex.cjs
+
       - name: Generate production iOS project
         run: npx expo prebuild --platform ios --clean --no-install
 

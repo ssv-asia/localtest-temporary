@@ -174,6 +174,8 @@ import { NoteWriter, type NoteWriterAction } from '@/features/daily-notes/note-w
 import { EditorKeyboardViewport } from '@/features/writing/editor-keyboard-viewport';
 import { AccountSheetFrame } from '@/features/auth/account-sheet-frame';
 import { iosArchiveSavePresentation } from '@/features/archives/archive-save-presentation';
+import { projectMath } from '@/features/writing/project-math';
+import { MathEquation } from '@/features/writing/math-equation';
 import { DocumentEditorInput, type DocumentEditorHandle } from '@/features/archives/document-editor-input';
 import { ExtractedTasksSheet } from '@/features/daily-notes/extracted-tasks-sheet';
 import {
@@ -677,8 +679,22 @@ class MarkdownErrorBoundary extends Component<
 function DocumentMarkdownPreview({ text, textColor, isDark, viewport, padding }: {
   text: string; textColor: string; isDark: boolean; viewport?: StyleProp<ViewStyle>; padding?: StyleProp<ViewStyle>;
 }) {
-  const renderer = useMemo(() => createLowDataMarkdownRenderer(textColor), [textColor]);
-  const elements = useMarkdown(text || '_Empty file_', {
+  const equations = useMemo(() => projectMath(text || '_Empty file_', true), [text]);
+  const renderer = useMemo(() => {
+    const base = createLowDataMarkdownRenderer(textColor);
+    const image = base.image.bind(base);
+    const code = base.code.bind(base);
+    base.image = (uri, alt, style, title) => {
+      const math = equations.spans.get(uri);
+      return math ? <MathEquation key={base.getKey()} math={math} color={textColor} fontSize={13.5} /> : image(uri, alt, style, title);
+    };
+    base.code = (source, language) => {
+      const math = language === 'expert-math' && equations.spans.get(source.trim());
+      return math ? <MathEquation key={base.getKey()} math={math} color={textColor} fontSize={15} /> : code(source, language);
+    };
+    return base;
+  }, [textColor, equations]);
+  const elements = useMarkdown(equations.text, {
     renderer,
     theme: {
       colors: {
