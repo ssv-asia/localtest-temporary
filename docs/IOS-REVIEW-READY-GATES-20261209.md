@@ -120,7 +120,7 @@ attempt. Do not submit until all live, review, and device evidence below is prov
 | 3.1.2(c), subscriptions | StoreKit localized price and period, explicit renewal/cancellation wording, Restore, Apple standard EULA and Privacy Policy links; English listing EULA and dedicated Privacy Policy URL verified | Approved/available products in reviewer storefront, sandbox purchase and Restore, tap each link, check every active listing locale |
 | 5.1.1(i) and 5.1.2(i), third-party AI | First-use consent, versioned recipients, decline and withdrawal paths, fail-closed staging tests | Production reviewed provider settings, real acceptance and revocation, and a normal test account that can send in each supported mode |
 | 5.1.1(ii), protected-resource explanation | iOS system photo picker and specific photo, camera and speech purpose strings | Test picked photos and denial paths in the signed binary; ensure current privacy answers and manifest match actual transmitted data |
-| 5.1.1(v), account deletion | Visible under Sign Out, typed confirmation, recent-auth proof, scoped receipt, isolated re-signup and newsletter provenance tests | Implement and wire real cleanup, Sign in with Apple token revocation, same-email fresh signup and consent separation; record the full flow on a physical device |
+| 5.1.1(v), account deletion | Visible under Sign Out, one native confirmation, recent-auth proof, scoped receipt, isolated re-signup and newsletter provenance tests | Implement and wire real cleanup, Sign in with Apple token revocation, same-email fresh signup and consent separation; record the full flow on a physical device |
 | 2.3.6, Age Assurance metadata | Owner reported Age Assurance set to None and adult rating override | Re-open and confirm the saved questionnaire and listing metadata before submission |
 
 Additional review gates:
@@ -143,3 +143,25 @@ Additional review gates:
   without a second OTP demand or a duplicate account.
 - Report completion only after testing the reviewed binary and its live
   dependencies. Apple, not this checklist, decides approval.
+
+## Back-office deletion with a signed-out status view
+
+The iOS user confirms once, using their usual sign-in method again only if
+recent verification is needed. The app closes the local sign-in after an
+authenticated acceptance receipt, returns to a blank signed-out chat, and
+shows the server's deletion deadline. The receipt can be checked without
+signing in again. Only independently verified completion displays
+“Your Expert AI account has been deleted.” The customer does not have to
+contact support to initiate or finish the normal path.
+
+Apple permits a [reasonable back-office processing period](https://developer.apple.com/help/app-review/guideline-reference/5-1-1-account-deletion/)
+when the person is informed about timing and receives completion confirmation.
+Thirty days is the proposed app deadline, not a universal legal rule. Confirm
+the operating deadline and an escalation path before enabling the endpoint.
+
+Verify two disposable end-to-end paths: an unused account with no AI consent,
+and a real Hide My Email Apple account. Both should accept deletion with
+the verified sign-in, not a relay email OTP. Ensure the request remains
+accessible after closing and reopening the app, old sessions cannot be used,
+only data actually held is removed, and a separately opted-in newsletter
+survives. Confirm operator pickup, truthful completion, and an overdue check.
