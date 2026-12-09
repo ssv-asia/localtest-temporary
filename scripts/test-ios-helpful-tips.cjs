@@ -77,6 +77,6 @@ const { NotificationsService: svc }=evaluate('lib/notifications-service.ts',{req
   assert.equal(opted,'false');
   assert.ok(notices.has('user-task'));
   assert.match(read('app/_layout.tsx'),/AppState\.addEventListener[\s\S]*?reconcileIosLocalAlerts/);
-  assert.match(read('components/simple-chat-settings.tsx'),/Send test alert/);
+  assert.match(read('components/simple-chat-settings.tsx'),/Send local test alert/);
   console.log('PASS iOS Helpful Tips retained dates, 3h / 48h bounds, serialized rearming, explicit test and old tip migration.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

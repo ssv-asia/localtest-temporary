@@ -19,6 +19,7 @@ import { Colors, Fonts } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useThemeStore, type ThemePreset } from '@/lib/theme-store';
 import { IosCheckInSettings } from '@/features/daily-notes/ios-check-in-settings';
+import { IosAlertStatus } from '@/features/settings/ios-alert-status-card';
 import { COMPANION_ENABLED_KEY } from '@/features/mascot/companion-slot';
 import { NotificationsService } from '@/lib/notifications-service';
 import { useAppSettingsStore } from '@/features/settings/store';
@@ -423,6 +424,7 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
             {/* Notifications */}
             <View style={styles.section}>
               <Text style={[styles.sectionTitle, { color: colors.text }]}>Notifications</Text>
+              {Platform.OS === 'ios' ? <IosAlertStatus visible={visible} colors={colors} /> : null}
               <View
                 style={[styles.settingRow, { backgroundColor: colors.surfaceRaised, borderColor: colors.border, justifyContent: 'space-between' }]}
               >
@@ -460,11 +462,11 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
                     setIosTipAction(true);
                     try {
                       setIosTipTest(await NotificationsService.sendIosHelpfulTipsTest()
-                        ? 'Test alert scheduled. Check Notification Center.'
+                        ? 'Local test alert scheduled. This does not test task result delivery.'
                         : 'The test alert could not be scheduled. Check iPhone notification settings.');
                     } finally { iosTipActionRef.current = false; setIosTipAction(false); }
                   }}>
-                  <Text style={{ color: colors.accent }}>Send test alert</Text>
+                  <Text style={{ color: colors.accent }}>Send local test alert</Text>
                 </Pressable>
                 {iosTipTest ? <Text accessibilityRole="alert" style={[styles.hint, { color: colors.textSecondary }]}>{iosTipTest}</Text> : null}
               </> : null}
