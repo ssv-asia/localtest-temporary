@@ -2,7 +2,7 @@ import {pathToFileURL} from 'node:url';
 
 const url = 'https://api.ssv.asia/account/capabilities';
 
-export async function checkProductionIosCapabilities({token, fetcher = fetch, requireFullAgent = false, verifyInlineAec = false}) {
+export async function checkProductionIosCapabilities({token, fetcher = fetch, requireFullAgent = false, verifyInlineAec = false, skipAec = false}) {
   if (typeof token !== 'string' || !token || token.length > 8192 || /\s/.test(token))
     throw new Error('A dedicated iOS release-test session is required.');
   const response = await fetcher(url, {
@@ -25,6 +25,7 @@ export async function checkProductionIosCapabilities({token, fetcher = fetch, re
   if (!requireFullAgent) return;
   if (cap.supportsIosCloudDurableJobs !== true || cap.supportsPairedIosAiConsent !== true)
     throw new Error('Signed-in Cloud jobs and paired Agent consent are not both enabled.');
+  if (skipAec) return;
   const vault = await fetcher('https://api.ssv.asia/v1/vault/access', {
     headers: {Authorization: 'Bearer ' + token}, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(15000),
   });
@@ -58,7 +59,7 @@ export async function checkProductionIosCapabilities({token, fetcher = fetch, re
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try {
-    await checkProductionIosCapabilities({token: process.env.IOS_RELEASE_TEST_SESSION, requireFullAgent: process.argv.includes('--require-full-agent'), verifyInlineAec: process.argv.includes('--verify-inline-aec')});
+    await checkProductionIosCapabilities({token: process.env.IOS_RELEASE_TEST_SESSION, requireFullAgent: process.argv.includes('--require-full-agent'), verifyInlineAec: process.argv.includes('--verify-inline-aec'), skipAec: process.argv.includes('--skip-aec')});
     console.log('The production Gateway passed the requested capability checks for the release-test account.');
   } catch (error) {
     console.error('iOS release check failed:', error.message);

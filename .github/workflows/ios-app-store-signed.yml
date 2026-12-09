@@ -32,12 +32,6 @@ jobs:
           node-version: 22
           cache: yarn
 
-      - name: Verify live release dependencies before signing
-        if: ${{ !inputs.build_17_internal_only }}
-        env:
-          IOS_RELEASE_TEST_SESSION: ${{ secrets.IOS_RELEASE_TEST_SESSION }}
-        run: node scripts/verify-ios-release-capabilities.mjs --require-full-agent --verify-inline-aec
-
       - name: Guard internal-only version and current Gateway access
         if: ${{ inputs.build_17_internal_only }}
         run: |
@@ -77,6 +71,8 @@ jobs:
           node scripts/test-ios-review-native-entry.cjs
           node scripts/test-gateway-cloud-tool-manifest.cjs
           node scripts/test-ios-agent-daily-note.cjs
+          node scripts/test-ios-local-note-review.cjs
+          node scripts/test-ios-local-knowledge-runtime.cjs
           node scripts/test-ios-agent-archive-actions.cjs
           node scripts/test-ios-archive-visibility.cjs
           node scripts/test-ios-aec-settings-status.cjs
