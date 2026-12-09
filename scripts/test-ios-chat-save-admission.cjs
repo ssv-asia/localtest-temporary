@@ -1,0 +1,38 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const ts = require('typescript');
+const vm = require('node:vm');
+const exportsObj = {};
+const path = 'features/archives/chat-save-admission.ts';
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(path, 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS },
+}).outputText, { exports: exportsObj });
+const { deriveArchiveChatOwner: owner, reviewArchiveChatSave: review, canCommitReviewedArchiveChat: commit } = exportsObj;
+const alice = { kind: 'new-private-chat', accountId: 'alice' };
+const bob = { kind: 'new-private-chat', accountId: 'bob' };
+const original = owner(undefined, alice);
+assert.equal(original.accountId, 'alice');
+const aliceUpdate = {...alice, kind: 'verified-private-mutation'};
+assert.equal(owner(original, aliceUpdate), original);
+assert.equal(owner(undefined, aliceUpdate).kind, 'unverified');
+assert.equal(owner(original, alice).kind, 'unverified', 'cannot recreate an existing row');
+assert.equal(owner(original, bob).kind, 'unverified');
+assert.equal(owner(original, { kind: 'unknown' }).kind, 'unverified');
+assert.equal(owner({ kind: 'unverified' }, alice).kind, 'unverified', 'legacy cannot be adopted');
+const chat = { id: 'chat-1', revision: 'r1', owner: original, complete: true };
+const repo = { id: 'archive-1', accountId: 'alice', private: true, writable: true };
+const approved = review('alice', chat, repo);
+assert.ok(approved);
+assert.equal(commit(approved, 'alice', chat, repo), true);
+assert.equal(review('alice', chat, null), null, 'no implicit default destination');
+assert.equal(review('alice', {...chat, complete: false}, repo), null, 'no partial conversation');
+assert.equal(review('alice', {...chat, owner: {kind:'unverified'}}, repo), null);
+assert.equal(commit(approved, null, chat, repo), false);
+assert.equal(commit(approved, 'bob', chat, repo), false);
+assert.equal(commit(approved, 'alice', {...chat, id:'chat-2'}, repo), false);
+assert.equal(commit(approved, 'alice', {...chat, revision:'r2'}, repo), false);
+assert.equal(commit(approved, 'alice', chat, {...repo, id:'archive-2'}), false);
+assert.equal(commit(approved, 'alice', chat, {...repo, accountId:'bob'}), false);
+assert.equal(commit(approved, 'alice', chat, {...repo, private:false}), false);
+assert.equal(commit(approved, 'alice', chat, {...repo, writable:false}), false);
+console.log('PASS Save Chat admission: origin, mutation provenance, explicit review, and final account/chat/archive revalidation');
