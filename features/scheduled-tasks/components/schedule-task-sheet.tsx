@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Fonts } from '@/constants/theme';
+import { ScheduleTimeWheel } from './schedule-time-wheel';
 
 interface ThemeColors {
   text: string;
@@ -134,7 +135,7 @@ export function ScheduleTaskSheet({
   };
 
   const handleConfirm = async () => {
-    if (!canSchedule || !effectiveTime || submitting) return;
+    if (!canSchedule || !effectiveTime || effectiveTime.getTime() <= Date.now() || submitting) return;
     if (Platform.OS !== 'ios') {
       onSchedule(prompt.trim(), effectiveTime.getTime());
       return;
@@ -150,24 +151,6 @@ export function ScheduleTaskSheet({
     }
   };
 
-  const stepHour = (delta: number) => {
-    setHour12((h) => {
-      const next = h + delta;
-      if (next > 12) return 1;
-      if (next < 1) return 12;
-      return next;
-    });
-    setSelectedTime(null);
-  };
-  const stepMinute = (delta: number) => {
-    setMinute((m) => {
-      const next = m + delta;
-      if (next >= 60) return 0;
-      if (next < 0) return 59;
-      return next;
-    });
-    setSelectedTime(null);
-  };
 
   const inputBg = isDark ? '#1E1E1E' : '#F6F6F6';
 
@@ -266,26 +249,13 @@ export function ScheduleTaskSheet({
                     ))}
                   </ScrollView>
 
+                  <Text style={{ textAlign: 'center', color: colors.textSecondary }}>Swipe the numbers or tap the arrows.</Text>
                   <View style={styles.timeRow}>
-                    <View style={styles.stepperCol}>
-                      <Pressable onPress={() => stepHour(1)} hitSlop={10} style={styles.stepBtn}>
-                        <Ionicons name="chevron-up" size={20} color={colors.text} />
-                      </Pressable>
-                      <Text style={[styles.stepperValue, { color: colors.text }]}>{String(hour12).padStart(2, '0')}</Text>
-                      <Pressable onPress={() => stepHour(-1)} hitSlop={10} style={styles.stepBtn}>
-                        <Ionicons name="chevron-down" size={20} color={colors.text} />
-                      </Pressable>
-                    </View>
+                    <ScheduleTimeWheel label="Hour" min={1} max={12} value={hour12} color={colors.text} lineColor={colors.border}
+                      onChange={(value) => { setHour12(value); setSelectedTime(null); }} />
                     <Text style={[styles.timeColon, { color: colors.text }]}>:</Text>
-                    <View style={styles.stepperCol}>
-                      <Pressable accessibilityRole="button" accessibilityLabel="Increase minute" onPress={() => stepMinute(1)} hitSlop={10} style={styles.stepBtn}>
-                        <Ionicons name="chevron-up" size={20} color={colors.text} />
-                      </Pressable>
-                      <Text style={[styles.stepperValue, { color: colors.text }]}>{String(minute).padStart(2, '0')}</Text>
-                      <Pressable accessibilityRole="button" accessibilityLabel="Decrease minute" onPress={() => stepMinute(-1)} hitSlop={10} style={styles.stepBtn}>
-                        <Ionicons name="chevron-down" size={20} color={colors.text} />
-                      </Pressable>
-                    </View>
+                    <ScheduleTimeWheel label="Minute" min={0} max={59} value={minute} color={colors.text} lineColor={colors.border}
+                      onChange={(value) => { setMinute(value); setSelectedTime(null); }} />
                     <View style={styles.ampmCol}>
                       <Pressable
                         onPress={() => { setIsPM(false); setSelectedTime(null); }}
@@ -415,19 +385,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
-  },
-  stepperCol: {
-    alignItems: 'center',
-    gap: 2,
-  },
-  stepBtn: {
-    padding: 8,
-  },
-  stepperValue: {
-    fontFamily: Fonts.sansSemiBold,
-    fontSize: 28,
-    minWidth: 48,
-    textAlign: 'center',
   },
   timeColon: {
     fontFamily: Fonts.sansSemiBold,
