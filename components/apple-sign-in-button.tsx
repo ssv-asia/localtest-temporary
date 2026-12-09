@@ -30,7 +30,7 @@ export function AppleSignInButton({
       if (!credential.identityToken) {
         throw new Error('Apple did not return an identity token. Please try again.');
       }
-      onSuccess(await signInWithAppleIdentityToken(credential.identityToken, nonce));
+      onSuccess(await signInWithAppleIdentityToken(credential.identityToken, nonce, credential.authorizationCode));
     } catch (error) {
       const code = typeof error === 'object' && error !== null && 'code' in error
         ? String(error.code)

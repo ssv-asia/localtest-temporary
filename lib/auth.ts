@@ -787,11 +787,13 @@ export async function createAppleSignInNonce(): Promise<{ nonce: string; request
 }
 
 /** Exchange Apple's native identity token for the same Expert AI session used by OTP/Google. */
-export async function signInWithAppleIdentityToken(identityToken: string, nonce: string): Promise<Session> {
+export async function signInWithAppleIdentityToken(identityToken: string, nonce: string, authorizationCode?: string | null): Promise<Session> {
   const response = await fetchWithTimeout(`${GATEWAY_BASE_URL}/auth/apple/verify`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ identity_token: identityToken, nonce }),
+    // The one-use code belongs to the same native Apple sheet as the identity token.
+    // Send it only to our Gateway for revocable sign-in, never persist or log it.
+    body: JSON.stringify({ identity_token: identityToken, nonce, ...(authorizationCode ? { authorization_code: authorizationCode } : {}) }),
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || !data?.ok || !data?.token) {

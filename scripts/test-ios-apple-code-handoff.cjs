@@ -1,0 +1,14 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const native=fs.readFileSync('components/apple-sign-in-button.tsx','utf8');
+const lib=fs.readFileSync('lib/auth.ts','utf8');
+assert.match(native,/const credential = await AppleAuthentication\.signInAsync\([\s\S]*?signInWithAppleIdentityToken\(credential\.identityToken, nonce, credential\.authorizationCode\)/);
+const body=lib.slice(lib.indexOf('export async function signInWithAppleIdentityToken'));
+assert.match(body,/GATEWAY_BASE_URL\}\/auth\/apple\/verify/);
+const line=body.match(/body: JSON\.stringify\((.*)\),/);
+assert.ok(line);
+const wire=new Function('identityToken','nonce','authorizationCode','return '+line[1]);
+assert.deepEqual(wire('identity','nonce','one-use'),{identity_token:'identity',nonce:'nonce',authorization_code:'one-use'});
+assert.deepEqual(wire('identity','nonce',null),{identity_token:'identity',nonce:'nonce'});
+assert.equal(body.match(/authorizationCode/g).length,3,'Code must never enter persistence, on-screen errors, or logging');
+console.log('PASS Apple native authorization code: same sheet, Gateway only, no device persistence.');
