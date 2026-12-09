@@ -22,17 +22,28 @@ const KEEP_RECENT_COUNT = 12;
 
 interface CompactionState {
   summary: string;
-  /** How many of the OLDER (not-kept-recent) messages this summary covers. */
-  summarizedCount: number;
+  /** Exact already-summarized prefix; edits/branches must not reuse it. */
+  prefix: DisplayMessageLike[];
 }
 
+const MAX_CACHED_CONVERSATIONS = 12;
+const MAX_CACHE_PREFIX = 512;
+let cacheOwner: object | null = null;
+let cacheOwnerToken: string | null = null;
+let cacheVersion = 0;
 const stateByConversation = new Map<string, CompactionState>();
+
+function ownsPrefix(existing: CompactionState, older: DisplayMessageLike[]): boolean {
+  return existing.prefix.length <= older.length
+    && existing.prefix.every((m, i) => m.role === older[i].role && m.text === older[i].text);
+}
 
 /** Drop cached state for a conversation — call when it's deleted or cleared,
  *  so a reused/new conversation id (shouldn't happen, but defensively) never
  *  inherits a stale summary. */
 export function clearCompactionState(conversationId: string): void {
   stateByConversation.delete(conversationId);
+  cacheVersion++;
 }
 
 async function summarize(
@@ -47,6 +58,7 @@ async function summarize(
     : `Summarize this part of a conversation concisely, preserving names/decisions/facts/ongoing context a reply would need:\n"""\n${transcript}\n"""\n\nReply with ONLY the summary.`;
 
   let result = '';
+  let failed = false;
   await new Promise<void>((resolve) => {
     streamChatCompletion(
       [{ role: 'system', content: 'You summarize conversations concisely and factually. Output only the summary, no preamble.' }, { role: 'user', content: prompt }],
@@ -54,11 +66,11 @@ async function summarize(
       {
         onDelta: (chunk: string) => { result += chunk; },
         onDone: () => resolve(),
-        onError: () => resolve(),
+        onError: () => { failed = true; resolve(); },
       },
     );
   });
-  return result.trim();
+  return failed ? '' : result.trim();
 }
 
 /**
@@ -74,24 +86,36 @@ export async function buildHistoryForSend(
   messages: DisplayMessageLike[],
   session: { token: string },
   model: string,
+  { compact = true }: { compact?: boolean } = {},
 ): Promise<ChatMessage[]> {
   const toChatMessage = (m: DisplayMessageLike): ChatMessage => ({ role: m.role, content: m.text });
 
-  if (messages.length <= TRIGGER_MESSAGE_COUNT) {
+  // Bind cache to the exact local session object, not a persisted conversation
+  // ID that can be restored after a sign-out, token change or account switch.
+  const sessionToken = session.token;
+  if (cacheOwner !== session || cacheOwnerToken !== sessionToken) {
+    stateByConversation.clear();
+    cacheOwner = session;
+    cacheOwnerToken = sessionToken;
+    cacheVersion++;
+  }
+  const currentVersion = cacheVersion;
+  if (!compact || messages.length <= TRIGGER_MESSAGE_COUNT) {
     return [systemMessage, ...messages.map(toChatMessage)];
   }
 
   try {
     const olderMessages = messages.slice(0, messages.length - KEEP_RECENT_COUNT);
     const recentMessages = messages.slice(messages.length - KEEP_RECENT_COUNT);
-    const existing = stateByConversation.get(conversationId) ?? null;
+    const cached = stateByConversation.get(conversationId);
+    const existing = cached && ownsPrefix(cached, olderMessages) ? cached : null;
 
     let summary: string;
-    if (existing && existing.summarizedCount === olderMessages.length) {
+    if (existing && existing.prefix.length === olderMessages.length) {
       // Already covers exactly this much — nothing new to fold in.
       summary = existing.summary;
     } else {
-      const alreadyCovered = existing?.summarizedCount ?? 0;
+      const alreadyCovered = existing?.prefix.length ?? 0;
       const newOlder = olderMessages.slice(alreadyCovered);
       summary = await summarize(existing?.summary ?? null, newOlder, session, model);
       if (!summary) {
@@ -99,7 +123,13 @@ export async function buildHistoryForSend(
         // summary, and fall through to sending full history this once.
         return [systemMessage, ...messages.map(toChatMessage)];
       }
-      stateByConversation.set(conversationId, { summary, summarizedCount: olderMessages.length });
+      if (cacheOwner === session && cacheOwnerToken === sessionToken && session.token === sessionToken && cacheVersion === currentVersion && olderMessages.length <= MAX_CACHE_PREFIX) {
+        if (!stateByConversation.has(conversationId) && stateByConversation.size >= MAX_CACHED_CONVERSATIONS) {
+          const oldest = stateByConversation.keys().next().value;
+          if (oldest !== undefined) stateByConversation.delete(oldest);
+        }
+        stateByConversation.set(conversationId, { summary, prefix: olderMessages.map(m => ({ role: m.role, text: m.text })) });
+      }
     }
 
     return [
