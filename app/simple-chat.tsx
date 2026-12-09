@@ -4957,7 +4957,7 @@ export default function SimpleChatScreen() {
       }
       if (task.submissionPending) {
         void reconcileDurableJobs();
-        Alert.alert('Checking Gateway status', 'Expert AI is reconciling the saved task request. It will not submit a duplicate while acceptance is uncertain.');
+        Alert.alert('Task not confirmed', 'The saved task may already be scheduled. You can refresh its status, but don’t create it again while acceptance is unknown.');
         return;
       }
       // A local-only reminder is the explicit fallback when Gateway rejected
@@ -5112,9 +5112,9 @@ export default function SimpleChatScreen() {
           && !(error instanceof ChatJobIntentPersistenceError)
           && useScheduledTasksStore.getState().tasks.some((item) => item.id === task.id && item.submissionPending);
         if (checkingAcceptedSubmission) {
-          const checkingText = 'Checking whether the Gateway accepted this task. Do not run it again until the task status is updated.';
+          const unconfirmedText = 'This task may already be scheduled, but I couldn’t confirm it. Don’t create it again while its status is unknown.';
           setMessages((previous) => previous.map((message) => message.id === assistantId
-            ? { ...message, text: checkingText, streaming: false, queued: true, failed: false }
+            ? { ...message, text: unconfirmedText, streaming: false, queued: false, failed: false }
             : message));
           releaseConversationSend(taskConversationId);
           void reconcileDurableJobs().catch(() => {});
@@ -7533,7 +7533,7 @@ export default function SimpleChatScreen() {
               if (Platform.OS === 'ios') void reconcileDurableJobs().catch(() => {});
               Alert.alert(
                 'Scheduling status is uncertain',
-                'The Gateway did not confirm whether this task was accepted. Its task row is marked Checking status; Expert AI will reconcile the saved idempotency request. Do not create it again until that status changes.',
+                'The task may already be scheduled, but the server did not confirm it. Its saved row is marked Not confirmed. Don’t create it again while its status is unknown.',
               );
               return;
             }

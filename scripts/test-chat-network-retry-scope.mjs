@@ -51,3 +51,14 @@ test('actual Simple Chat retry entry point checks live authority before first di
  assert.equal([...chunk.matchAll(/await runDurableCompletion\(/g)].length,1);
  assert.doesNotMatch(app,/history: retryHistory/);
 });
+
+test('uncertain iOS submissions are retained without showing an active check or retry in chat',()=>{
+ for (const path of ['features/planner/planner-sheet.tsx','features/scheduled-tasks/components/scheduled-tasks-sheet.tsx']) {
+  const component=source(path);
+  assert.match(component,/task\.submissionPending \? 'Not confirmed'/);
+  assert.match(component,/!task\.submissionPending && task\.scheduledFor/);
+ }
+ const chat=source('app/simple-chat.tsx');
+ assert.match(chat,/text: unconfirmedText, streaming: false, queued: false, failed: false/);
+ assert.match(chat,/await forgetChatJobIntent\(assistantId\)/);
+});

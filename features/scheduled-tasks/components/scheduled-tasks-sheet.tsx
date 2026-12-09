@@ -63,7 +63,7 @@ function TaskRow({
 }) {
   const isDue = task.status === 'pending' && !task.submissionPending && task.scheduledFor <= Date.now();
   const badgeColor = task.submissionPending ? colors.accent : task.status === 'completed' ? '#34C759' : task.status === 'failed' || (Platform.OS === 'ios' && task.status === 'exhausted') ? '#FF3B30' : isDue ? '#FF9500' : colors.textTertiary;
-  const badgeLabel = task.submissionPending ? 'Checking status' : task.status === 'completed' ? 'Done' : Platform.OS === 'ios' && task.status === 'exhausted' ? 'Needs restart' : task.status === 'failed' ? 'Failed' : isDue ? 'Due now' : 'Scheduled';
+  const badgeLabel = task.submissionPending ? 'Not confirmed' : task.status === 'completed' ? 'Done' : Platform.OS === 'ios' && task.status === 'exhausted' ? 'Needs restart' : task.status === 'failed' ? 'Failed' : isDue ? 'Due now' : 'Scheduled';
 
   return (
     <View style={[styles.row, { borderColor: colors.border }]}>
@@ -76,7 +76,7 @@ function TaskRow({
             <Text style={[styles.badgeText, { color: badgeColor }]}>{badgeLabel}</Text>
           </View>
           <Text style={[styles.rowMeta, { color: colors.textTertiary }]}>
-            {task.submissionPending ? 'Checking Gateway acceptance…' : task.status === 'pending' ? formatWhen(task.scheduledFor) : task.lastRunAt ? `Ran ${formatWhen(task.lastRunAt)}` : ''}
+            {task.submissionPending ? 'May already be scheduled. Don’t create it again.' : task.status === 'pending' ? formatWhen(task.scheduledFor) : task.lastRunAt ? `Ran ${formatWhen(task.lastRunAt)}` : ''}
           </Text>
         </View>
         {Platform.OS === 'ios' && task.status === 'pending' && !task.submissionPending && !task.reminderId ? (
