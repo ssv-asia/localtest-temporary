@@ -36,6 +36,7 @@ import type { Voice } from 'expo-speech';
 interface SimpleChatSettingsProps {
   visible: boolean;
   onClose: () => void;
+  onDismiss?: () => void;
   onReplayOnboarding?: () => void;
   startAtCompanion?: boolean;
   onOpenGeneral?: () => void;
@@ -44,7 +45,7 @@ interface SimpleChatSettingsProps {
   onCompanionVoiceChange?: (value: boolean) => Promise<void>;
 }
 
-export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible, onClose, onReplayOnboarding, startAtCompanion = false, onOpenGeneral, companionVoiceEnabled, companionVoiceSaving, onCompanionVoiceChange }) => {
+export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible, onClose, onDismiss, onReplayOnboarding, startAtCompanion = false, onOpenGeneral, companionVoiceEnabled, companionVoiceSaving, onCompanionVoiceChange }) => {
   const isDark = useColorScheme() === 'dark';
   const defaultColors = isDark ? Colors.dark : Colors.light;
   // useWindowDimensions (not Dimensions.get, which is only read once per
@@ -127,8 +128,9 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
   // Use theme colors from store, fallback to system colors
   const colors = themeColors || defaultColors;
 
-  // Load notification setting and session on mount
+  // Load preferences only while the sheet is presented.
   useEffect(() => {
+    if (!visible) return;
     const loadSettings = async () => {
       try {
         if (Platform.OS === 'web') {
@@ -359,7 +361,7 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
     ) : null;
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} onDismiss={onDismiss}>
       <View style={styles.overlay}>
         {/* Backdrop sits BEHIND the sheet as an absolute-fill sibling. Wrapping the
             ScrollView in a Pressable (the old structure) made that Pressable the touch

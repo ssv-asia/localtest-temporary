@@ -1753,7 +1753,23 @@ export default function SimpleChatScreen() {
   const [webHistoryLoading, setWebHistoryLoading] = useState(false);
   const [webSettingsOpen, setWebSettingsOpen] = useState(false);
   const [settingsTarget, setSettingsTarget] = useState<'general' | 'companion' | null>(null);
+  const [settingsClosing, setSettingsClosing] = useState(false);
   const settingsOpen = settingsTarget !== null;
+  const replayAfterSettings = useRef(false);
+  const closeSettings = useCallback(() => {
+    // Retain the current content through UIKit's exit fade. A null target
+    // would render General Settings before the native modal has gone away.
+    if (Platform.OS === 'ios') setSettingsClosing(true);
+    else setSettingsTarget(null);
+  }, []);
+  const finishSettingsDismissal = useCallback(() => {
+    setSettingsTarget(null);
+    setSettingsClosing(false);
+    if (replayAfterSettings.current) {
+      replayAfterSettings.current = false;
+      setOnboardingOpen(true);
+    }
+  }, []);
   const [sidePanelOpen, setSidePanelOpen] = useState(false);
   // Bumped whenever a document is saved from a message action, so the panel's
   // Documents tab picks up the new entry even if it's already open.
@@ -6788,8 +6804,9 @@ export default function SimpleChatScreen() {
       <CompanionSlot surface="simple-chat"
         blocked={!taskViewFocused || !appLockChecked || isLocked || !!activeDocument || docFullView
           || historyOpen || inChatSearchOpen || webSearchOpen || scheduleNewOpen || plannerOpen || noteWriterOpen || extractOpen
-          || accountOpen || accountDeletionOpen || settingsOpen || sidePanelOpen || adminOpen || signInOpen
+          || accountOpen || accountDeletionOpen || (Platform.OS !== 'ios' && settingsOpen) || sidePanelOpen || adminOpen || signInOpen
           || onboardingOpen || assistantOpen || trialGateOpen || helpCenterOpen || showAiDisclaimer}
+        interactionBlocked={Platform.OS === 'ios' && settingsOpen}
         busy={agentPhase !== 'idle' || currentConversationDurableJobActive || currentConversationBusy}
         voiceListening={voiceListening}
         onVoiceShortcut={companionVoiceEnabled && !imageSearchActive ? () => { void composerVoiceRef.current?.toggle(); } : undefined}
@@ -9095,16 +9112,18 @@ export default function SimpleChatScreen() {
 
       {/* Settings Sheet */}
       <SimpleChatSettings
-        visible={settingsOpen}
+        visible={settingsOpen && !settingsClosing}
         startAtCompanion={settingsTarget === 'companion'}
         onOpenGeneral={() => setSettingsTarget('general')}
         companionVoiceEnabled={companionVoiceEnabled}
         companionVoiceSaving={companionVoiceSaving}
         onCompanionVoiceChange={updateCompanionVoice}
-        onClose={() => setSettingsTarget(null)}
+        onClose={closeSettings}
+        onDismiss={finishSettingsDismissal}
         onReplayOnboarding={() => {
-          setSettingsTarget(null);
-          setOnboardingOpen(true);
+          if (Platform.OS === 'ios') replayAfterSettings.current = true;
+          closeSettings();
+          if (Platform.OS !== 'ios') setOnboardingOpen(true);
         }}
       />
 

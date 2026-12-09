@@ -50,7 +50,11 @@ assert.equal(companionSlotPose(false, true), 'loading');
 assert.equal(companionSlotPose(true, true), 'loading'); // Listening wins over stale busy state.
 const slot = read(feature + 'companion-slot.tsx');
 assert.match(slot, /companionSlotPose\(busy, voiceListening\)/);
-assert.match(slot, /pointerEvents="box-none" style=\{styles.overlay\}/);
+assert.match(slot, /pointerEvents=\{interactionBlocked \? 'none' : 'box-none'\} style=\{styles.overlay\}/);
+assert.match(slot, /accessibilityElementsHidden=\{interactionBlocked\}/);
+assert.match(slot, /const canInteract = visible && !interactionBlocked/);
+assert.match(slot, /if \(!visible\) setBounds\(/);
+assert.match(slot, /if \(interactionBlocked\) return;[\s\S]*?SecureStore\.getItemAsync\(COMPANION_ENABLED_KEY\)/);
 assert.match(slot, /pointerEvents="none"/);
 assert.match(slot, /onMoveShouldSetPanResponder/);
 assert.match(slot, /SecureStore\.setItemAsync\(key, JSON\.stringify\(next\)\)/);
@@ -155,6 +159,7 @@ for (const state of ['historyVisible', 'speechSettingsVisible', 'archivesVisible
 const native = { Platform:{OS:'ios'}, Keyboard:{ dismiss:() => { keyboardDismissed++; }} };
 let keyboardDismissed = 0;
 let settingsState = null;
+let settingsClosing = false;
 let stateIndex = 0;
 let enabled = false;
 let focused = true;
@@ -162,9 +167,13 @@ let toggles = 0;
 const composerVoice = { nativeVoiceControlsRef: {current:{toggle: () => { toggles++; }}}, voiceListening:true };
 const stubs = {
   'react': {
-    useState: () => stateIndex++ === 0
-      ? [settingsState, next => { settingsState = next; }]
-      : [enabled, () => {}],
+    useState: () => {
+      switch (stateIndex++) {
+        case 0: return [settingsState, next => { settingsState = next; }];
+        case 1: return [settingsClosing, next => { settingsClosing = next; }];
+        default: return [enabled, () => {}];
+      }
+    },
     useEffect: () => {},
     createElement: (name, props, ...children) => ({ name, props, children }),
     Fragment: 'Fragment',
@@ -202,12 +211,27 @@ focused = true;
 owlClosed.props.onOpenSettings();
 assert.equal(keyboardDismissed, 1);
 const [owlHidden, owlSettings] = renderAgentOwl().children;
-assert.equal(owlHidden.props.blocked, true);
+assert.equal(owlHidden.props.blocked, false, 'owl stays mounted behind native sheet');
+assert.equal(owlHidden.props.interactionBlocked, true);
 assert.equal(owlHidden.props.onVoiceShortcut, undefined);
 assert.equal(owlSettings.props.startAtCompanion, true);
-owlSettings.props.onOpenGeneral();
-assert.equal(renderAgentOwl().children[1].props.startAtCompanion, false);
+owlSettings.props.onClose();
+const [duringClose, dismissingOwlSettings] = renderAgentOwl().children;
+assert.equal(dismissingOwlSettings.props.visible, false);
+assert.equal(dismissingOwlSettings.props.startAtCompanion, true, 'close must never swap to general settings');
+assert.equal(duringClose.props.interactionBlocked, true, 'wait for native dismissal to unlock interaction');
+assert.equal(duringClose.props.blocked, false, 'keep the owl mounted throughout the fade');
+dismissingOwlSettings.props.onDismiss();
+const [afterClose, dismissed] = renderAgentOwl().children;
+assert.equal(dismissed, null);
+assert.equal(afterClose.props.interactionBlocked, false);
+afterClose.props.onOpenSettings();
+renderAgentOwl().children[1].props.onOpenGeneral();
+assert.equal(renderAgentOwl().children[1].props.startAtCompanion, false, 'explicit navigation still opens general settings');
+assert.equal(renderAgentOwl().children[1].props.visible, true, 'navigation is within one modal');
 renderAgentOwl().children[1].props.onClose();
+assert.equal(renderAgentOwl().children[1].props.startAtCompanion, false);
+renderAgentOwl().children[1].props.onDismiss();
 assert.equal(renderAgentOwl('agent-computer').children[1], null);
 native.Platform.OS = 'android';
 assert.equal(renderAgentOwl().name, 'Owl'); // Keep Android's existing Cloud Owl.
@@ -222,9 +246,14 @@ if (!read('app/simple-chat.tsx').includes('<FloatingOwl')) {
   assert.match(simple, /companionVoiceEnabled && !imageSearchActive[\s\S]*composerVoiceRef\.current\?\.toggle/);
   assert.match(simple, /<VoiceInputButton\s+controlsRef=\{composerVoiceRef\}/);
   assert.match(simple, /onOpenSettings=\{Platform.OS === 'ios' \? \(\) => \{ Keyboard.dismiss\(\); setSettingsTarget\('companion'\);/);
-  assert.match(simple, /startAtCompanion=\{settingsTarget === 'companion'\}/);
+  assert.match(simple, /visible=\{settingsOpen && !settingsClosing\}[\s\S]*?startAtCompanion=\{settingsTarget === 'companion'\}/);
+  assert.match(simple, /onClose=\{closeSettings\}[\s\S]*?onDismiss=\{finishSettingsDismissal\}/);
+  assert.match(simple, /if \(Platform\.OS === 'ios'\) setSettingsClosing\(true\);\s*else setSettingsTarget\(null\);/);
+  assert.match(simple, /finishSettingsDismissal = useCallback\(\(\) => \{\s*setSettingsTarget\(null\);\s*setSettingsClosing\(false\);/);
+  assert.match(simple, /interactionBlocked=\{Platform\.OS === 'ios' && settingsOpen\}/);
   const settings=read('components/simple-chat-settings.tsx');
   assert.match(simple, /onOpenGeneral=\{\(\) => setSettingsTarget\('general'\)\}/);
+  assert.match(settings, /onRequestClose=\{onClose\} onDismiss=\{onDismiss\}/);
   assert.match(settings, /startAtCompanion \? 'Owl Settings' : 'Settings'/);
   assert.match(settings, /!startAtCompanion && onReplayOnboarding/);
   assert.match(settings, /startAtCompanion \? <>\s*\{companionSection\}[\s\S]*?testID="owl-open-chat-settings"[\s\S]*?onPress=\{onOpenGeneral\}[\s\S]*?<>\s*\{\/\* Theme Presets/);

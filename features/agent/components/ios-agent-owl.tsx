@@ -29,6 +29,7 @@ export function IosAgentOwl({ children, surface, blocked = false, busy, foregrou
   composerVoice: ReturnType<typeof useIosAgentOwlComposerVoice>;
 }) {
   const [settings, setSettings] = useState<'owl' | 'general' | null>(null);
+  const [settingsClosing, setSettingsClosing] = useState(false);
   const focused = useIsFocused();
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   useEffect(() => {
@@ -47,14 +48,16 @@ export function IosAgentOwl({ children, surface, blocked = false, busy, foregrou
       : <>{children}</>;
   }
   return <>
-    <CompanionSlot surface={surface} blocked={blocked || settings !== null} busy={busy}
+    <CompanionSlot surface={surface} blocked={blocked} interactionBlocked={settings !== null} busy={busy}
       foregroundColor={foregroundColor} voiceListening={focused && composerVoice.voiceListening}
       onVoiceShortcut={focused && voiceEnabled && !blocked && settings === null
         ? () => { void composerVoice.nativeVoiceControlsRef.current?.toggle(); } : undefined}
       onOpenSettings={() => { Keyboard.dismiss(); setSettings('owl'); }}>
       {children}
     </CompanionSlot>
-    {settings !== null ? <SimpleChatSettings visible startAtCompanion={settings === 'owl'}
-      onOpenGeneral={() => setSettings('general')} onClose={() => setSettings(null)} /> : null}
+    {settings !== null ? <SimpleChatSettings visible={!settingsClosing} startAtCompanion={settings === 'owl'}
+      onOpenGeneral={() => setSettings('general')}
+      onClose={() => setSettingsClosing(true)}
+      onDismiss={() => { setSettings(null); setSettingsClosing(false); }} /> : null}
   </>;
 }

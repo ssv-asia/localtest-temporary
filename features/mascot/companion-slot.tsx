@@ -30,6 +30,7 @@ const MOVE_ACTIONS = [
 type SlotProps = {
   surface: CompanionSurface; blocked: boolean; busy: boolean; foregroundColor: string;
   voiceListening?: boolean; onVoiceShortcut?: () => void; onOpenSettings?: () => void;
+  interactionBlocked?: boolean;
 };
 
 // Wrap just the measured message viewport. The header, composer, sheets, and
@@ -39,7 +40,7 @@ export function CompanionSlot({ children, ...props }: SlotProps & { children: Re
   return <View style={styles.viewport}>{children}<CompanionOverlay {...props} /></View>;
 }
 
-function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListening = false, onVoiceShortcut, onOpenSettings }: SlotProps) {
+function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListening = false, onVoiceShortcut, onOpenSettings, interactionBlocked = false }: SlotProps) {
   const focused = useIsFocused();
   const native = Platform.OS === 'ios' || Platform.OS === 'android';
   const [hidden, setHidden] = useState<boolean | null>(null);
@@ -57,13 +58,14 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
   const travel = useMemo(() => companionTravel(bounds.width, bounds.height, spriteSize), [bounds.width, bounds.height, spriteSize]);
   const keyboardBlocks = companionKeyboardBlocks(surface, keyboard, Platform.OS === 'ios');
   const visible = shouldShowCompanionSlot({ native, focused, active, blocked, keyboard: keyboardBlocks, hidden });
-  const latest = useRef({ visible, travel, anchor, positionKey });
-  latest.current = { visible, travel, anchor, positionKey };
+  const canInteract = visible && !interactionBlocked;
+  const latest = useRef({ visible: canInteract, travel, anchor, positionKey });
+  latest.current = { visible: canInteract, travel, anchor, positionKey };
   const dragStart = useRef<{ travel: CompanionAnchor; anchor: CompanionAnchor } | null>(null);
   const gestures = Platform.OS === 'ios' && (surface === 'simple-chat' || !!onOpenSettings);
-  const canPreview = gestures && visible && !busy && !voiceListening;
-  const inputGate = useRef({ visible, canPreview, busy, voiceListening, onVoiceShortcut });
-  inputGate.current = { visible, canPreview, busy, voiceListening, onVoiceShortcut };
+  const canPreview = gestures && canInteract && !busy && !voiceListening;
+  const inputGate = useRef({ visible: canInteract, canPreview, busy, voiceListening, onVoiceShortcut });
+  inputGate.current = { visible: canInteract, canPreview, busy, voiceListening, onVoiceShortcut };
   const [reaction, setReaction] = useState<{ current: CompanionReaction; at: number } | null>(null);
   const reactionIndex = useRef(0);
   const taps = useRef({ count: 0, at: 0 });
@@ -74,7 +76,7 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
     waitingForTriple.current = null;
   }, []);
   useEffect(() => resetTaps, [resetTaps]);
-  useEffect(() => { if (!visible) resetTaps(); }, [visible, resetTaps]);
+  useEffect(() => { if (!canInteract) resetTaps(); }, [canInteract, resetTaps]);
   useEffect(() => { if (!canPreview) setReaction(null); }, [canPreview]);
   useEffect(() => {
     if (!reaction) return;
@@ -119,12 +121,12 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
   }, [positionKey]);
 
   useEffect(() => {
-    if (!visible) {
+    if (!canInteract) {
       dragStart.current = null;
       setPreview(null);
-      setBounds({ width: 0, height: 0 });
     }
-  }, [visible]);
+    if (!visible) setBounds({ width: 0, height: 0 });
+  }, [canInteract, visible]);
 
   const save = useMemo(() => (next: CompanionAnchor) => {
     setAnchor(next);
@@ -174,8 +176,13 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
   }, [native]);
 
   useEffect(() => {
-    setHidden(null);
-    if (!native || !focused || !active || blocked || keyboardBlocks) return;
+    if (!native || !focused || !active || blocked || keyboardBlocks) {
+      setHidden(null);
+      return;
+    }
+    // Settings has its own native modal touch shield. Keep the existing
+    // sprite and geometry behind it; refresh prefs when dismissal completes.
+    if (interactionBlocked) return;
     let current = true;
     void SecureStore.getItemAsync(COMPANION_ENABLED_KEY).then(value => {
       if (current) setHidden(value === 'true');
@@ -189,7 +196,7 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
       }).catch(() => {});
     }
     return () => { current = false; };
-  }, [native, focused, active, blocked, keyboardBlocks]);
+  }, [native, focused, active, blocked, keyboardBlocks, interactionBlocked]);
 
   if (!visible) return null;
   const shownReaction = canPreview ? reaction : null;
@@ -197,7 +204,8 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
   const status = Platform.OS === 'ios' ? companionStatus(busy, voiceListening) : '';
   const frameKey = pose + (reduceMotion ? ':still' : ':' + (shownReaction?.at ?? 'live'));
   return (
-    <View testID="in-app-companion-slot" pointerEvents="box-none" style={styles.overlay}
+    <View testID="in-app-companion-slot" pointerEvents={interactionBlocked ? 'none' : 'box-none'} style={styles.overlay}
+      accessibilityElementsHidden={interactionBlocked} importantForAccessibility={interactionBlocked ? 'no-hide-descendants' : 'auto'}
       onLayout={({ nativeEvent: { layout } }) => {
         setBounds(current => current.width === layout.width && current.height === layout.height
           ? current : { width: layout.width, height: layout.height });
