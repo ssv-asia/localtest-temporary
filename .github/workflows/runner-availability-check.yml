@@ -1,0 +1,18 @@
+name: Runner availability check
+on:
+  push:
+    branches: [codex/ios17-runner-check-20261209]
+permissions: {}
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo Linux runner allocated
+  macos:
+    runs-on: macos-26
+    steps:
+      - run: xcodebuild -version
+  xcode27:
+    runs-on: xcode-27
+    steps:
+      - run: xcodebuild -version
