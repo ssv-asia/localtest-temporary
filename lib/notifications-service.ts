@@ -154,6 +154,20 @@ export class NotificationsService {
   }
 
   /** Only a direct test-button gesture; never prompts or changes preferences. */
+  // An explicit founder-console device check; it never registers or sends a remote push.
+  static async queueLocalDeviceAlertCheck(): Promise<boolean> {
+    if (Platform.OS === 'web' || !useAppSettingsStore.getState().pushNotifications
+      || (await Notifications.getPermissionsAsync()).status !== 'granted') return false;
+    await this.init();
+    await Notifications.scheduleNotificationAsync({
+      identifier: 'expert-ai.admin.local-device-check',
+      content: { title: 'Expert AI local test', body: 'This was scheduled on this device.', sound: 'default',
+        data: { kind: 'admin_local_device_check' } },
+      trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 20 },
+    });
+    return true;
+  }
+
   static async sendIosHelpfulTipsTest(): Promise<boolean> {
     if (Platform.OS !== 'ios' || !useAppSettingsStore.getState().pushNotifications || !(await this.hasPermission())) return false;
     try {
@@ -179,14 +193,22 @@ export class NotificationsService {
           await Promise.all(tips.map((item) => Notifications.cancelScheduledNotificationAsync(item.identifier)));
           return { ok: true, scheduled: 0 };
         }
-        let count = tips.length;
-        for (const { id, scheduledFor } of iosTipSchedule(Date.now(), scheduled)) {
-          const message = NOTIFICATION_MESSAGES[Math.floor(scheduledFor / IOS_TIP_CADENCE_MS) % NOTIFICATION_MESSAGES.length];
+        const legacy = tips.filter(item => iosTipDate(item) === null);
+        await Promise.all(legacy.map(item => Notifications.cancelScheduledNotificationAsync(item.identifier)));
+        const legacyIds = new Set(legacy.map(item => item.identifier));
+        const current = scheduled.filter(item => !legacyIds.has(item.identifier));
+        let count = tips.length - legacy.length;
+        const hasDailyReminder = current.some(item => item.content.data?.kind === 'daily_note_check_in');
+        for (const { id, scheduledFor } of iosTipSchedule(Date.now(), current)) {
+          const day = new Date(scheduledFor);
+          const slot = Math.floor(Date.UTC(day.getFullYear(), day.getMonth(), day.getDate()) / IOS_TIP_CADENCE_MS);
+          const note = !hasDailyReminder && slot % 3 === 0;
+          const message = note ? { title: 'A moment for your Daily Note', body: 'Capture one idea or plan what’s next.' } : NOTIFICATION_MESSAGES[slot % NOTIFICATION_MESSAGES.length];
           try {
             const queued = await Notifications.scheduleNotificationAsync({
               identifier: id,
               content: { title: message.title, body: message.body, sound: 'default',
-                data: { kind: 'by_the_way', scheduledFor } },
+                data: { kind: 'by_the_way', scheduledFor, destination: note ? 'daily_note' : 'chat' } },
               trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(scheduledFor) },
             });
             if (queued === id) count++;

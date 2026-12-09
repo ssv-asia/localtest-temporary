@@ -8227,6 +8227,16 @@ export default function SimpleChatScreen() {
               <Text style={{ color: colors.accent, fontFamily: Fonts.sansSemiBold, fontSize: 14 }}>Gateway logs &amp; controls</Text>
               <Ionicons name="open-outline" size={16} color={colors.accent} />
             </Pressable>
+            {Platform.OS !== 'web' ? (
+              <Pressable accessibilityRole="button" testID="admin-queue-local-device-alert"
+                onPress={() => void NotificationsService.queueLocalDeviceAlertCheck().then(ok => Alert.alert(
+                  ok ? 'Local test scheduled' : 'Notifications unavailable',
+                  ok ? 'Lock or background this device now. This checks a device alert, not remote push.' : 'Allow Expert AI notifications in system settings and try again.',
+                )).catch(() => Alert.alert('Could not schedule a local test', 'Check notification settings and try again.'))}
+                style={[styles.modelRow, { minHeight: 44, marginBottom: 10 }]}>
+                <Text style={{ color: colors.accent, fontFamily: Fonts.sansSemiBold, fontSize: 14 }}>Test a local alert in 20 seconds</Text>
+              </Pressable>
+            ) : null}
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <TextInput
                 value={adminEmail}

@@ -64,6 +64,9 @@ export function IosCheckInSettings({ visible, colors }: { visible: boolean; colo
       setBusy(false);
     }
   };
+  // Keep existing personal reminders editable; new users can opt into Helpful Tips instead.
+  if (!config?.enabled) return null;
+
   return (
     <View style={[styles.card, { borderColor: colors.border, backgroundColor: colors.surfaceRaised }]}>
       <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>Daily Note check-in</Text>

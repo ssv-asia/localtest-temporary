@@ -104,7 +104,6 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
   const [loadingNotifications, setLoadingNotifications] = useState(true);
   const [iosTipStatus, setIosTipStatus] = useState<Awaited<ReturnType<typeof NotificationsService.getIosHelpfulTipsStatus>>>(null);
   const [iosTipAction, setIosTipAction] = useState(false);
-  const [iosTipTest, setIosTipTest] = useState('');
   const iosTipActionRef = React.useRef(false);
   const [session, setSession] = useState<Session | null>(null);
   const [themeColors, setThemeColors] = useState(getColors());
@@ -257,7 +256,6 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
       iosTipActionRef.current = true;
       setIosTipAction(true);
       setPreferenceError(null);
-      setIosTipTest('');
       try {
         const result = await NotificationsService.setIosHelpfulTipsEnabled(value);
         if (result.ok) setNotificationsEnabled(value);
@@ -351,7 +349,7 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
         {onCompanionVoiceChange ? <View style={[styles.settingRow, { backgroundColor: colors.surfaceRaised, borderColor: colors.border, justifyContent: 'space-between' }]}>
           <View style={{ flex: 1 }}>
             <Text style={[styles.settingLabel, { color: colors.text }]}>Double-tap companion to dictate</Text>
-            <Text style={[styles.hint, { color: colors.textSecondary }]}>Uses the Simple Chat microphone. Review your draft before sending.</Text>
+            <Text style={[styles.hint, { color: colors.textSecondary }]}>Dictates into your draft in Simple Chat and Agent Mode. It never sends or takes action on its own.</Text>
           </View>
           <Switch accessibilityLabel="Double-tap companion to dictate" value={companionVoiceEnabled === true}
             disabled={companionShown !== true || companionVoiceEnabled == null || companionVoiceSaving}
@@ -505,21 +503,6 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
                     ? 'Next tip scheduled: ' + new Date(iosTipStatus.nextAt).toLocaleString()
                     : iosTipStatus.count ? 'Existing tips are still scheduled.' : 'No tips are currently scheduled.'}
                 </Text> : null}
-                <Pressable accessibilityRole="button" disabled={iosTipAction || iosTipStatus?.allowed !== true}
-                  style={{ minHeight: 44, justifyContent: 'center' }}
-                  onPress={async () => {
-                    if (iosTipActionRef.current) return;
-                    iosTipActionRef.current = true;
-                    setIosTipAction(true);
-                    try {
-                      setIosTipTest(await NotificationsService.sendIosHelpfulTipsTest()
-                        ? 'Local test alert scheduled. This does not test task result delivery.'
-                        : 'The test alert could not be scheduled. Check iPhone notification settings.');
-                    } finally { iosTipActionRef.current = false; setIosTipAction(false); }
-                  }}>
-                  <Text style={{ color: colors.accent }}>Send local test alert</Text>
-                </Pressable>
-                {iosTipTest ? <Text accessibilityRole="alert" style={[styles.hint, { color: colors.textSecondary }]}>{iosTipTest}</Text> : null}
               </> : null}
               {Platform.OS === 'ios' ? <IosCheckInSettings visible={visible} colors={colors} /> : null}
             </View>

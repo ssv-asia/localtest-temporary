@@ -201,7 +201,7 @@ function RootLayout() {
   useEffect(() => {
     let lastResponseKey = '';
     const route = (data: unknown) => {
-      const d = data as { kind?: string; type?: string; taskId?: string; scheduledFor?: string; conversationId?: string; jobId?: string; checkInDelivery?: number } | undefined;
+      const d = data as { kind?: string; type?: string; taskId?: string; scheduledFor?: string; conversationId?: string; jobId?: string; checkInDelivery?: number; destination?: string } | undefined;
       if (!d) return;
       if (Platform.OS === 'android') {
         if (d.kind === 'scheduled_task' && d.taskId) {
@@ -216,7 +216,7 @@ function RootLayout() {
       lastResponseKey = responseKey;
       if (d?.kind === "scheduled_task" && d.taskId) {
         router.navigate({ pathname: "/simple-chat", params: { openScheduledTasksId: d.taskId, openScheduledTasksAt: d.scheduledFor } });
-      } else if (Platform.OS === 'ios' && d.kind === DAILY_NOTE_CHECK_IN_KIND) {
+      } else if (Platform.OS === 'ios' && (d.kind === DAILY_NOTE_CHECK_IN_KIND || (d.kind === 'by_the_way' && d.destination === 'daily_note'))) {
         router.navigate({ pathname: '/simple-chat', params: { openDailyNoteCheckIn: '1' } });
       } else if ((d?.kind === 'by_the_way' || (Platform.OS === 'ios' && d.kind === 'by_the_way_test'))) {
         router.navigate('/simple-chat');
