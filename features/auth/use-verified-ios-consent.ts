@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { getActiveToken, getIosAiConsentSessionId, getSession, IosAiSessionUpgradeError, isIosAiScopedToken, rotateIosAiSession } from '@/lib/auth';
 import { GATEWAY_BASE_URL } from '@/lib/gateway-client';
@@ -14,6 +14,22 @@ const offlineNotice = 'You’re offline. Cloud AI is paused. Local notes and dra
 const pendingNotice = 'Choice saved on this device. It will take effect after the gateway confirms the same notice. Nothing was sent.';
 
 const gateway = createStagedIosReviewClient(GATEWAY_BASE_URL, (url, options) => fetch(url, options));
+
+export type IosAiPermission = 'accepted' | 'review' | 'unavailable';
+
+// No modal and no mutation. A valid-looking bearer or the offline cache
+// can never approve AI; only the current Gateway receipt can.
+export async function readCurrentIosAiPermission(token: string, signal: AbortSignal, paired = false, cloudCheckIn = false): Promise<IosAiPermission> {
+  try {
+    if (signal.aborted || !token || getActiveToken(await getSession()) !== token) return 'unavailable';
+    if (!isIosAiScopedToken(token)) return 'review';
+    const receipt = await gateway.readConsent(token, signal, paired, cloudCheckIn);
+    if (signal.aborted || getActiveToken(await getSession()) !== token) return 'unavailable';
+    return receipt.accepted ? 'accepted' : 'review';
+  } catch {
+    return 'unavailable';
+  }
+}
 
 // Check actual Agent dispatches, including retry/continue, without sending
 // prompts or attachments to the consent endpoints. Paired destinations must
@@ -30,9 +46,10 @@ export async function requireVerifiedIosAgentConsent(paired = false, cloudCheckI
   const timer = setTimeout(() => op.abort(), 9000);
   try {
     const token = getActiveToken(await getSession());
-    if (!isIosAiScopedToken(token) || !(await gateway.readConsent(token, op.signal, paired, cloudCheckIn)).accepted ||
-      getActiveToken(await getSession()) !== token) throw new IosAgentConsentRequired(paired);
-  } catch { throw new IosAgentConsentRequired(paired); }
+    const result = await readCurrentIosAiPermission(token, op.signal, paired, cloudCheckIn);
+    if (result === 'review' || (paired && result !== 'accepted')) throw new IosAgentConsentRequired(paired);
+    if (result !== 'accepted') throw new Error('Could not verify AI data sharing. Your draft is still here. Try again when connected.');
+  }
   finally { clearTimeout(timer); }
 }
 type ViewState = { token: string; receipt: ProposedConsentReceipt | null; busy: boolean; error: string | null;
@@ -54,23 +71,60 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
   const [state, setState] = useState<ViewState | null>(null);
   const [cloudCheckIn, setCloudCheckIn] = useState(false);
   const [ack, setAck] = useState<{ token: string; accepted: boolean } | null>(null);
+  const liveAck = useRef(ack);
+  const recordAck = useCallback((next: NonNullable<typeof ack>) => {
+    liveAck.current = next;
+    setAck(next);
+  }, []);
+  const quiet = useRef<{ token: string; op: AbortController; result: Promise<IosAiPermission> } | null>(null);
   const operation = useRef<AbortController | null>(null);
   const currentToken = useRef(token);
   currentToken.current = token;
   const cancel = useCallback(() => { operation.current?.abort(); operation.current = null; }, []);
+  const cancelQuiet = useCallback(() => { quiet.current?.op.abort(); quiet.current = null; }, []);
+  const hasVerifiedConsent = useCallback(() => Boolean(token && currentToken.current === token &&
+    isIosAiScopedToken(token) && liveAck.current?.token === token && liveAck.current.accepted), [token]);
+  const verifySilently = useCallback((): Promise<IosAiPermission> => {
+    if (Platform.OS !== 'ios' || !token || token !== currentToken.current || operation.current) return Promise.resolve('unavailable');
+    if (!isIosAiScopedToken(token)) return Promise.resolve('review');
+    if (quiet.current?.token === token) return quiet.current.result;
+    cancelQuiet();
+    const op = new AbortController();
+    const timer = setTimeout(() => op.abort(), 9000);
+    const result = readCurrentIosAiPermission(token, op.signal).then(permission => {
+      if (quiet.current?.op !== op || currentToken.current !== token || operation.current) return 'unavailable' as const;
+      recordAck({ token, accepted: permission === 'accepted' });
+      return permission;
+    }).finally(() => {
+      clearTimeout(timer);
+      if (quiet.current?.op === op) quiet.current = null;
+    });
+    quiet.current = { token, op, result };
+    return result;
+  }, [token, cancelQuiet, recordAck]);
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || visible || !token || !isIosAiScopedToken(token)) return cancelQuiet;
+    void verifySilently();
+    const subscription = AppState.addEventListener('change', next => {
+      if (next === 'active') void verifySilently();
+    });
+    return () => { subscription.remove(); cancelQuiet(); };
+  }, [token, visible, verifySilently, cancelQuiet]);
   const reset = useCallback(() => {
     cancel();
-    if (token) setAck({ token, accepted: false });
+    cancelQuiet();
+    if (token) recordAck({ token, accepted: false });
     setState(null);
-  }, [cancel, token]);
+  }, [cancel, cancelQuiet, token, recordAck]);
   const apply = useCallback((op: AbortController, accountToken: string, receipt: ProposedConsentReceipt, information?: string) => {
     if (operation.current !== op || currentToken.current !== accountToken) return;
     setState({ token: accountToken, receipt, busy: false, error: null, information });
-    setAck({ token: accountToken, accepted: receipt.accepted });
-  }, []);
+    recordAck({ token: accountToken, accepted: receipt.accepted });
+  }, [recordAck]);
   const load = useCallback(async () => {
     if (Platform.OS !== 'ios' || !token) return;
     cancel();
+    cancelQuiet();
     const op = new AbortController();
     operation.current = op;
     setState({token, receipt: null, busy: true, error: null});
@@ -88,7 +142,7 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
             pending: cached?.pending ?? false, recovery: 'retry',
             information: cached?.pending ? pendingNotice : cached
               ? offlineNotice : 'Connect to review who receives AI data. Local notes and drafts are still available.' });
-          setAck({ token, accepted: false });
+          recordAck({ token, accepted: false });
         }
         return;
       }
@@ -117,10 +171,10 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
     catch (error) {
       if (operation.current === op && currentToken.current === token) {
         setState({token, receipt: null, busy: false, ...describeIosConsentFailure(error)});
-        setAck({token, accepted: false});
+        recordAck({token, accepted: false});
       }
     } finally { clearTimeout(timer); if (operation.current === op) operation.current = null; }
-  }, [token, apply, cancel]);
+  }, [token, apply, cancel, cancelQuiet, recordAck]);
   useEffect(() => {
     if (Platform.OS !== 'ios' || !visible) return cancel;
     void load();
@@ -141,7 +195,8 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
     const op = new AbortController();
     operation.current = op;
     // If a consent change cannot be verified, don't trust the old receipt.
-    setAck({ token, accepted: false });
+    cancelQuiet();
+    recordAck({ token, accepted: false });
     setState({ ...state, token, receipt, busy: true, error: null });
     const timer = setTimeout(() => op.abort(), 12000);
     try {
@@ -174,7 +229,7 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
         setState({token, receipt: null, busy: false, ...describeIosConsentFailure(error)});
       }
     } finally { clearTimeout(timer); if (operation.current === op) operation.current = null; }
-  }, [state, token, apply, close, cloudCheckIn]);
+  }, [state, token, apply, close, cloudCheckIn, cancelQuiet, recordAck]);
   const toggleCloudCheckIn = useCallback(async (enabled: boolean) => {
     if (Platform.OS !== 'ios' || !token || state?.token !== token || !state.receipt?.cloudArchiveCheckIn || operation.current) return;
     if (!state.receipt.accepted) { setCloudCheckIn(enabled); return; }
@@ -189,5 +244,5 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
   }, [state, token]);
 
   return { accepted: Boolean(token && isIosAiScopedToken(token) && ack?.token === token && ack.accepted),
-    state: token && state?.token === token ? state : null, load, decide, reset, cloudCheckIn, toggleCloudCheckIn };
+    state: token && state?.token === token ? state : null, hasVerifiedConsent, verifySilently, load, decide, reset, cloudCheckIn, toggleCloudCheckIn };
 }

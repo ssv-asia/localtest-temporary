@@ -34,6 +34,6 @@ assert.doesNotMatch(tour,/createManagedArchive|fetch\(|sendText|runScheduledTask
 assert.match(chat,/onTrial=\{\(\) => \{ void dismissOnboarding\(\); setTrialGateOpen\(true\); \}\}/);
 assert.match(chat,/onDraft=\{\(prompt\) => \{ void dismissOnboarding\(\); setInput\(prompt\); \}\}/);
 const send = chat.slice(chat.indexOf('const sendText = useCallback'), chat.indexOf('const handleSend = useCallback'));
-assert.match(send, /if \(Platform\.OS === 'ios' && !aiDisclosureAccepted\)/);
-assert.ok(send.indexOf('!aiDisclosureAccepted') < send.indexOf("setInput('')"), 'AI consent must precede draft clearing');
+assert.match(send, /if \(Platform\.OS === 'ios' && !hasVerifiedConsent\(\)\)/);
+assert.ok(send.indexOf('await ensureIosConsentForAction()') < send.indexOf("setInput('')"), 'AI consent must precede draft clearing');
 console.log('PASS iOS task deep links and onboarding: exact due display, no implicit execution, bounded locked handoff, passive tour, intact AI send gate.');

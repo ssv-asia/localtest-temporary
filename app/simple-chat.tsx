@@ -1893,6 +1893,17 @@ export default function SimpleChatScreen() {
   const closeAiDisclosure = useCallback(() => setShowAiDisclaimer(false), []);
   const verifiedIosConsent = useVerifiedIosConsent(token || undefined, showAiDisclaimer, closeAiDisclosure);
   const aiDisclosureAccepted = verifiedIosConsent.accepted;
+  const { hasVerifiedConsent, verifySilently } = verifiedIosConsent;
+  const ensureIosConsentForAction = useCallback(async () => {
+    if (Platform.OS !== 'ios' || hasVerifiedConsent()) return true;
+    if (!token) { setSignInOpen(true); return false; }
+    const permission = await verifySilently();
+    if (getActiveToken(await getSession()) !== token) return false;
+    if (permission === 'accepted') return true;
+    if (permission === 'review') setShowAiDisclaimer(true);
+    else setError({ message: 'Could not verify AI data sharing. Your draft is still here. Try again when connected.', notCharged: true });
+    return false;
+  }, [token, hasVerifiedConsent, verifySilently]);
   useEffect(() => subscribeIosAiSessionRotation((previousToken, next) => {
     setSession(current => current?.token === previousToken ? next : current);
   }), []);
@@ -3092,8 +3103,7 @@ export default function SimpleChatScreen() {
    *  stale inside this same async closure right after streaming ends. */
   const runCompletion = useCallback(
     async (history: ChatMessage[], assistantId: string, generation = nextTurnGeneration(assistantId), targetConversationId = conversationId): Promise<{ success: boolean; text: string }> => {
-      if (Platform.OS === 'ios' && !aiDisclosureAccepted) {
-        setShowAiDisclaimer(true);
+      if (Platform.OS === 'ios' && !hasVerifiedConsent()) {
         pendingTurnsRef.current.delete(assistantId);
         releaseConversationSend(targetConversationId);
         setMessages((previous) => previous.map((message) => message.id === assistantId
@@ -3811,7 +3821,7 @@ export default function SimpleChatScreen() {
       requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
       return { success, text: fullText };
     },
-    [token, modelId, conversationId, flushPending, persistStreamFinal, nextTurnGeneration, releaseConversationSend, reconcileDurableJobs, aiDisclosureAccepted],
+    [token, modelId, conversationId, flushPending, persistStreamFinal, nextTurnGeneration, releaseConversationSend, reconcileDurableJobs, hasVerifiedConsent],
   );
 
   // Core send path, takes an explicit string so it can be driven by the composer,
@@ -3913,8 +3923,7 @@ export default function SimpleChatScreen() {
     targetConversationId = conversationId,
     scheduledTaskId?: string,
   ): Promise<{ success: boolean; text: string }> => {
-    if (Platform.OS === 'ios' && !aiDisclosureAccepted) {
-      setShowAiDisclaimer(true);
+    if (Platform.OS === 'ios' && !hasVerifiedConsent()) {
       pendingTurnsRef.current.delete(assistantId);
       releaseConversationSend(targetConversationId);
       setMessages((previous) => previous.map((message) => message.id === assistantId
@@ -4231,7 +4240,7 @@ export default function SimpleChatScreen() {
         : message));
     }
     return { success: false, text: latest.text || '' };
-  }, [session, modelId, conversationId, nextTurnGeneration, releaseConversationSend, markScheduledTaskRunSafely, reconcileDurableJobs, aiDisclosureAccepted]);
+  }, [session, modelId, conversationId, nextTurnGeneration, releaseConversationSend, markScheduledTaskRunSafely, reconcileDurableJobs, hasVerifiedConsent]);
 
   const pdfShareBusy = useRef(false);
   // The legacy saved-history store is device-scoped. A restored message
@@ -4288,6 +4297,9 @@ export default function SimpleChatScreen() {
     return true;
   }, [conversationId]);
 
+  const liveIosDraft = useRef({ input, pendingImage, editingMessageId, conversationId });
+  liveIosDraft.current = { input, pendingImage, editingMessageId, conversationId };
+
   const sendText = useCallback(async (raw: string, preserveComposer = false) => {
     flushArchiveEditor();
     const text = raw.trim();
@@ -4302,9 +4314,14 @@ export default function SimpleChatScreen() {
       return;
     }
     if (!editingMessageId && !imageToSend && isChatPdfRequest(text) && await maybeShareChatPdf(text)) return;
-    if (Platform.OS === 'ios' && !aiDisclosureAccepted) {
-      setShowAiDisclaimer(true);
-      return;
+    if (Platform.OS === 'ios' && !hasVerifiedConsent()) {
+      const draft = liveIosDraft.current;
+      if (!(await ensureIosConsentForAction())) return;
+      const latest = liveIosDraft.current;
+      // Never submit a replaced draft or a second tap while consent hydrated.
+      if (latest.conversationId !== conversationId || latest.input !== draft.input ||
+          latest.pendingImage !== draft.pendingImage || latest.editingMessageId !== draft.editingMessageId ||
+          sendingConversationRef.current === conversationId) return;
     }
 
     const currentMessages = messagesRef.current;
@@ -4416,7 +4433,7 @@ export default function SimpleChatScreen() {
       }
     }
     await runCompletion(history, assistantId, turnGeneration);
-  }, [maybeShareChatPdf, runCompletion, runDurableCompletion, session, conversationId, modelId, maybeUpdateMemoryFromMessage, editingMessageId, pendingImage, releaseConversationSend, nextTurnGeneration, aiDisclosureAccepted, flushArchiveEditor]);
+  }, [maybeShareChatPdf, runCompletion, runDurableCompletion, session, conversationId, modelId, maybeUpdateMemoryFromMessage, editingMessageId, pendingImage, releaseConversationSend, nextTurnGeneration, hasVerifiedConsent, ensureIosConsentForAction, flushArchiveEditor]);
 
   const handleSend = useCallback(() => {
     sendText(input);
@@ -4429,10 +4446,9 @@ export default function SimpleChatScreen() {
   // Re-run a held send from its exact stored history. Called by the backoff timer,
   // the "Retry now" button, and on app-foreground.
   const flushQueuedSend = useCallback(async (assistantId?: string, userInitiated = false) => {
-    if (Platform.OS === 'ios' && !aiDisclosureAccepted) {
-      // Explicit Retry Now can show consent; passive foreground recovery cannot.
-      if (userInitiated) setShowAiDisclaimer(true);
-      return;
+    if (Platform.OS === 'ios' && !hasVerifiedConsent()) {
+      // Explicit Retry Now can ask; passive foreground recovery never opens a sheet.
+      if (!userInitiated || !(await ensureIosConsentForAction())) return;
     }
     const allowed = (queued: QueuedSend) => {
       const live = retryLiveScope.current;
@@ -4509,7 +4525,7 @@ export default function SimpleChatScreen() {
         });
       }
     }
-  }, [runCompletion, runDurableCompletion, reconcileDurableJobs, nextTurnGeneration, releaseConversationSend, markScheduledTaskRunSafely, aiDisclosureAccepted]);
+  }, [runCompletion, runDurableCompletion, reconcileDurableJobs, nextTurnGeneration, releaseConversationSend, markScheduledTaskRunSafely, hasVerifiedConsent, ensureIosConsentForAction]);
 
   useEffect(() => {
     flushQueuedSendRef.current = flushQueuedSend;
@@ -4884,9 +4900,8 @@ export default function SimpleChatScreen() {
     prompt: string,
     scheduledFor: number,
   ) => {
-    if (Platform.OS === 'ios' && !aiDisclosureAccepted) {
-      setShowAiDisclaimer(true);
-      throw new Error('Agree to the AI data disclosure before scheduling or restarting this task.');
+    if (Platform.OS === 'ios' && !(await ensureIosConsentForAction())) {
+      throw new Error('Verify AI data sharing before scheduling or restarting this task.');
     }
     const token = session ? getActiveToken(session) : null;
     if (!token || !task.conversationId || !task.jobId) {
@@ -4987,7 +5002,7 @@ export default function SimpleChatScreen() {
       jobId: durable.jobId,
       previousAssistantMessageId: originalAssistantMessageId,
     };
-  }, [session, aiDisclosureAccepted, reconcileDurableJobs]);
+  }, [session, ensureIosConsentForAction, reconcileDurableJobs]);
 
   // Surface the daily-notes streak badge on load without opening the sheet.
   useEffect(() => {
@@ -5025,11 +5040,9 @@ export default function SimpleChatScreen() {
         && !task.jobId
         && !task.conversationId
         && !task.assistantMessageId;
-      if (Platform.OS === 'ios' && !aiDisclosureAccepted
-        && (task.status === 'failed' || task.status === 'completed' || task.status === 'exhausted')) {
-        setShowAiDisclaimer(true);
-        return;
-      }
+      if (Platform.OS === 'ios' &&
+        (task.status === 'failed' || task.status === 'completed' || task.status === 'exhausted') &&
+        !(await ensureIosConsentForAction())) return;
       // Remotely scheduled jobs are already running (or waiting) on the
       // gateway. A local reminder must never create a duplicate generation.
       if (task.jobId) {
@@ -5114,10 +5127,7 @@ export default function SimpleChatScreen() {
         }
         return;
       }
-      if (Platform.OS === 'ios' && !aiDisclosureAccepted) {
-        setShowAiDisclaimer(true);
-        return;
-      }
+      if (Platform.OS === 'ios' && !(await ensureIosConsentForAction())) return;
       if (!session) {
         setSignInOpen(true);
         return;
@@ -5202,7 +5212,7 @@ export default function SimpleChatScreen() {
         if (result.success) void NotificationsService.notifyTaskCompleted(task.prompt, task.id, taskConversationId);
         else void NotificationsService.notifyTaskFailed(task.prompt, result.text || undefined, task.id, taskConversationId);
     },
-    [session, runCompletion, runDurableCompletion, markScheduledTaskRunSafely, markScheduledTaskPending, reconcileDurableJobs, nextTurnGeneration, replaceRemoteScheduledRun, aiDisclosureAccepted, modelId, releaseConversationSend],
+    [session, runCompletion, runDurableCompletion, markScheduledTaskRunSafely, markScheduledTaskPending, reconcileDurableJobs, nextTurnGeneration, replaceRemoteScheduledRun, ensureIosConsentForAction, modelId, releaseConversationSend],
   );
 
   // Older explicit Run Now deep links: ?runTaskId=… → run it once.
@@ -5214,10 +5224,6 @@ export default function SimpleChatScreen() {
     if (!scheduledTasksLoaded || !session || sendingConversationRef.current) return;
     const task = useScheduledTasksStore.getState().tasks.find((t) => t.id === runTaskId);
     const opensExistingRemoteTask = !!task?.jobId && task.status === 'pending';
-    if (Platform.OS === 'ios' && !aiDisclosureAccepted && !opensExistingRemoteTask) {
-      setShowAiDisclaimer(true);
-      return;
-    }
     handledRunTaskRef.current = taskRunKey;
     router.setParams({ runTaskId: undefined, runTaskAt: undefined });
     if (Platform.OS === 'ios' && task && runTaskAt && Number(runTaskAt) !== task.scheduledFor) {
@@ -5226,9 +5232,12 @@ export default function SimpleChatScreen() {
       return;
     }
     if (task && (task.status === 'pending' || task.status === 'failed')) {
-      runScheduledTask(task);
+      // Passive deep links neither request permission nor retry after future consent.
+      if (Platform.OS === 'ios' && !opensExistingRemoteTask && !hasVerifiedConsent()) {
+        void verifySilently().then(permission => { if (permission === 'accepted') void runScheduledTask(task); });
+      } else void runScheduledTask(task);
     }
-  }, [runTaskId, runTaskAt, scheduledTasksLoaded, session, sending, runScheduledTask, router, aiDisclosureAccepted]);
+  }, [runTaskId, runTaskAt, scheduledTasksLoaded, session, sending, runScheduledTask, router, hasVerifiedConsent, verifySilently]);
 
   // --- Daily Notes ---------------------------------------------------------
 
@@ -5502,10 +5511,7 @@ export default function SimpleChatScreen() {
    *  every Daily-Notes AI action (insights / digest / end-of-day). */
   const seedNoteChat = useCallback(
     async (systemExtra: string, firstUserText: string) => {
-      if (Platform.OS === 'ios' && !aiDisclosureAccepted) {
-        setShowAiDisclaimer(true);
-        return;
-      }
+      if (Platform.OS === 'ios' && !(await ensureIosConsentForAction())) return;
       if (!session) {
         setSignInOpen(true);
         return;
@@ -5539,7 +5545,7 @@ export default function SimpleChatScreen() {
       setMessages([userMsg, { id: assistantId, role: 'assistant', text: '', streaming: true }]);
       await runCompletion(history, assistantId, generation, targetConversationId);
     },
-    [session, runCompletion, nextTurnGeneration, aiDisclosureAccepted],
+    [session, runCompletion, nextTurnGeneration, ensureIosConsentForAction],
   );
 
   const NOTE_COACH_DIRECTIVE =
@@ -5671,10 +5677,7 @@ export default function SimpleChatScreen() {
    *  same conversation up to (and including) the last user message. Only
    *  meaningful on the very last message, which is what the UI restricts it to. */
   const regenerateWith = useCallback(async (steer?: string) => {
-    if (Platform.OS === 'ios' && !aiDisclosureAccepted) {
-      setShowAiDisclaimer(true);
-      return;
-    }
+    if (Platform.OS === 'ios' && !(await ensureIosConsentForAction())) return;
     if (sendingConversationRef.current === conversationId || messages.length === 0) return;
     if (!session) { setSignInOpen(true); return; }
     const lastIdx = messages.length - 1;
@@ -5709,7 +5712,7 @@ export default function SimpleChatScreen() {
       }
     }
     await runCompletion(history, assistantId, generation, conversationId);
-  }, [conversationId, messages, runCompletion, runDurableCompletion, session, nextTurnGeneration, aiDisclosureAccepted]);
+  }, [conversationId, messages, runCompletion, runDurableCompletion, session, nextTurnGeneration, ensureIosConsentForAction]);
 
   const handleRegenerate = useCallback(() => regenerateWith(), [regenerateWith]);
 
@@ -7589,12 +7592,16 @@ export default function SimpleChatScreen() {
         onClose={handleScheduleSheetClose}
         onDismiss={handleScheduleSheetDismiss}
         onSchedule={async (prompt, scheduledFor) => {
-          if (Platform.OS === 'ios' && !aiDisclosureAccepted && getActiveToken(session)) {
-            setScheduleInitialPrompt(prompt);
-            setScheduleInitialTime(scheduledFor);
-            consentAfterScheduleRef.current = true;
-            setScheduleNewOpen(false);
-            return;
+          if (Platform.OS === 'ios' && !hasVerifiedConsent() && getActiveToken(session)) {
+            const permission = await verifySilently();
+            if (permission === 'review') {
+              setScheduleInitialPrompt(prompt);
+              setScheduleInitialTime(scheduledFor);
+              consentAfterScheduleRef.current = true;
+              setScheduleNewOpen(false);
+              return;
+            }
+            if (permission !== 'accepted') throw new Error('Could not verify AI data sharing. Your scheduled draft is still here.');
           }
           const token = session ? getActiveToken(session) : null;
           if (!token) {

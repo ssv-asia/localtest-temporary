@@ -10,7 +10,7 @@ const modal = read('features/auth/ios-ai-consent-modal.tsx');
 const deletion = read('features/auth/ios-account-deletion-form.tsx');
 const hook = read('features/auth/use-verified-ios-consent.ts');
 const send = chat.slice(chat.indexOf('const sendText ='),chat.indexOf('const handleSend ='));
-assert.match(send, /if \(!session\)[\s\S]*?if \(Platform.OS === 'ios' && !aiDisclosureAccepted\) \{\n      setShowAiDisclaimer\(true\);\n      return;\n    \}[\s\S]*?setInput\(''\)/);
+assert.match(send, /if \(!session\)[\s\S]*?if \(Platform.OS === 'ios' && !hasVerifiedConsent\(\)\) \{[\s\S]*?if \(!\(await ensureIosConsentForAction\(\)\)\) return;[\s\S]*?setInput\(''\)/);
 assert.match(chat,/if \(Platform.OS === 'ios'\) return;[\s\S]*?const checkDisclaimerSeen/);
 assert.match(chat,/const aiDisclosureAccepted = verifiedIosConsent\.accepted/);
 assert.match(chat,/onWithdraw=\{\(\) => \{ void verifiedIosConsent\.decide\('withdraw'\)/);

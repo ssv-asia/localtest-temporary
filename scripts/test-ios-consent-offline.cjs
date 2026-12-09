@@ -86,7 +86,7 @@ const buttons = props => elements(modal.IosAiConsentModal({visible:true, isDark:
   assert.deepEqual(buttons({ offline:true, pending:true, receipt:notice }), ['Cancel saved choice', 'Not now']);
   assert.deepEqual(buttons({ offline:true, receipt:null, information:'Connect to review' }), ['Not now']);
   const hook = read('features/auth/use-verified-ios-consent.ts');
-  assert.match(hook, /if \(network && disconnected\(network\)\)[\s\S]*?setAck\(\{ token, accepted: false \}\);[\s\S]*?return;/);
+  assert.match(hook, /if \(network && disconnected\(network\)\)[\s\S]*?recordAck\(\{ token, accepted: false \}\);[\s\S]*?return;/);
   assert.match(hook, /const result = sid \? await reconcileOfflineIosConsent\(sid, verified/);
   assert.match(hook, /if \(Platform\.OS !== 'ios' \|\| !visible\) return cancel/);
   assert.match(hook, /if \(state\?\.offline\)[\s\S]*?queueOfflineIosConsent[\s\S]*?return;[\s\S]*?gateway.decideConsent/);

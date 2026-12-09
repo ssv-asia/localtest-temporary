@@ -21,6 +21,8 @@ assert.match(cloud,/<IosAiConsentModal[\s\S]+visible=\{agentConsentVisible && !!
 assert.match(cloud,/notificationJobId && !conversation\.messages\.some\(message => message\.jobId === notificationJobId\)/);
 assert.match(layout,/cloud_response_ready[\s\S]+notificationConversationId: d\.conversationId, notificationJobId: d\.jobId/);
 assert.match(index,/await onSend\?\.\(savedText, savedAttachments,[\s\S]+setText\(savedText\)/);
-assert.match(consent,/!isIosAiScopedToken\(token\) \|\| !\(await gateway\.readConsent\(token, op\.signal, paired, cloudCheckIn\)\)\.accepted/);
+assert.match(consent,/if \(!isIosAiScopedToken\(token\)\) return 'review';[\s\S]+gateway\.readConsent\(token, signal, paired, cloudCheckIn\)/);
+assert.match(consent,/return receipt\.accepted \? 'accepted' : 'review';/);
+assert.match(consent,/readCurrentIosAiPermission\(token, op\.signal, paired, cloudCheckIn\)/);
 assert.doesNotMatch(cloud,/console\.(log|debug|info)\(/);
 console.log('PASS iOS Cloud: verified entry check-ins, verified scope, guarded retry/sending, exact model forwarding, truthful account-local notification targets and no debug logging.');
