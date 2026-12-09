@@ -85,7 +85,65 @@ function fixture() {
   assert.equal(writes,0);
   const src=read('app/simple-chat.tsx');
   const send=src.slice(src.indexOf('const sendText ='),src.indexOf('const handleSend ='));
-  assert.ok(send.indexOf('await ensureIosConsentForAction()') < send.indexOf("setInput('')"));
+  // Local-only review commands are allowed to consume their own command
+  // text without Cloud permission. They all return before the normal pipeline.
+  const boundary=send.indexOf('flushArchiveEditor();');
+  assert.ok(boundary>0);
+  const local=send.slice(0,boundary);
+  const cloud=send.slice(boundary);
+  assert.match(local,/isConnectionsCommand\(raw\)[\s\S]*?setConnectionScope\([^\n]+\);\s*return;/);
+  assert.match(local,/isLocalKnowledgeCommand\(raw\)[\s\S]*?setLocalKnowledge\([^\n]+\);[\s\S]*?return;/);
+  assert.match(local,/if \(noteReview\) \{[\s\S]*?setLocalNoteReview\([^\n]+\);[\s\S]*?return;/);
+  assert.doesNotMatch(local, /run(?:Durable)?Completion\(|nextTurnGeneration\(/);
+  const guard=cloud.indexOf('await ensureIosConsentForAction()');
+  assert.ok(guard>=0);
+  for (const risk of ["setInput('')", "setDraft(conversationId, '')", 'nextTurnGeneration(assistantId)', 'runCompletion(history']) {
+    assert.ok(cloud.indexOf(risk)>guard, risk+' cannot precede Cloud consent');
+  }
+
+  // Execute the real sendText prefix with injected side effects up to the
+  // normal dispatch boundary, not a separate reimplementation of its policy.
+  const start=send.indexOf('async (raw: string, preserveComposer = false) => {');
+  const end=send.indexOf('const currentMessages = messagesRef.current;');
+  assert.ok(start>=0 && end>start);
+  const prefix=ts.transpileModule('var executeSend = '+send.slice(start,end)+"return 'dispatch-ready'; };", {
+    compilerOptions:{module:ts.ModuleKind.None,target:ts.ScriptTarget.ES2022},
+  }).outputText;
+  function sendFixture({permission=false, verified=false, replaceDraft=false, input='test cloud prompt'}={}) {
+    const actions=[];
+    const liveIosDraft={current:{input,conversationId:'chat-a',pendingImage:null,editingMessageId:null}};
+    const ctx={
+      Platform:{OS:'ios'},getActiveToken:()=>session.token,session,
+      taskViewFocused:true,pdfShareLocked:{current:false},onboardingOpen:false,isIncognito:false,AppState:{currentState:'active'},
+      pendingImage:null,editingMessageId:null,conversationId:'chat-a',liveIosDraft,sendingConversationRef:{current:null},
+      isConnectionsCommand:value=>value==='/connections',isLocalKnowledgeCommand:value=>value==='/knowledge',
+      parseLocalNoteReview:value=>value==='/daily-notes 10'?{threshold:10}:null,parseVaultLookup:()=>null,isChatPdfRequest:()=>false,
+      flushArchiveEditor:()=>actions.push('flush'),setError:()=>{},setSignInOpen:()=>assert.fail('synthetic user is signed in'),
+      setInput:()=>actions.push('clear'),setDraft:async()=>actions.push('save-draft'),
+      setConnectionScope:()=>actions.push('connections'),setLocalKnowledge:()=>actions.push('knowledge'),
+      setLocalNoteReview:()=>actions.push('notes'),hasVerifiedConsent:()=>verified,
+      ensureIosConsentForAction:async()=>{
+        actions.push('consent');
+        if (replaceDraft) liveIosDraft.current={...liveIosDraft.current,input:'replacement'};
+        return permission;
+      },
+    };
+    const execute=new Function(...Object.keys(ctx),prefix+'\nreturn executeSend;')(...Object.values(ctx));
+    return { execute:()=>execute(input), actions };
+  }
+  for (const [opts,expected,actions] of [
+    [{permission:false},undefined,['flush','consent']],
+    [{permission:true,replaceDraft:true},undefined,['flush','consent']],
+    [{permission:true},'dispatch-ready',['flush','consent']],
+    [{verified:true},'dispatch-ready',['flush']],
+    [{input:'/connections'},undefined,['connections']],
+    [{input:'/knowledge'},undefined,['knowledge','clear','save-draft']],
+    [{input:'/daily-notes 10'},undefined,['notes','clear','save-draft']],
+  ]) {
+    const harness=sendFixture(opts);
+    assert.equal(await harness.execute(),expected);
+    assert.deepEqual(harness.actions,actions);
+  }
   assert.match(src,/if \(permission === 'review'\) setShowAiDisclaimer\(true\)/);
   assert.match(src,/if \(Platform\.OS === 'ios' && !hasVerifiedConsent\(\)\) \{\s*pendingTurnsRef\.current\.delete/);
   console.log('PASS iOS no-repeat: cold launch + immediate send, restored acceptance, foreground decline/revocation, Agent verification outage, stale account, and no consent writes.');
