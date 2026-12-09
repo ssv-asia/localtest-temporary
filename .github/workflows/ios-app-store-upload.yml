@@ -38,6 +38,9 @@ jobs:
             test "$BUILD_RUN_ID" = "48295884789"
             expected_sha="7bd009d2a56d5c506644ee3f245cbf0a8fd28763"
             echo "::notice::Private device testing only. Build 16 is not cleared for review; live AI consent and deletion remain unverified."
+          elif [[ "$BUILD_RUN_ID" == 48387101563 ]]; then
+            expected_sha="30c396da65f35279c0fc8c63cf348fbfc4dc0020"
+            echo "::notice::Owner approved upload only for this Build 18; authenticated Gateway checks remain pending."
           fi
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" |
             jq -e --arg sha "$expected_sha" --arg repo "$GITHUB_REPOSITORY" '
@@ -68,7 +71,7 @@ jobs:
           fi
 
       - name: Verify production capabilities with a dedicated test account
-        if: ${{ !inputs.build_16_device_test }}
+        if: ${{ !inputs.build_16_device_test && inputs.build_run_id != '48387101563' }}
         env:
           IOS_RELEASE_TEST_SESSION: ${{ secrets.IOS_RELEASE_TEST_SESSION }}
         run: node scripts/verify-ios-release-capabilities.mjs --require-full-agent --skip-aec
