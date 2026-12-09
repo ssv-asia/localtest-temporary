@@ -42,3 +42,29 @@ Before building again, use a disposable first-use account and an existing signed
 - The actual rejection covers subscriptions (3.1.2(c)), third-party AI/privacy (5.1.1(i) and 5.1.2(i)), the photo-library purpose string (5.1.1(ii)), deletion (5.1.1(v)), and Age Assurance metadata (2.3.6).
 - Apple asked for a subscription-flow recording showing the required information and a physical-device recording of sign-in, the deletion entry point, and the full deletion flow through confirmation. Replace the existing outdated reviewer directions and confirm the approved demo login can reach the same gated flows before attaching the recordings or resubmitting.
 - The upload workflow now stops if the production capability discovery endpoint does not challenge an unauthenticated request. This would catch build 14's HTTP 404 regression but does not verify authenticated consent, real deletion, signed-device UI, or eligibility for approval.
+
+
+## Same-email signup after deletion
+
+Do not advertise this as live until the Gateway accepts a fresh, provider-verified
+signup after completed cleanup. The same email is allowed to return, but must
+get a fresh app identity, fresh Ghost login record, and no old messages, files,
+credits, entitlements or consent. Invalidate old sessions, grants, and queued
+jobs; preserve only limited completion/safety records and required financial
+records. An old deletion receipt must not delete a replacement account.
+
+Verify with a disposable test account only: create and seed app-owned content,
+sign in on two devices, delete from iOS, confirm both sessions fail, verify real
+downstream cleanup, then sign up again with the same verified login. Check
+apple-private-relay and normal email paths, resubscription/Restore behavior, and
+that a pending or incomplete cleanup never results in the old account reopening.
+Confirm a user-owned GitHub repository and device-only notes remain untouched.
+
+## Admin console
+
+Keep Account's customer dashboard separate from the founder console. Verify
+existing member lookup/grant controls and local-only diagnostic in the app.
+Detailed request logs and additional controls open the Gateway logs in an
+external browser with its own admin sign-in; no bearer or administrative secret
+may be passed to the browser. Test unauthorized access with a regular account.
+This does not imply parity between the web dashboards and native Console.

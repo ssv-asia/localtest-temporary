@@ -7910,7 +7910,7 @@ export default function SimpleChatScreen() {
             <Pressable
               onPress={() => Linking.openURL('https://ssv.asia/dashboard')}
                   accessibilityRole="link"
-                  accessibilityLabel="Open Expert AI website for privacy policy, terms, and support"
+                  accessibilityLabel="Open Expert AI download dashboard in your browser"
               style={{ alignSelf: 'flex-start', marginTop: 10, paddingVertical: 6 }}
             >
               <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.accent }}>
@@ -8221,12 +8221,15 @@ export default function SimpleChatScreen() {
               contentContainerStyle={{ paddingBottom: 48 }}
             >
             <Pressable testID="admin-open-gateway-logs" accessibilityRole="link"
-              accessibilityLabel="Open Gateway logs and controls in your browser"
+              accessibilityLabel="Open Gateway logs and controls in your browser. Separate admin sign-in required."
               onPress={() => void openExternalUrl('https://api.ssv.asia/logs', 'Gateway logs')}
               style={[styles.modelRow, { minHeight: 44, marginBottom: 10 }]}>
               <Text style={{ color: colors.accent, fontFamily: Fonts.sansSemiBold, fontSize: 14 }}>Gateway logs &amp; controls</Text>
               <Ionicons name="open-outline" size={16} color={colors.accent} />
             </Pressable>
+            <Text style={{ color: colors.textSecondary, fontFamily: Fonts.sans, fontSize: 12, marginBottom: 12 }}>
+              Opens in your browser. Gateway logs require separate admin sign-in.
+            </Text>
             {Platform.OS !== 'web' ? (
               <Pressable accessibilityRole="button" testID="admin-queue-local-device-alert"
                 onPress={() => void NotificationsService.queueLocalDeviceAlertCheck().then(ok => Alert.alert(
