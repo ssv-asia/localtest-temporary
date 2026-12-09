@@ -52,7 +52,7 @@ function loadService(platform) {
   assert.equal(f.state.scheduled.length,before,'permission alone is not opt-in for tips');
   f.setOptIn('true');
   await f.svc.refreshIosHelpfulTips();
-  assert.equal(f.state.scheduled.length,17);
+  assert.deepEqual(f.state.scheduled.filter(planner.isHelpfulTip).length, 4, 'opt-in schedules four tips, not the legacy 16'); assert.ok(f.state.scheduled.some(item => item.identifier === reminder), 'tips preserve the user reminder');
   f.setOptIn('false');
   await f.svc.refreshIosHelpfulTips();
   assert.deepEqual(f.state.scheduled.map(i=>i.identifier),[reminder]);

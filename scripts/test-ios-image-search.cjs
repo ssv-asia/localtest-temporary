@@ -19,7 +19,7 @@ assert.equal(u.searchParams.size,2);
 const chat=fs.readFileSync('app/simple-chat.tsx','utf8');
 assert.match(chat,/value=\{imageSearchActive \? imageSearchQuery : input\}/);
 assert.match(chat,/onChangeText=\{imageSearchActive \? setImageSearchQuery : setInput\}/);
-assert.match(chat,/onSubmitEditing=\{imageSearchActive \? submitImageSearch : handleSend\}/);
+assert.match(chat,/onSubmitEditing=\{imageSearchActive \? submitImageSearch : Platform\.OS === 'ios' \? handleIosComposerSend : handleSend\}/);
 assert.match(chat,/await openExternalUrl\(imageSearchUrl, 'Google Images'\)/);
 assert.match(chat,/if \(!imageSearchUrl \|\| imageSearchOpening\.current\) return/);
 console.log('PASS iOS image search: bounded URL encoding, draft separation, explicit browser action and duplicate guard.');
