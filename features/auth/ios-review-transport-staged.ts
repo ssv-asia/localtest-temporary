@@ -70,9 +70,20 @@ export function createStagedIosReviewClient(gatewayBase: string, transport: Tran
       }
     },
     async readConsent(accountToken: string, signal?: AbortSignal, paired = false, cloudCheckIn = false) {
-      const cap = await capabilities(accountToken, signal);
+      // Both are authenticated read-only requests; neither sends a draft or
+      // writes consent. Match the live notice version before showing or using it.
+      const [capResult, receiptResult] = await Promise.allSettled([
+        capabilities(accountToken, signal),
+        request('/v1/ai/consent', accountToken, 'GET', signal),
+      ]);
+      if (capResult.status === 'rejected') throw capResult.reason;
+      const cap = capResult.value;
       if (!cap.fullIosConsent || !cap.consentVersion || (paired && !cap.pairedIosConsent) || (cloudCheckIn && !cap.cloudArchiveCheckIn)) return fail('unsupported');
-      return {...await consentReceipt(accountToken, cap.consentVersion, signal), cloudArchiveCheckIn: cap.cloudArchiveCheckIn};
+      if (receiptResult.status === 'rejected') throw receiptResult.reason;
+      const { httpStatus, json } = receiptResult.value;
+      const receipt = httpStatus === 200 && decodeConsentReceipt(json, cap.consentVersion);
+      if (!receipt) return fail('invalid_receipt');
+      return {...receipt, cloudArchiveCheckIn: cap.cloudArchiveCheckIn};
     },
     async decideConsent(accountToken: string, shownPolicyVersion: string, decision: 'accept' | 'withdraw', signal?: AbortSignal) {
       if (decision !== 'accept' && decision !== 'withdraw') return fail('unsupported');

@@ -45,8 +45,27 @@ function mock(...responses) {
   q=mock([200,capability],[409,{}]);
   await assert.rejects(q.client.decideConsent(account,'v2','accept'),{code:'version_changed'});
   assert.equal(q.seen.length,2);
-  q=mock([404,{}]);
+  q=mock([404,{}],[403,{}]);
   await assert.rejects(q.client.readConsent(account),{code:'unsupported'});
+  q=mock([200,capability],[200,{...consent,policyVersion:'older',accepted:true}]);
+  await assert.rejects(q.client.readConsent(account),{code:'invalid_receipt'});
+  q=mock([200,capability],[200,consent]);
+  await assert.rejects(q.client.readConsent(account,undefined,true),{code:'unsupported'});
+  let resolveCapabilities, resolveReceipt;
+  const writes = [];
+  const parallel = createStagedIosReviewClient('https://staging.example.com/', (url, input) => {
+    writes.push(input);
+    return new Promise(resolve => {
+      if (url.endsWith('/account/capabilities')) resolveCapabilities=resolve;
+      else resolveReceipt=resolve;
+    });
+  });
+  const together=parallel.readConsent(account);
+  assert.equal(writes.length,2,'receipt and capabilities both start before either returns');
+  assert.ok(writes.every(x=>x.method==='GET'&&x.body===undefined));
+  resolveReceipt({status:200,json:async()=>consent});
+  resolveCapabilities({status:200,json:async()=>capability});
+  assert.equal((await together).accepted,true);
   q=mock();
   await assert.rejects(q.client.beginDeletion(account,grant,uuid,false),{code:'unsupported'});
   assert.equal(q.seen.length,0);
