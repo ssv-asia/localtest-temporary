@@ -24,5 +24,7 @@ assert.match(index,/await onSend\?\.\(savedText, savedAttachments,[\s\S]+setText
 assert.match(consent,/if \(!isIosAiScopedToken\(token\)\) return 'review';[\s\S]+gateway\.readConsent\(token, signal, paired, cloudCheckIn\)/);
 assert.match(consent,/return receipt\.accepted \? 'accepted' : 'review';/);
 assert.match(consent,/readCurrentIosAiPermission\(token, op\.signal, paired, cloudCheckIn\)/);
+assert.match(cloud,/const iosChatOnly = Platform\.OS === 'ios' && !iosArchiveCheckIn;\s*const activeTools = iosChatOnly \? \[\] : runtime\?\.tools \?\? tools;/);
+assert.match(cloud,/const archiveFocusId = Platform\.OS === 'ios' \? undefined : conversation\.archiveId \?\? activeArchiveId;/);
 assert.doesNotMatch(cloud,/console\.(log|debug|info)\(/);
 console.log('PASS iOS Cloud: verified entry check-ins, verified scope, guarded retry/sending, exact model forwarding, truthful account-local notification targets and no debug logging.');
