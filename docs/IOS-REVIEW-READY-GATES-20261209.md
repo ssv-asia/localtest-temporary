@@ -35,4 +35,10 @@ Before building again, use a disposable first-use account and an existing signed
 - Verify the correct production Firebase package and approved private sender/poller and identity, authenticated Gateway notification capability, global installation ownership and revocation, and a signed Play-internal device result alert after background/swipe-away. Local reminder/channel permission is its own test, not FCM proof. Check ordinary sign-out/rebind and a revoked old account with generic lock-screen copy, durable result preserved, and deep link to the current account's chat.
 - Test both platforms with push permission denied and callbacks interrupted. Planner/Chat History should still show actual verified results. Do not claim delivery from background polling or from a UI badge alone.
 
-No build or distribution until approved. Reviewers should be given precise navigation for the above flows and approved synthetic account access, not a live admin account or production credentials.
+## App Store Connect recheck and upload authorization
+
+- The owner authorized the next working iOS upload; distribution submission remains separate. The current distribution listing still points to build 13.
+- In App Store Connect, English (U.S.) includes the Apple standard EULA URL in the description. The separate App Privacy field contains the live ssv.asia Privacy Policy URL. Both destinations returned HTTP 200. Verify any additional active description localization before review.
+- The actual rejection covers subscriptions (3.1.2(c)), third-party AI/privacy (5.1.1(i) and 5.1.2(i)), the photo-library purpose string (5.1.1(ii)), deletion (5.1.1(v)), and Age Assurance metadata (2.3.6).
+- Apple asked for a subscription-flow recording showing the required information and a physical-device recording of sign-in, the deletion entry point, and the full deletion flow through confirmation. Replace the existing outdated reviewer directions and confirm the approved demo login can reach the same gated flows before attaching the recordings or resubmitting.
+- The upload workflow now stops if the production capability discovery endpoint does not challenge an unauthenticated request. This would catch build 14's HTTP 404 regression but does not verify authenticated consent, real deletion, signed-device UI, or eligibility for approval.

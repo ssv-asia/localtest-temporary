@@ -18,6 +18,18 @@ jobs:
       APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
       APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
     steps:
+      - name: Guard against a missing production AI consent endpoint
+        run: |
+          set -euo pipefail
+          # A 401 is expected without credentials and proves only that auth protects
+          # the route. Authenticated device/consent/deletion checks are separate.
+          status="$(curl --silent --show-error --connect-timeout 10 --max-time 20             --output /dev/null --write-out '%{http_code}'             https://api.ssv.asia/account/capabilities)"
+          if [ "$status" != 401 ]; then
+            echo "::error::Production Gateway consent capability route returned HTTP $status (expected 401). Do not upload a build that cannot discover AI consent."
+            exit 1
+          fi
+
+
       - name: Download signed IPA artifact
         uses: actions/download-artifact@v4
         with:
