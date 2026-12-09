@@ -1,5 +1,6 @@
 import { IosVaultLookupSheet, useIosVaultLookup } from '@/features/writing/ios-vault-lookup';
 import { parseVaultLookup } from '@/features/writing/vault-lookup-contract';
+import { requestInlineAecAnswer, validateInlineAecQuery } from '@/features/writing/inline-aec-answer';
 import { iosCloudCheckInEnabled, planIosCloudEntry, reserveIosCloudCheckIn } from '@/features/agent/ios-cloud-check-in';
 import { useDraftStore } from '@/features/workspace/components/prompt-input/draft-store';
 import { IosAgentConsentRequired, requireVerifiedIosAgentConsent, useVerifiedIosConsent } from '@/features/auth/use-verified-ios-consent';
@@ -86,6 +87,11 @@ function toGatewayTranscript(messages: CloudAgentMessage[]): GatewayMessage[] {
     if (message.text) result.push({ role: 'assistant', content: message.text });
     return result;
   });
+}
+
+function plainAecRequest(platform: typeof Platform.OS, archiveCheckIn: boolean, text: string) {
+  const intent = platform === 'ios' && !archiveCheckIn ? parseVaultLookup(text) : null;
+  return intent?.vault === 'aec' ? intent : null;
 }
 
 function requestsArchiveList(text: string) {
@@ -273,11 +279,12 @@ export default function GatewayAgentChatRuntime() {
     const currentRequest = messages[messages.length - 1]?.role === 'user' ? messages[messages.length - 1].text : '';
     const availableTools = runtime?.tools ?? tools;
     const explicitList = requestsArchiveList(currentRequest);
-    const activeTools = Platform.OS !== 'ios' || iosArchiveCheckIn ? availableTools
+    const inlineAec = plainAecRequest(Platform.OS, iosArchiveCheckIn, currentRequest);
+    const activeTools = inlineAec ? [] : Platform.OS !== 'ios' || iosArchiveCheckIn ? availableTools
       : explicitList ? availableTools.filter(tool => tool.function.name === 'archive_list')
         : prefersArchiveJob(currentRequest) ? availableTools.filter(tool => tool.function.name !== 'archive_list') : [];
     const plainIosCloudTurn = Platform.OS === 'ios' && !iosArchiveCheckIn;
-    const cloudMessages = plainIosCloudTurn ? messages.filter(item => !item.pairedToolResults?.length) : messages;
+    let cloudMessages = plainIosCloudTurn ? messages.filter(item => !item.pairedToolResults?.length) : messages;
     if (!activeToken) throw new Error('Cloud Agent is still connecting. Please retry in a moment.');
     if ((await getSession())?.token !== activeToken) throw new Error('Your Expert AI session changed. Open Agent Chat again before retrying.');
     const requestModel = modelIdForToken(activeToken);
@@ -299,6 +306,32 @@ export default function GatewayAgentChatRuntime() {
       return null;
     }
     await requireVerifiedIosAgentConsent(false, iosArchiveCheckIn);
+    if (inlineAec) {
+      validateInlineAecQuery(inlineAec.query);
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 30_000);
+      streamAbortRef.current.set(conversation.id, controller);
+      setForegroundRun(conversation.id, true);
+      try {
+        const answer = await requestInlineAecAnswer(inlineAec.query, activeToken, controller.signal);
+        if (controller.signal.aborted) throw new Error('AEC search was stopped.');
+        if ((await getSession())?.token !== activeToken) throw new Error('Your Expert AI session changed.');
+        if (answer) {
+          // Public citations are displayed inline; never replay the original AEC
+          // excerpt/answer through an unrelated future model invocation.
+          await updateMessage(conversation.id, assistantId, { text: answer.text, localOnly: true, status: 'completed', phase: 'complete' });
+          return null;
+        }
+        // A verified no-hit can fall back to an ordinary answer. Do not fall
+        // back on auth, rate-limiting, malformed evidence or network errors.
+        cloudMessages = cloudMessages.map((item, index) => index === cloudMessages.length - 1
+          ? { ...item, text: inlineAec.query } : item);
+      } finally {
+        clearTimeout(timeout);
+        streamAbortRef.current.delete(conversation.id);
+        setForegroundRun(conversation.id, false);
+      }
+    }
     const transcript: GatewayChatMessage[] = [
       { role: 'system', content: iosArchiveCheckIn ? 'You are Expert AI Agent Cloud running an opted-in, read-only check-in. Do not write, modify or delete anything, inspect file contents, use a paired device, or make any external action besides the explicitly supplied archive metadata tools. Suggest one practical next step.' : `${activeTools.length
         ? ACTIVE_CLOUD_AGENT_SYSTEM
@@ -832,12 +865,13 @@ export default function GatewayAgentChatRuntime() {
       if (Platform.OS === 'ios' && text) throw new Error('Cloud Agent is busy or connecting. Your draft is still here.');
       return;
     }
+    const inlineAec = plainAecRequest(Platform.OS, false, text);
     const isDeviceAction = Platform.OS === 'ios' && executionTarget !== 'computer' &&
       (requestsOpenDailyNote(text) || (requestsArchiveList(text) && !tools.some(tool => tool.function.name === 'archive_list')));
     let expectedModel: string | undefined;
     try {
-      if (Platform.OS === 'ios' && executionTarget !== 'computer') expectedModel = modelIdForToken(token);
-      if (!isDeviceAction) await requireVerifiedIosAgentConsent(executionTarget === 'computer' || (connection.status === 'connected' && executionTarget === 'auto' && requiresPairedComputer(text) && !prefersArchiveJob(text)));
+      if (Platform.OS === 'ios' && (executionTarget !== 'computer' || inlineAec)) expectedModel = modelIdForToken(token);
+      if (!isDeviceAction) await requireVerifiedIosAgentConsent(!inlineAec && (executionTarget === 'computer' || (connection.status === 'connected' && executionTarget === 'auto' && requiresPairedComputer(text) && !prefersArchiveJob(text))));
     }
     catch (error) {
       if (error instanceof IosAgentConsentRequired && !error.paired) {
@@ -864,7 +898,9 @@ export default function GatewayAgentChatRuntime() {
     await persist(next);
     const usePairedAwareForeground = connection.status === 'connected' && executionTarget === 'auto' && requiresPairedComputer(text) && !prefersArchiveJob(text);
     try {
-      if (executionTarget === 'computer') {
+      if (inlineAec) {
+        await runJob(next, [...conversation.messages, userMessage], assistant.id, undefined, undefined, assistant.attemptId ?? makeId(), expectedModel);
+      } else if (executionTarget === 'computer') {
         await runLocalComputerTurn(next, assistant.id, text);
       } else if (Platform.OS === 'ios' && requestsOpenDailyNote(text)) {
         await updateMessage(next.id, assistant.id, { text: 'Opening Daily Notes on this device.', localOnly: true, status: 'completed', phase: 'complete' });
@@ -1382,7 +1418,7 @@ export default function GatewayAgentChatRuntime() {
                 return;
               }
               const vaultIntent = Platform.OS === 'ios' ? parseVaultLookup(text) : null;
-              if (vaultIntent) {
+              if (vaultIntent?.vault === 'ssv') {
                 const draft = useDraftStore.getState();
                 if (!draft.getText(agentDraftKey)) draft.setText(agentDraftKey, text);
                 await vaultLookup.lookup(vaultIntent);

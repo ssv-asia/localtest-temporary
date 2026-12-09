@@ -16,7 +16,8 @@ const agent=fs.readFileSync('features/agent/components/agent-chat-gateway-runtim
 const sheet=fs.readFileSync('features/writing/ios-vault-lookup.tsx','utf8');
 assert.match(simple,/if \(vaultIntent\.vault === 'ssv'\) \{\s*await lookupIosVault\(vaultIntent\);\s*return;/);
 assert.match(simple,/if \(inlineAec\?\.vault === 'aec'\) \{[\s\S]*?await requestInlineAecAnswer\(inlineAec.query, token, deadline.signal\);[\s\S]*?if \(answer\)[\s\S]*?content: inlineAec.query/);
-assert.match(agent,/if \(vaultIntent\) \{[\s\S]*?await vaultLookup\.lookup\(vaultIntent\);\s*return;/);
+assert.match(agent,/if \(vaultIntent\?\.vault === 'ssv'\) \{[\s\S]*?await vaultLookup\.lookup\(vaultIntent\);\s*return;/);
+assert.match(agent,/if \(inlineAec\) \{[\s\S]*?await requestInlineAecAnswer\(inlineAec\.query, activeToken, controller\.signal\)[\s\S]*?if \(answer\)[\s\S]*?localOnly: true[\s\S]*?return null;[\s\S]*?text: inlineAec\.query/);
 assert.doesNotMatch(sheet,/streamChatCompletion|saveChat|AsyncStorage|decision: 'accept'/);
 assert.match(sheet,/getSession\(\)[\s\S]*?\/v1\/vault\/search[\s\S]*?getSession\(\)/);
 const status=fs.readFileSync('components/aec-knowledge-section.tsx','utf8');
