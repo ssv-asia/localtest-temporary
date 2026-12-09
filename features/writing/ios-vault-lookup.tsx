@@ -117,7 +117,7 @@ export function IosVaultLookupSheet({ state, close, isDark, synthesize, dismissA
           <Text accessibilityRole="header" style={[styles.title,{color:c.text}]}>Answer from the vault</Text>
           <Text selectable style={{color:c.text,lineHeight:22}}>{state.answer.answer}</Text>
           <Text accessibilityRole="header" style={{color:c.text,fontWeight:'600'}}>Sources</Text>
-          {state.answer.sources.map((source,i)=><Text key={i} style={{color:c.textSecondary}}>{i+1}. {source.source}</Text>)}
+          {state.answer.sources.map(source=><Text key={source.index} style={{color:c.textSecondary}}>[{source.index}] {source.source}</Text>)}
         </ScrollView> : state?.cards ? <ScrollView style={{flexShrink:1}}>
           {state.cards.length === 0 ? <Text style={{color:c.text}}>No matching sources. Try a different term.</Text> : state.cards.map((card,index)=><View key={index} style={[styles.excerpt,{borderColor:c.border}]}>
             <Text accessibilityRole="header" style={{color:c.text,fontWeight:'600'}}>{card.source}</Text>

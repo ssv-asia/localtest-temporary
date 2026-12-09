@@ -30,7 +30,7 @@ assert.equal(c.decodeVaultApproval(approval,'ssv',now).approvalToken,'opaque-one
 assert.throws(()=>c.decodeVaultApproval(approval,'aec',now));
 assert.throws(()=>c.decodeVaultApproval({...approval,expiresAt:now},'ssv',now));
 assert.throws(()=>c.decodeVaultApproval({...approval,recipients:[{name:'Other',purpose:'Unknown'}]},'ssv',now));
-assert.deepEqual(c.decodeVaultAnswer({ok:true,vault:'aec',aiSynthesis:true,answer:'Grounded result',sources:[{source:'Standard',excerpt:'not retained'}]},'aec'),{answer:'Grounded result',sources:[{source:'Standard'}]});
+assert.deepEqual(c.decodeVaultAnswer({ok:true,vault:'aec',aiSynthesis:true,answer:'Grounded result',sources:[{index:3,source:'Standard',excerpt:'not retained'}]},'aec'),{answer:'Grounded result',sources:[{index:3,source:'Standard'}]});
 assert.throws(()=>c.decodeVaultAnswer({ok:true,vault:'ssv',aiSynthesis:true,answer:'Unnamed source',sources:[]},'ssv'));
 assert.match(sheet,/body:JSON\.stringify\(mode === 'prepare' \? base\.intent : \{approvalToken:approval!\.approvalToken,decision:'accept'\}\)/);
 assert.match(sheet,/onPress=\{\(\)=>\{void synthesize\('accept'\);\}\}/);

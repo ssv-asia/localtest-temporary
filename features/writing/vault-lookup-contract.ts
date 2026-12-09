@@ -37,7 +37,7 @@ export function vaultError(code: unknown) {
 
 export type VaultApproval = { approvalToken: string; expiresAt: number; policyVersion: string;
   recipients: Array<{name:string;purpose:string}>; dataCategories: string[] };
-export type VaultAnswer = { answer: string; sources: Array<{source:string}> };
+export type VaultAnswer = { answer: string; sources: Array<{index:number;source:string}> };
 const bounded = (x: unknown, n: number): x is string => typeof x === 'string' && !!x.trim() && x.length <= n;
 
 export function decodeVaultApproval(json: unknown, vault: VaultKind, now = Date.now()): VaultApproval {
@@ -55,8 +55,9 @@ export function decodeVaultApproval(json: unknown, vault: VaultKind, now = Date.
 
 export function decodeVaultAnswer(json: unknown, vault: VaultKind): VaultAnswer {
   const v = json as (Partial<VaultAnswer> & {ok?:boolean;vault?:VaultKind;aiSynthesis?:boolean}) | null;
-  if (v?.ok !== true || v.vault !== vault || v.aiSynthesis !== true || !bounded(v.answer,12000) ||
+  if (v?.ok !== true || v.vault !== vault || v.aiSynthesis !== true || !bounded(v.answer,3200) ||
       !Array.isArray(v.sources) || v.sources.length < 1 || v.sources.length > 6 ||
-      !v.sources.every(x=>x && bounded(x.source,180))) throw Error('Could not verify the answer and its sources.');
-  return {answer:v.answer,sources:v.sources.map(x=>({source:x.source}))};
+      !v.sources.every(x=>x && Number.isInteger(x.index) && x.index>=1 && x.index<=6 && bounded(x.source,180)) ||
+      new Set(v.sources.map(x=>x.index)).size!==v.sources.length) throw Error('Could not verify the answer and its sources.');
+  return {answer:v.answer,sources:v.sources.map(x=>({index:x.index,source:x.source})).sort((a,b)=>a.index-b.index)};
 }
