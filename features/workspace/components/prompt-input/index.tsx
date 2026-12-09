@@ -13,7 +13,7 @@ import {
   TextInputKeyPressEventData,
   View,
 } from "react-native";
-import { Plus, ArrowUp, Mic, Square, FolderOpen } from "lucide-react-native";
+import { Plus, ArrowUp, Mic, Square, FolderOpen, ChevronDown, KeyboardOff } from "lucide-react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { useQuery } from "@tanstack/react-query";
 
@@ -85,6 +85,7 @@ interface PromptInputProps {
    *  session while the user is still typing, so the first send isn't blocked on a
    *  cold ~2.5s backend spawn. */
   onFirstFocus?: () => void;
+  onComposerFocusChange?: (focused: boolean) => void;
   /** Share the composer with Cloud Agent while hiding paired-computer controls. */
   cloudMode?: boolean;
   /** Use the existing Agent Chat model/mode controls with a Gateway-backed runtime. */
@@ -112,6 +113,7 @@ export function PromptInput({
   errorMessage,
   onClearError,
   onFirstFocus,
+  onComposerFocusChange,
   cloudMode = false,
   agentConfigOverride,
   onCloudCreateArchive,
@@ -191,6 +193,9 @@ export function PromptInput({
   const [isFocused, setIsFocused] = useState(false);
   const [entryDone, setEntryDone] = useState(false);
   const toolbarHiddenKeepLayout = !isWideScreen && !!mobileSheet;
+  const iosCloud = Platform.OS === "ios" && cloudMode;
+  const compactCloudControls = iosCloud && !!agentConfigOverride && (isFocused || keyboardVisible);
+  const compactModelName = agentConfig.state?.model?.name || "Expert AI";
   const toolbarCollapsed = !isWideScreen && hideBottomForKeyboard;
   const toolbarOverlap = Platform.OS === "web" || isWideScreen ? -4 : -1;
   const shouldOverlaySlashCommands = Platform.OS === "web" || isWideScreen;
@@ -507,7 +512,7 @@ export function PromptInput({
         {
           opacity: fadeAnim,
           transform: [{ translateY: slideAnim }],
-          paddingBottom: keyboardVisible && !isWideScreen ? 24 : 12,
+          paddingBottom: iosCloud ? 10 : keyboardVisible && !isWideScreen ? 24 : 12,
         },
       ]}
     >
@@ -596,8 +601,8 @@ export function PromptInput({
           onChangeText={handleTextChange}
           onKeyPress={handleKeyPress}
           onTouchStart={undefined}
-          onFocus={() => { setIsFocused(true); onFirstFocus?.(); }}
-          onBlur={() => setIsFocused(false)}
+          onFocus={() => { setIsFocused(true); onComposerFocusChange?.(true); onFirstFocus?.(); }}
+          onBlur={() => { setIsFocused(false); onComposerFocusChange?.(false); }}
           accessibilityLabel="Prompt input"
           accessibilityHint="Press Enter to send, Shift+Enter for a new line, and type / for commands."
         />
@@ -667,8 +672,20 @@ export function PromptInput({
               <Mic size={16} color={theme.textMuted} strokeWidth={1.8} />
             </Pressable>
           )}
-          <View style={{ flex: 1 }} />
-          {contextUsage ? (
+          {compactCloudControls ? <>
+            <Pressable testID="ios-cloud-composer-model" accessibilityRole="button"
+              accessibilityLabel={"Choose model. Current model: " + compactModelName} disabled={!sessionReady}
+              onPress={() => { Keyboard.dismiss(); setMobileSheet("model"); }}
+              style={styles.compactModel}>
+              <Text numberOfLines={1} style={{ color: theme.textSecondary, flexShrink: 1, fontFamily: Fonts.sansMedium, fontSize: 12 }}>{compactModelName}</Text>
+              <ChevronDown size={13} color={theme.textMuted} />
+            </Pressable>
+            <Pressable testID="ios-cloud-dismiss-keyboard" accessibilityRole="button" accessibilityLabel="Hide keyboard"
+              onPress={() => { inputRef.current?.blur(); Keyboard.dismiss(); }} style={styles.compactKeyboardButton}>
+              <KeyboardOff size={19} color={theme.textMuted} />
+            </Pressable>
+          </> : <View style={{ flex: 1 }} />}
+          {contextUsage && !compactCloudControls ? (
             <ContextUsageRing used={contextUsage.used} total={contextUsage.total} isDark={theme.isDark} />
           ) : null}
           {showQueueActions ? (
@@ -720,7 +737,7 @@ export function PromptInput({
         </Animated.View>
       </View>
 
-      {cloudMode && !agentConfigOverride ? null : <View
+      {(cloudMode && !agentConfigOverride) || compactCloudControls ? null : <View
         style={[
           styles.bottomControlsWrap,
           toolbarPopoverOpen && styles.bottomControlsWrapElevated,
@@ -839,6 +856,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingBottom: 10,
   },
+  compactModel: { flex: 1, minWidth: 44, minHeight: 44, flexDirection: "row", gap: 4, alignItems: "center", justifyContent: "center" },
+  compactKeyboardButton: { width: 44, minHeight: 44, justifyContent: "center", alignItems: "center" },
   attachButton: {
     width: 32,
     height: 32,

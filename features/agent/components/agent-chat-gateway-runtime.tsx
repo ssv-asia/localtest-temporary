@@ -3,7 +3,7 @@ import { useDraftStore } from '@/features/workspace/components/prompt-input/draf
 import { IosAgentConsentRequired, requireVerifiedIosAgentConsent, useVerifiedIosConsent } from '@/features/auth/use-verified-ios-consent';
 import { IosAiConsentModal } from '@/features/auth/ios-ai-consent-modal';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, ActivityIndicator, Alert, Animated, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, ActivityIndicator, Alert, Animated, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import { canContinueIosMessage, isIosUnsettledReceipt } from '@/lib/ios-pending-message';
@@ -105,7 +105,9 @@ export default function GatewayAgentChatRuntime() {
   const themeState = useThemeStore.getState();
   const colors = agentThemeColors(themeState.getColors(), themeState.settings.preset);
   const isDark = themeState.settings.preset !== 'light';
-  const { rootProps, keyboardPadding } = useAgentComposerLayout();
+  const { rootProps, keyboardPadding, keyboardDocked } = useAgentComposerLayout();
+  const [composerFocused, setComposerFocused] = useState(false);
+  const compactWelcome = Platform.OS === "ios" && (composerFocused || keyboardDocked);
   const piClient = usePiClient();
   const connection = useConnection();
   const [account, setAccount] = useState('');
@@ -1283,7 +1285,11 @@ export default function GatewayAgentChatRuntime() {
           >
           {current?.messages.length
             ? <MessageList dismissKeyboardOnBackgroundTap sessionId={null} messagesOverride={agentMessages} isStreamingOverride={!!currentJob || currentForegroundRun} onRetryMessage={retryMessage} onMessageAction={(action, message) => { void handleMessageAction(action, message); }} />
-            : <AgentKeyboardBackground><AgentChatHome runtime="cloud" connectionLabel={homeConnectionLabel} /></AgentKeyboardBackground>}
+            : compactWelcome
+              ? <AgentKeyboardBackground><AgentChatHome runtime="cloud" connectionLabel={homeConnectionLabel} compact /></AgentKeyboardBackground>
+              : <AgentChatHome runtime="cloud" connectionLabel={homeConnectionLabel}
+                  onOpenArchives={Platform.OS === "ios" ? () => { Keyboard.dismiss(); setArchivesVisible(true); } : undefined}
+                  onOpenHistory={Platform.OS === "ios" ? () => { Keyboard.dismiss(); setHistoryVisible(true); } : undefined} />}
           </IosAgentOwl>
           {waitingAgentForChat.map(waiting => (
             <View key={waiting.id} style={{ alignItems: 'flex-end', paddingHorizontal: 16, paddingVertical: 4, gap: 3 }}>
@@ -1306,6 +1312,7 @@ export default function GatewayAgentChatRuntime() {
           ))}
           <PromptInput
             cloudMode
+            onComposerFocusChange={Platform.OS === "ios" ? setComposerFocused : undefined}
             agentConfigOverride={cloudAgentConfig}
             sessionId={null}
             draftKey={agentDraftKey}

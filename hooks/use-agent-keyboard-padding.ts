@@ -50,5 +50,6 @@ export function useAgentComposerLayout() {
   return {
     rootProps: nativeIos ? { ref: ios.rootRef, onLayout: ios.measure, collapsable: false } : {},
     keyboardPadding: nativeIos ? ios.bottom : keyboardPadding,
+    keyboardDocked: nativeIos && ios.docked,
   };
 }
