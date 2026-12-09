@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { AccessibilityInfo, AppState, Keyboard, PanResponder, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { cleanOwlName, OWL_NAME_STORAGE_KEY } from './owl-name';
-import { COMPANION_HITBOX, COMPANION_NAME_HEIGHT, DEFAULT_COMPANION_ANCHOR, companionDragAnchor, companionOffsets, companionSlotPose, companionTravel, parseCompanionAnchor, shouldShowCompanionSlot, type CompanionAnchor, type CompanionSurface } from './companion-slot-policy';
+import { COMPANION_NAME_HEIGHT, DEFAULT_COMPANION_ANCHOR, companionDragAnchor, companionOffsets, companionSlotPose, companionSpriteSize, companionTravel, parseCompanionAnchor, shouldShowCompanionSlot, type CompanionAnchor, type CompanionSurface } from './companion-slot-policy';
 
 import { COMPANION_DOUBLE_DELAY_MS, COMPANION_REACTIONS, companionKeyboardBlocks, nextCompanionTapCount, nextCompanionReaction, type CompanionReaction } from './companion-gesture';
 
@@ -52,7 +52,8 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
   const [preview, setPreview] = useState<CompanionAnchor | null>(null);
   const positionKey = 'expert-ai.companion-position.v1.' + surface;
   const pendingPositionWrite = useRef(Promise.resolve());
-  const travel = useMemo(() => companionTravel(bounds.width, bounds.height), [bounds.width, bounds.height]);
+  const spriteSize = companionSpriteSize(surface, bounds.width, bounds.height);
+  const travel = useMemo(() => companionTravel(bounds.width, bounds.height, spriteSize), [bounds.width, bounds.height, spriteSize]);
   const keyboardBlocks = companionKeyboardBlocks(surface, keyboard);
   const visible = shouldShowCompanionSlot({ native, focused, active, blocked, keyboard: keyboardBlocks, hidden });
   const latest = useRef({ visible, travel, anchor, positionKey });
@@ -186,8 +187,7 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
 
   if (!visible) return null;
   const shownReaction = canPreview ? reaction : null;
-  const pose = shownReaction?.current.pose ?? companionSlotPose(busy || voiceListening);
-  const frame = frames[pose];
+  const pose = shownReaction?.current.pose ?? companionSlotPose(busy, voiceListening);
   const frameKey = pose + (reduceMotion ? ':still' : ':' + (shownReaction?.at ?? 'live'));
   return (
     <View testID="in-app-companion-slot" pointerEvents="box-none" style={styles.overlay}
@@ -195,7 +195,7 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
         setBounds(current => current.width === layout.width && current.height === layout.height
           ? current : { width: layout.width, height: layout.height });
       }}>
-      {travel && anchor ? <View {...pan.panHandlers} style={[styles.position, companionOffsets(preview ?? anchor, travel)]}
+      {travel && anchor ? <View {...pan.panHandlers} style={[styles.position, { width: spriteSize, height: spriteSize }, companionOffsets(preview ?? anchor, travel)]}
         accessible accessibilityLabel={name || 'Owl companion'}
         accessibilityHint={onVoiceShortcut ? 'Drag to move. Double-tap to dictate, triple-tap for an animation, or hold for settings.'
           : gestures ? 'Drag to move. Triple-tap for an animation, or hold for settings.' : 'Drag to move the owl within this chat.'}
@@ -216,35 +216,38 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
         <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <Pressable pointerEvents={gestures ? "auto" : "none"} accessible={false} onPress={gestures ? handleTap : undefined}
             onLongPress={gestures && onOpenSettings ? openSettings : undefined}>
-            <CompanionFrame key={frameKey} frame={frame} still={reduceMotion} />
+            <CompanionFrame pose={pose} frameKey={frameKey} still={reduceMotion} size={spriteSize} />
           </Pressable>
-          {name ? <View pointerEvents="none" style={StyleSheet.absoluteFill}><Text numberOfLines={1} style={[styles.name, { color: foregroundColor }]}>{name}</Text></View> : null}
+          {name ? <View pointerEvents="none" style={StyleSheet.absoluteFill}><Text numberOfLines={1} style={[styles.name, { color: foregroundColor, width: spriteSize + 16, top: spriteSize }]}>{name}</Text></View> : null}
         </View>
       </View> : null}
     </View>
   );
 }
 
-function CompanionFrame({ frame, still }: { frame: typeof frames.idle; still: boolean }) {
-  const [displayed, setDisplayed] = useState(false);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
-  return <View style={styles.sprite}>
-    {!displayed ? <Image source={frame.still} autoplay={false} contentFit="contain" transition={0} style={StyleSheet.absoluteFill} /> : null}
-    {!still ? <Image source={frame.motion} autoplay={!still} cachePolicy="none" contentFit="contain" transition={0}
-      onDisplay={() => { if (mounted.current) setDisplayed(true); }}
-      style={[StyleSheet.absoluteFill, { opacity: displayed ? 1 : 0 }]} /> : null}
+function CompanionFrame({ pose, frameKey, still, size }: { pose: keyof typeof frames; frameKey: string; still: boolean; size: number }) {
+  const request = useMemo(() => ({ pose, frameKey }), [pose, frameKey]);
+  const latest = useRef(request);
+  latest.current = request;
+  const [displayed, setDisplayed] = useState<typeof request | null>(null);
+  const waitingForFrame = displayed !== request;
+  // Don't remount the whole sprite on reaction, voice, or Reduce Motion
+  // changes. Keep the previous decoded pose until the new one can draw.
+  const fallback = frames[displayed?.pose ?? pose].still;
+  return <View pointerEvents="none" style={{ width: size, height: size }}>
+    <Image accessible={false} source={fallback} autoplay={false} cachePolicy="memory" contentFit="contain" transition={0}
+      style={[StyleSheet.absoluteFill, { opacity: waitingForFrame ? 1 : 0 }]} />
+    <Image key={frameKey} accessible={false} source={still ? frames[pose].still : frames[pose].motion}
+      autoplay={!still} cachePolicy={still ? "memory" : "none"} contentFit="contain" transition={0}
+      onDisplay={() => { if (latest.current === request) setDisplayed(request); }}
+      style={[StyleSheet.absoluteFill, { opacity: waitingForFrame ? 0 : 1 }]} />
   </View>;
 }
 
 const styles = StyleSheet.create({
   viewport: { flex: 1, minHeight: 0, position: 'relative' },
   overlay: { ...StyleSheet.absoluteFillObject, overflow: 'hidden', zIndex: 1 },
-  position: { position: 'absolute', width: COMPANION_HITBOX, height: COMPANION_HITBOX },
-  sprite: { width: COMPANION_HITBOX, height: COMPANION_HITBOX },
+  position: { position: 'absolute' },
   name: { fontSize: 10, lineHeight: COMPANION_NAME_HEIGHT, position: 'absolute',
-    textAlign: 'center', left: -8, width: COMPANION_HITBOX + 16, top: COMPANION_HITBOX },
+    textAlign: 'center', left: -8 },
 });

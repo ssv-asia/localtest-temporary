@@ -9,14 +9,16 @@ export function shouldShowCompanionSlot({ native, focused, active, blocked, keyb
   return native && focused && active && !blocked && !keyboard && hidden === false;
 }
 
-export function companionSlotPose(busy: boolean): 'idle' | 'working' {
-  return busy ? 'working' : 'idle';
+export function companionSlotPose(busy: boolean, voiceListening = false): 'idle' | 'working' | 'loading' {
+  // The native pack calls the wing-spread flying loop 'loading'.
+  return voiceListening ? 'loading' : busy ? 'working' : 'idle';
 }
 
 export type CompanionSurface = 'simple-chat' | 'agent-cloud';
 export type CompanionAnchor = { x: number; y: number };
 export const DEFAULT_COMPANION_ANCHOR: CompanionAnchor = { x: .5, y: .1 };
 export const COMPANION_HITBOX = 48;
+const COMPANION_COMFORT_SIZE = 68;
 export const COMPANION_NAME_HEIGHT = 16;
 const PADDING = 8;
 
@@ -32,11 +34,17 @@ export function parseCompanionAnchor(raw: string | null): CompanionAnchor {
   return DEFAULT_COMPANION_ANCHOR;
 }
 
-export function companionTravel(width: number, height: number) {
+export function companionTravel(width: number, height: number, spriteSize = COMPANION_HITBOX) {
   if (!Number.isFinite(width) || !Number.isFinite(height)) return null;
-  const x = width - COMPANION_HITBOX - PADDING * 2;
-  const y = height - COMPANION_HITBOX - COMPANION_NAME_HEIGHT - PADDING * 2;
+  const x = width - spriteSize - PADDING * 2;
+  const y = height - spriteSize - COMPANION_NAME_HEIGHT - PADDING * 2;
   return x >= 0 && y >= 0 ? { x, y } : null;
+}
+
+export function companionSpriteSize(surface: CompanionSurface, width: number, height: number) {
+  // Bigger in Simple Chat, but fall back instead of disappearing when the keyboard squeezes the viewport.
+  return surface === 'simple-chat' && companionTravel(width, height, COMPANION_COMFORT_SIZE)
+    ? COMPANION_COMFORT_SIZE : COMPANION_HITBOX;
 }
 
 export function companionOffsets(anchor: CompanionAnchor, travel: CompanionAnchor) {

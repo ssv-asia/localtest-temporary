@@ -24,7 +24,7 @@ assert.equal(gesture.companionKeyboardBlocks('agent-cloud', true), true);
 assert.equal(gesture.companionKeyboardBlocks('agent-cloud', false), false);
 assert.equal(new Set(gesture.COMPANION_REACTIONS.map(entry => entry.pose)).size, 8);
 assert.equal(gesture.nextCompanionReaction(8).pose, gesture.nextCompanionReaction(0).pose);
-const { shouldShowCompanionSlot, companionSlotPose, companionTravel, companionOffsets, parseCompanionAnchor, companionDragAnchor } = dest;
+const { shouldShowCompanionSlot, companionSlotPose, companionTravel, companionSpriteSize, companionOffsets, parseCompanionAnchor, companionDragAnchor } = dest;
 const ready = { native: true, focused: true, active: true, blocked: false, keyboard: false, hidden: false };
 assert.equal(shouldShowCompanionSlot(ready), true);
 for (const [key, value] of [['native', false], ['focused', false], ['active', false],
@@ -32,14 +32,22 @@ for (const [key, value] of [['native', false], ['focused', false], ['active', fa
   assert.equal(shouldShowCompanionSlot({ ...ready, [key]: value }), false, key);
 }
 assert.equal(companionSlotPose(false), 'idle');
-assert.equal(companionSlotPose(true), 'working');
+assert.equal(companionSlotPose(true, false), 'working');
+assert.equal(companionSlotPose(false, true), 'loading');
+assert.equal(companionSlotPose(true, true), 'loading'); // Listening wins over stale busy state.
 const slot = read(feature + 'companion-slot.tsx');
+assert.match(slot, /companionSlotPose\(busy, voiceListening\)/);
 assert.match(slot, /pointerEvents="box-none" style=\{styles.overlay\}/);
 assert.match(slot, /pointerEvents="none"/);
 assert.match(slot, /onMoveShouldSetPanResponder/);
 assert.match(slot, /SecureStore\.setItemAsync\(key, JSON\.stringify\(next\)\)/);
 assert.match(slot, /!visible\) return null/);
 assert.equal(companionTravel(60, 79), null);
+assert.equal(companionSpriteSize('simple-chat', 390, 500), 68);
+assert.equal(companionSpriteSize('simple-chat', 390, 80), 48);
+assert.equal(companionSpriteSize('agent-cloud', 390, 500), 48);
+assert.deepEqual(companionTravel(390, 80, companionSpriteSize('simple-chat', 390, 80)), { x: 326, y: 0 });
+assert.deepEqual(companionTravel(390, 100, companionSpriteSize('simple-chat', 390, 100)), { x: 306, y: 0 });
 const portrait = companionTravel(390, 500);
 const folded = companionTravel(220, 280);
 const saved = parseCompanionAnchor('{"x":0.25,"y":0.75}');
@@ -54,12 +62,52 @@ assert.equal(parseCompanionAnchor('{"x":-4,"y":78}').x, 0);
 assert.equal(parseCompanionAnchor('{"x":-4,"y":78}').y, 1);
 assert.equal(parseCompanionAnchor('corrupt').x, .5);
 assert.match(slot, /still=\{reduceMotion\}/);
-assert.match(slot, /source=\{frame\.still\} autoplay=\{false\}/);
+assert.match(slot, /source=\{fallback\} autoplay=\{false\}/);
+assert.doesNotMatch(slot, /<CompanionFrame key=/);
+assert.match(slot, /frames\[displayed\?\.pose \?\? pose\]\.still/);
+assert.match(slot, /latest\.current === request\) setDisplayed\(request\)/);
+assert.match(slot, /source=\{still \? frames\[pose\]\.still : frames\[pose\]\.motion\}[\s\S]*?autoplay=\{!still\}/);
 for (const { pose } of gesture.COMPANION_REACTIONS) {
   const asset = fs.readFileSync(path.join(__dirname, '..', feature, 'motion', pose + '.webp'));
   assert.equal(asset.toString('ascii', 8, 12), 'WEBP');
   assert.ok(asset.includes(Buffer.from('ANIM')), pose + ' uses an actual loop');
 }
+
+const isolatedFrame = slot.slice(slot.indexOf('function CompanionFrame('), slot.indexOf('const styles =')) + '\nthis.render = CompanionFrame;';
+const spriteHooks = {};
+const spriteFrames = Object.fromEntries(gesture.COMPANION_REACTIONS.map(({pose}) => [pose,{ motion: pose + ':motion', still: pose + ':still' }]));
+const context = {
+  React:{createElement:(name,props,...children)=>({name,props,children})},
+  View:'View', Image:'Image', StyleSheet:{absoluteFill:{}}, frames:spriteFrames,
+  useRef: initial=>spriteHooks.ref ??= {current:initial},
+  useMemo:(fn, deps)=>{
+    const key=deps.join('/');
+    if(spriteHooks.key!==key){spriteHooks.key=key;spriteHooks.memo=fn();}
+    return spriteHooks.memo;
+  },
+  useState: initial=>[Object.hasOwn(spriteHooks,'state') ? spriteHooks.state : initial,(next)=>{spriteHooks.state=next;}],
+};
+require('node:vm').runInNewContext(ts.transpileModule(isolatedFrame,{compilerOptions:{jsx:ts.JsxEmit.React}}).outputText,context);
+const render = (pose, still=false, size=68) => context.render({pose,still,size,frameKey:pose+':'+still}).children.map(node=>node.props);
+let [back, front]=render('idle');
+assert.equal(back.style[1].opacity,1); // Cold launch renders a paintable Idle still.
+front.onDisplay();
+const staleFlight=render('loading')[1];
+[back,front]=render('idle', false, 48); // Permission/voice cancellation + keyboard resizing.
+staleFlight.onDisplay();
+assert.equal(render('idle', false, 48)[0].style[1].opacity,1);
+const flight=render('loading')[1];
+front.onDisplay();
+assert.equal(render('loading')[0].style[1].opacity,1);
+flight.onDisplay();
+[back,front]=render('loading',true);
+assert.equal(back.source,'loading:still');
+assert.equal(back.style[1].opacity,1);
+assert.equal(front.source,'loading:still');
+assert.equal(front.autoplay,false);
+front.onDisplay();
+assert.equal(render('loading',true)[1].style[1].opacity,1);
+
 assert.doesNotMatch(slot, /requestPermissionsAsync|SpeechRecognitionModule/);
 assert.match(slot, /if \(count === 3\) \{\s*resetTaps\(\);\s*playNextAnimation\(\);\s*return;/);
 assert.match(slot, /const openSettings = \(\) => \{\s*resetTaps\(\);\s*if \(gestures && inputGate.current.visible && !inputGate.current.voiceListening\) onOpenSettings\?\.\(\);/);
