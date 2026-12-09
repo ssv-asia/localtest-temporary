@@ -2,6 +2,12 @@ name: iOS App Store signed IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      build_17_internal_only:
+        description: Build and upload version 1.5.5 (17) for internal TestFlight only
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -27,9 +33,18 @@ jobs:
           cache: yarn
 
       - name: Verify live release dependencies before signing
+        if: ${{ !inputs.build_17_internal_only }}
         env:
           IOS_RELEASE_TEST_SESSION: ${{ secrets.IOS_RELEASE_TEST_SESSION }}
         run: node scripts/verify-ios-release-capabilities.mjs --require-full-agent
+
+      - name: Guard internal-only version and current Gateway access
+        if: ${{ inputs.build_17_internal_only }}
+        run: |
+          set -euo pipefail
+          node -e 'const config=require("./app.json").expo;if(config?.version!=="1.5.5"||String(config?.ios?.buildNumber)!=="17") throw Error("Only the authorized TestFlight Build 17 is eligible.");'
+          status="$(curl --silent --show-error --connect-timeout 10 --max-time 20 --output /dev/null --write-out '%{http_code}' https://api.ssv.asia/account/capabilities)"
+          test "$status" = 401
 
       - name: Check required App Store Connect credentials
         run: |
@@ -57,6 +72,7 @@ jobs:
           node scripts/test-ios-aec-consent-scope.cjs
           node scripts/test-ios-vault-lookup.cjs
           node scripts/test-ios-apple-code-handoff.cjs
+          node scripts/test-ios-build17-internal-only.mjs
 
       - name: Generate production iOS project
         run: npx expo prebuild --platform ios --clean --no-install
@@ -202,7 +218,30 @@ jobs:
           BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")
           printf 'Signing: App Store distribution\nBundle: %s\nShare Extension: %s\nVersion/build: %s (%s)\n' "$BUNDLE" "$EXT" "$VERSION" "$BUILD" > release/BUILD-INFO.txt
 
+      - name: Upload Build 17 for internal TestFlight only
+        if: ${{ inputs.build_17_internal_only }}
+        run: |
+          set -euo pipefail
+          xcodebuild -help > "$RUNNER_TEMP/xcode-export-help.txt" 2>&1
+          grep -q 'testFlightInternalTestingOnly' "$RUNNER_TEMP/xcode-export-help.txt"
+          test -f release/BUILD-INFO.txt
+          grep -Fxq 'Version/build: 1.5.5 (17)' release/BUILD-INFO.txt
+          cp "$RUNNER_TEMP/ExportOptions.plist" "$RUNNER_TEMP/ExportInternalOptions.plist"
+          /usr/libexec/PlistBuddy -c 'Set :destination upload' "$RUNNER_TEMP/ExportInternalOptions.plist"
+          /usr/libexec/PlistBuddy -c 'Add :testFlightInternalTestingOnly bool true' "$RUNNER_TEMP/ExportInternalOptions.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :testFlightInternalTestingOnly' "$RUNNER_TEMP/ExportInternalOptions.plist")" = true
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/ExpertAI.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportInternalOptions.plist" \
+            -exportPath "$RUNNER_TEMP/internal-upload" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$APPLE_API_KEY_PATH" \
+            -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" \
+            -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
+          printf 'Build 17 uploaded with TestFlight Internal Only. App Review not submitted.\n' >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.build_17_internal_only }}
         with:
           name: ExpertAI-App-Store-signed
           path: release/

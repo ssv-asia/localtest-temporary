@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const sign=fs.readFileSync('.github/workflows/ios-app-store-signed.yml','utf8');
+const normal=fs.readFileSync('.github/workflows/ios-app-store-upload.yml','utf8');
+assert.match(sign,/build_17_internal_only:[\s\S]*?default: false/);
+assert.match(sign,/before signing[\s\S]*?!inputs\.build_17_internal_only[\s\S]*?--require-full-agent/);
+assert.match(sign,/Guard internal-only version[\s\S]*?buildNumber\)!=="17"/);
+assert.match(sign,/Upload Build 17 for internal TestFlight only[\s\S]*?Set :destination upload[\s\S]*?Add :testFlightInternalTestingOnly bool true[\s\S]*?xcodebuild -exportArchive/);
+assert.match(sign,/actions\/upload-artifact@v4[\s\S]*?!inputs\.build_17_internal_only[\s\S]*?ExpertAI-App-Store-signed/);
+assert.match(normal,/--require-full-agent/);
+assert.doesNotMatch(normal,/build_17_internal_only/);
+console.log('PASS Build 17 internal-only build cannot supply a distribution artifact or weaken the App Review gates.');
