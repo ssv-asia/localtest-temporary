@@ -59,6 +59,7 @@ import NetInfo from '@react-native-community/netinfo';
 import { APP_LOCK_AVAILABLE, authenticate, getAppLockMode } from '@/lib/app-lock';
 import { classifyMemoryTrigger, fetchMemory, hasMemorySupport, mergeMemoryFact, saveMemory } from '@/lib/memory';
 import { buildHistoryForSend, clearCompactionState } from '@/lib/compaction';
+import { canRetryChat, captureChatRetryScope, type ChatRetryScope } from '@/features/chat/network-retry-scope';
 import { speakText, stopSpeaking } from '@/lib/tts';
 import { cancelChatJob, ChatJobRequestError, createChatJob, createChatJobHandoff, getChatJob, pauseChatJob, resumeChatJob, retryChatJob, runChatJobNow } from '@/lib/chat-jobs';
 import { forgetChatJob, forgetChatJobIntent, readChatJobHistory, reconcilePendingChatJobs, recordChatJobHistory, rememberChatJob, rememberChatJobIntent } from '@/lib/chat-job-store';
@@ -1283,13 +1284,13 @@ export default function SimpleChatScreen() {
   // lost, not a dead end) and auto-retried on reconnect / app-foreground / a
   // backoff timer. The user sees an honest "waiting to reconnect" state with a
   // manual "Retry now" — same model as iMessage/WhatsApp's clock → tick.
-  type QueuedSend = { history: ChatMessage[]; assistantId: string; attempts: number; conversationId: string; durable?: boolean; jobId?: string; manualHold?: boolean };
+  type QueuedSend = { scope: ChatRetryScope | null; history: ChatMessage[]; assistantId: string; attempts: number; conversationId: string; durable?: boolean; jobId?: string; manualHold?: boolean };
   // Key recovery state by assistant message so concurrent conversations cannot
   // overwrite one another's retry history or timers.
   const queuedSendsRef = useRef<Map<string, QueuedSend>>(new Map());
   const retryTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const durableJobIdsRef = useRef<Map<string, { jobId: string; conversationId: string }>>(new Map());
-  const flushQueuedSendRef = useRef<(assistantId?: string) => void>(() => {});
+  const flushQueuedSendRef = useRef<(assistantId?: string, userInitiated?: boolean) => void>(() => {});
   const sendingRef = useRef(false);
   const sendingConversationRef = useRef<string | null>(null);
   const pauseResumeBusyRef = useRef(false);
@@ -1382,6 +1383,9 @@ export default function SimpleChatScreen() {
   const [extractCandidates, setExtractCandidates] = useState<string[]>([]);
 
   const [session, setSession] = useState<Session | null>(null);
+  const networkRetryFocused = useIsFocused();
+  const retryLiveScope = useRef({ scope: captureChatRetryScope(session, conversationId), focused: networkRetryFocused });
+  retryLiveScope.current = { scope: captureChatRetryScope(session, conversationId), focused: networkRetryFocused };
   type AgentPhase = 'idle' | 'connecting' | 'thinking' | 'using_tool' | 'synthesizing' | 'paused' | 'reconnecting';
   const [agentActivity, setAgentActivity] = useState<Record<string, { phase: AgentPhase; tools: string[] }>>({});
   const [agentToolRuns, setAgentToolRuns] = useState<Record<string, { name: string; status: 'running' | 'complete' | 'failed'; startedAt: number; durationMs?: number }[]>>({});
@@ -1584,22 +1588,13 @@ export default function SimpleChatScreen() {
             savedConversations ??= await listConversations();
             const saved = savedConversations.find((conversation) => conversation.id === item.conversationId);
             if (saved) {
-              const failedIndex = saved.messages.findIndex((message) => message.id === item.assistantMessageId);
-              const retryMessages = failedIndex >= 0 ? saved.messages.slice(0, failedIndex) : saved.messages;
               await saveConversation(saved.id, saved.messages.map((message) => message.id === item.assistantMessageId
                 ? { ...message, text: emptyError }
                 : message), saved.modelId);
               if (!scheduled) {
-                const lastUserText = [...retryMessages].reverse().find((message) => message.role === 'user')?.text || '';
-                const retryHistory = await buildHistoryForSend(
-                  saved.id,
-                  buildSystemContextMessage(currentStyleOpts(lastUserText)),
-                  retryMessages,
-                  session,
-                  saved.modelId,
-                );
                 queuedSendsRef.current.set(item.assistantMessageId, {
-                  history: retryHistory,
+                  scope: null,
+                  history: [],
                   assistantId: item.assistantMessageId,
                   attempts: 0,
                   conversationId: item.conversationId,
@@ -1675,18 +1670,9 @@ export default function SimpleChatScreen() {
               : message);
             await saveConversation(saved.id, failedMessages, saved.modelId);
             if (item.state.status === 'failed' && item.state.retryable !== false) {
-              const failedIndex = saved.messages.findIndex((message) => message.id === item.assistantMessageId);
-              const retryMessages = failedIndex >= 0 ? saved.messages.slice(0, failedIndex) : saved.messages;
-              const lastUserText = [...retryMessages].reverse().find((message) => message.role === 'user')?.text || '';
-              const retryHistory = await buildHistoryForSend(
-                saved.id,
-                buildSystemContextMessage(currentStyleOpts(lastUserText)),
-                retryMessages,
-                session,
-                saved.modelId,
-              );
               queuedSendsRef.current.set(item.assistantMessageId, {
-                history: retryHistory,
+                scope: null,
+                history: [],
                 assistantId: item.assistantMessageId,
                 attempts: 1,
                 conversationId: item.conversationId,
@@ -3252,6 +3238,7 @@ export default function SimpleChatScreen() {
               success = hasAnswerContent();
               if (success) queuedSendsRef.current.delete(assistantId);
               else queuedSendsRef.current.set(assistantId, {
+                scope: captureChatRetryScope(session, runtime.conversationId),
                 history: turnHistory,
                 assistantId,
                 attempts: 0,
@@ -3517,7 +3504,7 @@ export default function SimpleChatScreen() {
                     /* reporting must never throw */
                   }
                 }
-                queuedSendsRef.current.set(assistantId, { history, assistantId, attempts, conversationId: runtime.conversationId });
+                queuedSendsRef.current.set(assistantId, { scope: captureChatRetryScope(session, runtime.conversationId), history, assistantId, attempts, conversationId: runtime.conversationId });
                 setAgentActivity((previous) => ({ ...previous, [runtime.conversationId]: { phase: stillTrying ? 'reconnecting' : 'idle', tools: previous[runtime.conversationId]?.tools || [] } }));
                 setMessages((prev) =>
                   prev.map((m) =>
@@ -3640,7 +3627,7 @@ export default function SimpleChatScreen() {
                         : m));
                       const pollControl = { cancelled: false, conversationId: runtime.conversationId };
                       activeDurablePollsRef.current.set(assistantId, pollControl);
-                      const durableHistory: QueuedSend = { history, assistantId, attempts: 0, conversationId: runtime.conversationId, durable: true, jobId: durable.jobId };
+                      const durableHistory: QueuedSend = { scope: captureChatRetryScope(session, runtime.conversationId), history, assistantId, attempts: 0, conversationId: runtime.conversationId, durable: true, jobId: durable.jobId };
                       queuedSendsRef.current.set(assistantId, durableHistory);
                       void (async () => {
                         let latest = durable;
@@ -3721,7 +3708,7 @@ export default function SimpleChatScreen() {
                             // A terminal empty result cannot be retried through
                             // the completed job ID. Keep the exact original
                             // history for an explicit new generation instead.
-                            queuedSendsRef.current.set(assistantId, { history, assistantId, attempts: 0, conversationId: runtime.conversationId });
+                            queuedSendsRef.current.set(assistantId, { scope: captureChatRetryScope(session, runtime.conversationId), history, assistantId, attempts: 0, conversationId: runtime.conversationId });
                             await forgetChatJob(durable.jobId);
                             await forgetChatJobIntent(assistantId);
                           } else {
@@ -4092,7 +4079,7 @@ export default function SimpleChatScreen() {
         await markScheduledTaskRunSafely(scheduled.id, 'exhausted', emptyError);
         void NotificationsService.notifyTaskFailed(scheduled.prompt, emptyError, scheduled.id, targetConversationId);
       } else {
-        queuedSendsRef.current.set(assistantId, { history, assistantId, attempts: 0, conversationId: targetConversationId });
+        queuedSendsRef.current.set(assistantId, { scope: captureChatRetryScope(session, targetConversationId), history, assistantId, attempts: 0, conversationId: targetConversationId });
       }
       // An empty terminal result is a failed user task even if the Gateway's
       // transport status is completed. Keep one accurate, deduplicated history row.
@@ -4167,7 +4154,7 @@ export default function SimpleChatScreen() {
       }
       durableJobIdsRef.current.delete(assistantId);
       if (latest.status === 'failed' && latest.retryable !== false) {
-        queuedSendsRef.current.set(assistantId, { history, assistantId, attempts: attempt + 1, conversationId: targetConversationId, durable: true, jobId: durable.jobId });
+        queuedSendsRef.current.set(assistantId, { scope: captureChatRetryScope(session, targetConversationId), history, assistantId, attempts: attempt + 1, conversationId: targetConversationId, durable: true, jobId: durable.jobId });
       } else {
         queuedSendsRef.current.delete(assistantId);
       }
@@ -4388,17 +4375,26 @@ export default function SimpleChatScreen() {
 
   // Re-run a held send from its exact stored history. Called by the backoff timer,
   // the "Retry now" button, and on app-foreground.
-  const flushQueuedSend = useCallback(async (assistantId?: string) => {
+  const flushQueuedSend = useCallback(async (assistantId?: string, userInitiated = false) => {
     if (Platform.OS === 'ios' && !aiDisclosureAccepted) {
       // Explicit Retry Now can show consent; passive foreground recovery cannot.
-      if (assistantId) setShowAiDisclaimer(true);
+      if (userInitiated) setShowAiDisclaimer(true);
       return;
     }
+    const allowed = (queued: QueuedSend) => {
+      const live = retryLiveScope.current;
+      return canRetryChat(queued.scope, live.scope, loadedConversationIdRef.current, live.focused && AppState.currentState === 'active');
+    };
     const q = assistantId
       ? queuedSendsRef.current.get(assistantId)
-      : [...queuedSendsRef.current.values()].find((queued) => !queued.manualHold);
+      : [...queuedSendsRef.current.values()].find((queued) => allowed(queued) && !queued.manualHold);
     if (!q) {
-      void reconcileDurableJobs();
+      if (userInitiated) setError({ message: 'There is no verified request to retry in this chat. Check the task status or start a fresh request.', notCharged: true });
+      else void reconcileDurableJobs();
+      return;
+    }
+    if (!allowed(q)) {
+      if (userInitiated) setError({ message: 'This earlier request could not be verified for this chat and sign-in. Nothing was sent again. Check the task status or start a fresh request.', notCharged: true });
       return;
     }
     if (q.manualHold) return;
@@ -4421,18 +4417,16 @@ export default function SimpleChatScreen() {
         if (result.success) queuedSendsRef.current.delete(q.assistantId);
         return;
       } catch (retryError) {
-        // An expired job is the one safe case for creating a replacement: the
-        // gateway has explicitly confirmed that the old authoritative record
-        // no longer exists. Timeouts and auth errors must keep the old job as
-        // the source of truth to avoid duplicate generations.
+        // An unavailable job does not establish ownership or whether a prior run had effects.
         if (retryError instanceof ChatJobRequestError && retryError.status === 404) {
-          try {
-            const replacement = await runDurableCompletion(q.history, q.assistantId, q.attempts + 1, undefined, generation, q.conversationId);
-            if (replacement.success) queuedSendsRef.current.delete(q.assistantId);
-            return;
-          } catch {
-            // Fall through to the durable retry backoff below.
-          }
+          pendingTurnsRef.current.delete(q.assistantId);
+          releaseConversationSend(q.conversationId);
+          if (!allowed(q)) return;
+          const message = 'The earlier task could not be verified. No replacement was sent. Check the task status before starting a fresh request.';
+          setMessages((prev) => prev.map((item) => item.id === q.assistantId
+            ? { ...item, streaming: false, queued: false, failed: true, text: message }
+            : item));
+          return;
         }
         // Do not fall back to a second live generation here: the durable job
         // may still be running if this request timed out after reaching the
@@ -5663,7 +5657,7 @@ export default function SimpleChatScreen() {
     const queued = queuedSendsRef.current.get(assistantId);
     if (queued) {
       queued.manualHold = false;
-      void flushQueuedSend(assistantId);
+      void flushQueuedSend(assistantId, true);
       return;
     }
     const message = messagesRef.current.find((item) => item.id === assistantId);

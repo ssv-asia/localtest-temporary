@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
-import { ChatJobRequestError, createChatJob, getChatJob, retryChatJob, type ChatJob } from './chat-jobs';
+import { getChatJob, retryChatJob, type ChatJob } from './chat-jobs';
 import type { ChatMessage } from './gateway-client';
 
 const STORAGE_KEY = '@expert-ai/pending-chat-jobs-v1';
@@ -105,7 +105,8 @@ export async function rememberChatJob(job: PendingChatJob): Promise<void> {
 }
 
 /** Write the create intent before the network request so a process kill cannot
- * orphan a server job. The gateway idempotency key makes re-attachment safe. */
+ * lose the queued request. A reopened device without verified ownership
+ * must not automatically repost this local request body. */
 export async function rememberChatJobIntent(job: Omit<PendingChatJob, 'jobId'> & { idempotencyKey: string; model: string; messages: ChatMessage[] }): Promise<void> {
   const operation = writeChain.then(async () => {
     const items = await readAll();
@@ -153,11 +154,11 @@ export async function reconcilePendingChatJobs(token: string): Promise<Reconcile
       const batch = pending.slice(offset, offset + 4);
       const recovered = await Promise.all(batch.map(async (item) => {
         try {
-          if (!item.jobId) {
-            if (!item.idempotencyKey || !item.model || !item.messages) return { item, state: null };
-            const created = await createChatJob({ token, idempotencyKey: item.idempotencyKey, model: item.model, messages: item.messages, conversationId: item.conversationId, pushToken: item.pushToken, scheduledFor: item.scheduledFor });
-            return { item: { ...item, jobId: created.jobId }, state: created };
-          }
+          // Device history does not prove which account authorized this create.
+          // A persisted idempotency key is scoped under the current account
+          // on the Gateway, so a replay could create a fresh cross-account
+          // task. Retain the intact record but never repost it automatically.
+          if (!item.jobId) return { item, state: null };
           let state = await getChatJob(token, item.jobId);
           // Mirror the gateway's stale-running threshold so a cold start can
           // recover a job whose Worker invocation died without a final state.
@@ -165,42 +166,19 @@ export async function reconcilePendingChatJobs(token: string): Promise<Reconcile
             state = await retryChatJob(token, item.jobId);
           }
           return { item, state };
-        } catch (error) {
-          if (Platform.OS === 'ios' && item.jobId && error instanceof ChatJobRequestError && error.status === 404) {
-            // A known job ID that the Gateway definitively no longer has must
-            // not remain in the iOS outbox forever. Reconciliation will expose
-            // it as a retryable terminal local state and release linked tasks.
-            return {
-              item,
-              state: null,
-              rejected: true as const,
-              rejectionMessage: 'The Gateway no longer has this background job. Retry the request to start a fresh run.',
-            };
-          }
-          // A permanent validation rejection cannot turn into an accepted job
-          // on retry. Return it to the caller so scheduled work can fall back
-          // to its saved local reminder instead of staying stuck forever.
-          // Keep auth, conflict, rate-limit, and network errors in the outbox:
-          // those can still represent a previously accepted idempotent job.
-          if (!item.jobId && error instanceof ChatJobRequestError && (error.status === 400 || error.status === 422)) {
-            return { item, state: null, rejected: true as const, rejectionMessage: 'The Gateway rejected this request before creating a job. Retry the chat or use the saved local task.' };
-          }
+        } catch {
+          // A 404 can hide ownership as well as represent an expired job.
+          // Do not show another account a rejection or drop its saved entry.
           // Preserve the item through temporary offline/auth/network failures.
           return { item, state: null };
         }
       }));
-      for (const { item, state, rejected, rejectionMessage } of recovered) {
+      for (const { item, state } of recovered) {
         if (!state) {
-          if (rejected) results.push({ ...item, state: null, rejected: true, rejectionMessage });
-          else keep.push(item);
+          keep.push(item);
           continue;
         }
-        // A process can die after persisting the create intent but before the
-        // server response is written locally. The idempotent create call above
-        // safely reattaches to that server job; persist the recovered ID now
-        // so subsequent launches reconcile by job ID instead of recreating by
-        // idempotency key and so the caller receives the recovered state.
-        const resolvedItem = item.jobId ? item : { ...item, jobId: state.jobId };
+        const resolvedItem = item;
         const terminal = ['completed', 'failed', 'cancelled', 'dead_letter'].includes(state.status);
         if (Platform.OS === 'ios' && state.expiresAt <= now && !terminal) {
           results.push({
