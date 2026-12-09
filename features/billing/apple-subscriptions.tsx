@@ -335,7 +335,7 @@ export function AppleSubscriptions({ colors, onEntitlementUpdated, accountRefres
       <Pressable disabled={!iap.connected || !selectedProduct || busyProduct !== null || restoring} onPress={() => void startPurchase(selectedSku)} style={[styles.purchase, { backgroundColor: accent, opacity: !iap.connected || !selectedProduct || busyProduct !== null || restoring ? 0.55 : 1 }]}>
         {busyProduct === selectedSku ? <ActivityIndicator color={foregroundOnAccent} /> : <Text style={{ color: foregroundOnAccent, fontFamily: Fonts.sansSemiBold, fontSize: 13 }}>{selectedProduct ? `Subscribe · ${selectedProduct.displayPrice} / ${period === 'monthly' ? 'month' : 'week'}` : 'Subscription unavailable'}</Text>}
       </Pressable>
-      {productsLoaded && !selectedProduct ? <Text style={[styles.status, { color: colors.textSecondary }]}>Apple did not return this product for the current storefront. Confirm the product is cleared for sale and available in App Store Connect.</Text> : null}
+      {productsLoaded && !selectedProduct ? <Text style={[styles.status, { color: colors.textSecondary }]}>This plan is unavailable from the App Store right now. Reload plans to check again, or try another plan.</Text> : null}
       {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
       {iap.connected && (!productsLoaded || !selectedProduct) ? (
         <Pressable disabled={refreshingProducts} onPress={() => void reloadProducts()} style={styles.restore}>
@@ -348,7 +348,7 @@ export function AppleSubscriptions({ colors, onEntitlementUpdated, accountRefres
       <Pressable accessibilityRole="button" testID="ios-subscription-manage" onPress={() => void manageAppleSubscriptions()} style={styles.restore}>
         <Text style={[styles.restoreText, { color: colors.text }]}>Manage or cancel Apple subscription</Text>
       </Pressable>
-      <Text style={[styles.legal, { color: colors.textTertiary }]}>Subscription payment, renewal, and cancellation are managed by Apple.</Text>
+      <Text style={[styles.legal, { color: colors.textTertiary }]}>Apple bills the price shown every selected period. Your subscription renews automatically unless you cancel. Manage or cancel it in Apple Subscriptions.</Text>
     </View>
   );
 }

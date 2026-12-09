@@ -56,3 +56,7 @@ function create(os,{cancel=false,granted=true}={}) {
  assert.match(paywall,/selectedProduct\.displayPrice[\s\S]{0,50}per|displayPrice[\s\S]{0,40}period/);
  console.log('PASS: iOS selected-photo picker never requests gallery permission; cancel/camera/other platform behavior and StoreKit disclosure wiring checked.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
+
+const renewalCopy = require('node:fs').readFileSync('features/billing/apple-subscriptions.tsx', 'utf8');
+require('node:assert/strict').match(renewalCopy, /bills the price shown.*renews automatically unless you cancel.*Apple Subscriptions/);
+require('node:assert/strict').doesNotMatch(renewalCopy, /Confirm the product is cleared for sale/);
