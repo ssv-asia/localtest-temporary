@@ -28,7 +28,7 @@ assert.ok(nextButton.includes("onPress={() => page === 4 ? onFinish() : go(page 
 assert.ok(tour.includes("button('Skip intro', onFinish)"));
 assert.ok(chat.includes("onFinish={() => { void dismissOnboarding(); }}"));
 assert.match(tour,/Practice: /);
-assert.match(tour, /label: 'Expert AI for Android'[^\n]*url: 'https:\/\/play\.google\.com\/store\/apps\/details\?id=com\.ssvasia\.expertai'/);
+assert.doesNotMatch(tour, /Google Play|play[.]google[.]com|Expert AI for Android/i);
 assert.match(tour, /downloads\.map\(device =>[\s\S]*?accessibilityRole="link"[\s\S]*?onPress=\{\(\) => open\(device\.url\)\}/);
 assert.doesNotMatch(tour,/createManagedArchive|fetch\(|sendText|runScheduledTask|requestPermissions|acceptAiDisclosure|startFreeTrial/);
 assert.match(chat,/onTrial=\{\(\) => \{ void dismissOnboarding\(\); setTrialGateOpen\(true\); \}\}/);
