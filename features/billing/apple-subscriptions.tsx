@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { createPurchaseFlow, getAvailablePurchases, useIAP, type ProductSubscription } from 'expo-iap';
+import { ActivityIndicator, Alert, Image, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { createPurchaseFlow, getAvailablePurchases, showManageSubscriptionsIOS, useIAP, type ProductSubscription } from 'expo-iap';
 
 import { Fonts } from '@/constants/theme';
 import { APPLE_SUBSCRIPTION_IDS, APPLE_SUBSCRIPTION_SKUS, planFeatureLines, TIER_STORE_PLANS, type PlanBillingPeriod } from '@/lib/plan-catalog';
@@ -32,6 +32,22 @@ const OWLS: Record<number, string> = {
   13: '04-expert-256-3.webp',
   14: '10-foundational-enterprise-256-4.webp',
 };
+
+const APPLE_SUBSCRIPTIONS_URL = 'https://apps.apple.com/account/subscriptions';
+
+async function manageAppleSubscriptions() {
+  try {
+    await showManageSubscriptionsIOS();
+    return;
+  } catch {
+    // If StoreKit cannot present its sheet, let iOS open Apple's official page.
+  }
+  try {
+    await Linking.openURL(APPLE_SUBSCRIPTIONS_URL);
+  } catch {
+    Alert.alert('Could not open subscriptions', 'Open Settings, tap your Apple Account, then tap Subscriptions.');
+  }
+}
 
 export function AppleSubscriptions({ colors, onEntitlementUpdated, accountRefreshRevision, accountActive }: Props) {
   const [selected, setSelected] = useState(12);
@@ -329,7 +345,10 @@ export function AppleSubscriptions({ colors, onEntitlementUpdated, accountRefres
       <Pressable onPress={() => void restore()} disabled={restoring || busyProduct !== null} style={styles.restore}>
         {restoring ? <ActivityIndicator color={colors.text} /> : <Text style={[styles.restoreText, { color: colors.text }]}>Restore App Store purchases</Text>}
       </Pressable>
-      <Text style={[styles.legal, { color: colors.textTertiary }]}>Subscription payment, renewal, and cancellation are managed by Apple. Manage or cancel in Apple ID subscription settings.</Text>
+      <Pressable accessibilityRole="button" testID="ios-subscription-manage" onPress={() => void manageAppleSubscriptions()} style={styles.restore}>
+        <Text style={[styles.restoreText, { color: colors.text }]}>Manage or cancel Apple subscription</Text>
+      </Pressable>
+      <Text style={[styles.legal, { color: colors.textTertiary }]}>Subscription payment, renewal, and cancellation are managed by Apple.</Text>
     </View>
   );
 }
