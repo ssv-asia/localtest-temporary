@@ -8873,6 +8873,7 @@ export default function SimpleChatScreen() {
       <SimpleChatSettings
         visible={settingsOpen}
         startAtCompanion={settingsTarget === 'companion'}
+        onOpenGeneral={() => setSettingsTarget('general')}
         companionVoiceEnabled={companionVoiceEnabled}
         companionVoiceSaving={companionVoiceSaving}
         onCompanionVoiceChange={updateCompanionVoice}
@@ -8917,8 +8918,9 @@ export default function SimpleChatScreen() {
         onCloudCheckIn={(enabled) => { void verifiedIosConsent.toggleCloudCheckIn(enabled); }}
         onAccept={() => { void verifiedIosConsent.decide('accept'); }}
         onWithdraw={() => { void verifiedIosConsent.decide('withdraw'); }}
-        onRetry={() => { void verifiedIosConsent.load(); }} onClose={closeAiDisclosure}
-        onReauthenticate={verifiedIosConsent.state?.needsSignIn ? () => {
+        onRetry={verifiedIosConsent.state?.recovery === 'retry' ? () => { void verifiedIosConsent.load(); } : undefined}
+        onClose={closeAiDisclosure}
+        onReauthenticate={verifiedIosConsent.state?.recovery === 'sign_in' ? () => {
           reauthAfterConsentRef.current = true;
           closeAiDisclosure();
         } : undefined}

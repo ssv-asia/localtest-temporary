@@ -4,7 +4,7 @@ import type { ProposedConsentReceipt } from './ios-review-contract-proposal';
 import { openExternalUrl } from '@/lib/open-external-url';
 
 type Props = { visible: boolean; isDark: boolean; receipt: ProposedConsentReceipt | null; busy: boolean;
-  error: string | null; cloudCheckIn: boolean; onCloudCheckIn: (enabled: boolean) => void; onAccept: () => void; onWithdraw: () => void; onRetry: () => void; onClose: () => void; onReauthenticate?: () => void; onDismiss?: () => void };
+  error: string | null; cloudCheckIn: boolean; onCloudCheckIn: (enabled: boolean) => void; onAccept: () => void; onWithdraw: () => void; onRetry?: () => void; onClose: () => void; onReauthenticate?: () => void; onDismiss?: () => void };
 
 export function IosAiConsentModal({ visible, isDark, receipt, busy, error, cloudCheckIn, onCloudCheckIn,
   onAccept, onWithdraw, onRetry, onClose, onReauthenticate, onDismiss }: Props) {
@@ -22,7 +22,7 @@ export function IosAiConsentModal({ visible, isDark, receipt, busy, error, cloud
           <ScrollView contentContainerStyle={styles.content}>
             <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>AI data sharing</Text>
             <Text style={{ color: colors.text }}>
-              Expert AI asks before sharing data with the services below. Your draft won’t be sent from this screen. You can continue using local notes without sharing.
+              {receipt ? 'Expert AI asks before sharing data with the services below. ' : ''}Your draft won’t be sent from this screen. You can continue using local notes without sharing.
             </Text>
             {busy ? <ActivityIndicator accessibilityLabel="Checking AI data settings" /> : null}
             {error ? <Text accessibilityRole="alert" style={{ color: colors.text }}>{error}</Text> : null}
@@ -45,8 +45,8 @@ export function IosAiConsentModal({ visible, isDark, receipt, busy, error, cloud
                   value={cloudCheckIn} onValueChange={onCloudCheckIn} />
               </View> : null}
               {receipt.accepted ? action('Withdraw permission', onWithdraw) : action('Allow AI data sharing', onAccept)}
-            </> : error ? (onReauthenticate ? action('Sign in again', onReauthenticate) : action('Try again', onRetry)) : null}
-            {action(receipt?.accepted ? 'Done' : 'Not now', onClose)}
+            </> : error ? (onReauthenticate ? action('Sign in again', onReauthenticate) : onRetry ? action('Try again', onRetry) : null) : null}
+            {action(receipt?.accepted ? 'Done' : error && !onRetry && !onReauthenticate ? 'Close' : 'Not now', onClose)}
           </ScrollView>
         </View>
       </View>

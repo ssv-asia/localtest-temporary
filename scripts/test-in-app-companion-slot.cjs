@@ -25,6 +25,19 @@ assert.equal(gesture.companionKeyboardBlocks('agent-cloud', false), false);
 assert.equal(new Set(gesture.COMPANION_REACTIONS.map(entry => entry.pose)).size, 8);
 assert.equal(gesture.nextCompanionReaction(8).pose, gesture.nextCompanionReaction(0).pose);
 const { shouldShowCompanionSlot, companionSlotPose, companionTravel, companionSpriteSize, companionOffsets, parseCompanionAnchor, companionDragAnchor } = dest;
+assert.equal(dest.parseIosOwlSize(null), 'Medium');
+assert.equal(dest.parseIosOwlSize('unknown'), 'Medium');
+assert.equal(dest.parseIosOwlSize('Small'), 'Small');
+assert.equal(dest.parseIosOwlSize('Large'), 'Large');
+assert.equal(dest.companionStatus(false, false), 'Ready');
+assert.equal(dest.companionStatus(true, false), 'Thinking');
+assert.equal(dest.companionStatus(true, true), 'Listening');
+for (const [pref, size] of Object.entries(dest.IOS_OWL_SIZES)) {
+  assert.equal(companionSpriteSize('simple-chat', 390, 500, pref), size);
+  assert.equal(companionSpriteSize('agent-cloud', 390, 500, pref), size);
+}
+assert.equal(companionSpriteSize('simple-chat', 390, 100, 'Large'), 68);
+assert.equal(companionSpriteSize('simple-chat', 390, 80, 'Large'), 48);
 const ready = { native: true, focused: true, active: true, blocked: false, keyboard: false, hidden: false };
 assert.equal(shouldShowCompanionSlot(ready), true);
 for (const [key, value] of [['native', false], ['focused', false], ['active', false],
@@ -132,7 +145,13 @@ if (!read('app/simple-chat.tsx').includes('<FloatingOwl')) {
   assert.match(simple, /onOpenSettings=\{Platform.OS === 'ios' \? \(\) => \{ Keyboard.dismiss\(\); setSettingsTarget\('companion'\);/);
   assert.match(simple, /startAtCompanion=\{settingsTarget === 'companion'\}/);
   const settings=read('components/simple-chat-settings.tsx');
-  assert.match(settings, /startAtCompanion \? companionSection : null[\s\S]*?Theme Presets[\s\S]*?!startAtCompanion \? companionSection : null/);
+  assert.match(simple, /onOpenGeneral=\{\(\) => setSettingsTarget\('general'\)\}/);
+  assert.match(settings, /startAtCompanion \? 'Owl Settings' : 'Settings'/);
+  assert.match(settings, /!startAtCompanion && onReplayOnboarding/);
+  assert.match(settings, /startAtCompanion \? <>\s*\{companionSection\}[\s\S]*?testID="owl-open-chat-settings"[\s\S]*?onPress=\{onOpenGeneral\}[\s\S]*?<>\s*\{\/\* Theme Presets/);
+  assert.match(settings, /SecureStore\.setItemAsync\(IOS_OWL_SIZE_KEY, size\)/);
+  assert.match(slot, /SecureStore\.getItemAsync\(IOS_OWL_SIZE_KEY\)/);
+  assert.match(slot, /testID="owl-status"[\s\S]*?>\{status\}<\/Text>/);
   assert.match(simple, /setCompanionVoiceEnabled\(value === 'true'\)/);
   const mic = read('components/voice-input-button.tsx');
   assert.match(mic, /useImperativeHandle\(controlsRef, \(\) => \(\{ toggle: handlePress \}\)\)/);

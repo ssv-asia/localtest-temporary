@@ -24,13 +24,19 @@ export async function requireVerifiedIosAgentConsent(paired = false, cloudCheckI
   } catch { throw new Error(message); }
   finally { clearTimeout(timer); }
 }
-type ViewState = { token: string; receipt: ProposedConsentReceipt | null; busy: boolean; error: string | null; needsSignIn?: boolean };
-const needsSignIn = (error: unknown) => error instanceof IosAiSessionUpgradeError && error.reason === 'reauthenticate';
-const fromError = (error: unknown) => needsSignIn(error)
-  ? 'Sign in again to review AI data sharing. Your draft is still here.'
-  : error instanceof IosReviewContractError && error.code === 'version_changed'
-  ? 'The AI data notice changed. Review the new notice before sending.'
-  : 'Could not verify AI data settings. Your draft is still here. Try again.';
+type ViewState = { token: string; receipt: ProposedConsentReceipt | null; busy: boolean; error: string | null; recovery?: 'retry' | 'sign_in' | 'close' };
+export function describeIosConsentFailure(error: unknown): { error: string; recovery: NonNullable<ViewState['recovery']> } {
+  if (error instanceof IosAiSessionUpgradeError && error.reason === 'reauthenticate') {
+    return { error: 'Sign in again to review AI data sharing. Your draft is still here.', recovery: 'sign_in' };
+  }
+  if (error instanceof IosReviewContractError && error.code === 'unsupported') {
+    return { error: 'Cloud AI is not available for this iOS session yet. Nothing was sent, and your draft is still here.', recovery: 'close' };
+  }
+  if (error instanceof IosReviewContractError && error.code === 'version_changed') {
+    return { error: 'The AI data notice changed. Review the new notice before sending.', recovery: 'retry' };
+  }
+  return { error: 'Could not verify AI data settings. Nothing was sent, and your draft is still here.', recovery: 'retry' };
+}
 
 export function useVerifiedIosConsent(token: string | undefined, visible: boolean, close: () => void) {
   const [state, setState] = useState<ViewState | null>(null);
@@ -77,7 +83,7 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
     }
     catch (error) {
       if (operation.current === op && currentToken.current === token) {
-        setState({token, receipt: null, busy: false, error: fromError(error), needsSignIn: needsSignIn(error)});
+        setState({token, receipt: null, busy: false, ...describeIosConsentFailure(error)});
         setAck({token, accepted: false});
       }
     } finally { clearTimeout(timer); if (operation.current === op) operation.current = null; }
@@ -108,7 +114,7 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
       if (operation.current === op && currentToken.current === token) close();
     } catch (error) {
       if (operation.current === op && currentToken.current === token) {
-        setState({token, receipt: null, busy: false, error: fromError(error)});
+        setState({token, receipt: null, busy: false, ...describeIosConsentFailure(error)});
       }
     } finally { clearTimeout(timer); if (operation.current === op) operation.current = null; }
   }, [state, token, apply, close, cloudCheckIn]);

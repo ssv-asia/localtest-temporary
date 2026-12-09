@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { AccessibilityInfo, AppState, Keyboard, PanResponder, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { cleanOwlName, OWL_NAME_STORAGE_KEY } from './owl-name';
-import { COMPANION_NAME_HEIGHT, DEFAULT_COMPANION_ANCHOR, companionDragAnchor, companionOffsets, companionSlotPose, companionSpriteSize, companionTravel, parseCompanionAnchor, shouldShowCompanionSlot, type CompanionAnchor, type CompanionSurface } from './companion-slot-policy';
+import { IOS_OWL_SIZE_KEY, companionStatus, parseIosOwlSize, type IosOwlSize, COMPANION_NAME_HEIGHT, DEFAULT_COMPANION_ANCHOR, companionDragAnchor, companionOffsets, companionSlotPose, companionSpriteSize, companionTravel, parseCompanionAnchor, shouldShowCompanionSlot, type CompanionAnchor, type CompanionSurface } from './companion-slot-policy';
 
 import { COMPANION_DOUBLE_DELAY_MS, COMPANION_REACTIONS, companionKeyboardBlocks, nextCompanionTapCount, nextCompanionReaction, type CompanionReaction } from './companion-gesture';
 
@@ -47,12 +47,13 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
   const [keyboard, setKeyboard] = useState(Keyboard.isVisible());
   const [reduceMotion, setReduceMotion] = useState(true);
   const [name, setName] = useState('');
+  const [iosSize, setIosSize] = useState<IosOwlSize>('Medium');
   const [bounds, setBounds] = useState({ width: 0, height: 0 });
   const [anchor, setAnchor] = useState<CompanionAnchor | null>(null);
   const [preview, setPreview] = useState<CompanionAnchor | null>(null);
   const positionKey = 'expert-ai.companion-position.v1.' + surface;
   const pendingPositionWrite = useRef(Promise.resolve());
-  const spriteSize = companionSpriteSize(surface, bounds.width, bounds.height);
+  const spriteSize = companionSpriteSize(surface, bounds.width, bounds.height, Platform.OS === 'ios' ? iosSize : undefined);
   const travel = useMemo(() => companionTravel(bounds.width, bounds.height, spriteSize), [bounds.width, bounds.height, spriteSize]);
   const keyboardBlocks = companionKeyboardBlocks(surface, keyboard);
   const visible = shouldShowCompanionSlot({ native, focused, active, blocked, keyboard: keyboardBlocks, hidden });
@@ -182,12 +183,18 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
     void SecureStore.getItemAsync(OWL_NAME_STORAGE_KEY).then(value => {
       if (current) setName(cleanOwlName(value ?? ''));
     }).catch(() => { if (current) setName(''); });
+    if (Platform.OS === 'ios') {
+      void SecureStore.getItemAsync(IOS_OWL_SIZE_KEY).then(value => {
+        if (current) setIosSize(parseIosOwlSize(value));
+      }).catch(() => {});
+    }
     return () => { current = false; };
   }, [native, focused, active, blocked, keyboardBlocks]);
 
   if (!visible) return null;
   const shownReaction = canPreview ? reaction : null;
   const pose = shownReaction?.current.pose ?? companionSlotPose(busy, voiceListening);
+  const status = Platform.OS === 'ios' ? companionStatus(busy, voiceListening) : '';
   const frameKey = pose + (reduceMotion ? ':still' : ':' + (shownReaction?.at ?? 'live'));
   return (
     <View testID="in-app-companion-slot" pointerEvents="box-none" style={styles.overlay}
@@ -196,7 +203,7 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
           ? current : { width: layout.width, height: layout.height });
       }}>
       {travel && anchor ? <View {...pan.panHandlers} style={[styles.position, { width: spriteSize, height: spriteSize }, companionOffsets(preview ?? anchor, travel)]}
-        accessible accessibilityLabel={name || 'Owl companion'}
+        accessible accessibilityLabel={(name || 'Owl companion') + (status ? ', ' + status : '')}
         accessibilityHint={onVoiceShortcut ? 'Drag to move. Double-tap to dictate, triple-tap for an animation, or hold for settings.'
           : gestures ? 'Drag to move. Triple-tap for an animation, or hold for settings.' : 'Drag to move the owl within this chat.'}
         accessibilityActions={gestures ? [...MOVE_ACTIONS, { name: 'animation', label: 'Preview owl animation' },
@@ -218,7 +225,9 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
             onLongPress={gestures && onOpenSettings ? openSettings : undefined}>
             <CompanionFrame pose={pose} frameKey={frameKey} still={reduceMotion} size={spriteSize} />
           </Pressable>
-          {name ? <View pointerEvents="none" style={StyleSheet.absoluteFill}><Text numberOfLines={1} style={[styles.name, { color: foregroundColor, width: spriteSize + 16, top: spriteSize }]}>{name}</Text></View> : null}
+          {status ? <View pointerEvents="none" style={[styles.status, { top: spriteSize, width: spriteSize }]}>
+            <Text testID="owl-status" adjustsFontSizeToFit minimumFontScale={0.8} numberOfLines={1} style={styles.statusText}>{status}</Text>
+          </View> : name ? <View pointerEvents="none" style={StyleSheet.absoluteFill}><Text numberOfLines={1} style={[styles.name, { color: foregroundColor, width: spriteSize + 16, top: spriteSize }]}>{name}</Text></View> : null}
         </View>
       </View> : null}
     </View>
@@ -248,6 +257,9 @@ const styles = StyleSheet.create({
   viewport: { flex: 1, minHeight: 0, position: 'relative' },
   overlay: { ...StyleSheet.absoluteFillObject, overflow: 'hidden', zIndex: 1 },
   position: { position: 'absolute' },
+  status: { position: 'absolute', alignItems: 'center', height: COMPANION_NAME_HEIGHT },
+  statusText: { color: '#fff', backgroundColor: '#242838', borderRadius: 6, overflow: 'hidden',
+    paddingHorizontal: 4, fontSize: 11, fontWeight: '600', lineHeight: COMPANION_NAME_HEIGHT },
   name: { fontSize: 10, lineHeight: COMPANION_NAME_HEIGHT, position: 'absolute',
     textAlign: 'center', left: -8 },
 });

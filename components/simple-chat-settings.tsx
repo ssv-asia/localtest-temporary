@@ -20,6 +20,7 @@ import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useThemeStore, type ThemePreset } from '@/lib/theme-store';
 import { IosCheckInSettings } from '@/features/daily-notes/ios-check-in-settings';
 import { IosAlertStatus } from '@/features/settings/ios-alert-status-card';
+import { IOS_OWL_SIZE_KEY, IOS_OWL_SIZES, parseIosOwlSize, type IosOwlSize } from '@/features/mascot/companion-slot-policy';
 import { COMPANION_ENABLED_KEY } from '@/features/mascot/companion-slot';
 import { NotificationsService } from '@/lib/notifications-service';
 import { useAppSettingsStore } from '@/features/settings/store';
@@ -37,12 +38,13 @@ interface SimpleChatSettingsProps {
   onClose: () => void;
   onReplayOnboarding?: () => void;
   startAtCompanion?: boolean;
+  onOpenGeneral?: () => void;
   companionVoiceEnabled?: boolean | null;
   companionVoiceSaving?: boolean;
   onCompanionVoiceChange?: (value: boolean) => Promise<void>;
 }
 
-export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible, onClose, onReplayOnboarding, startAtCompanion = false, companionVoiceEnabled, companionVoiceSaving, onCompanionVoiceChange }) => {
+export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible, onClose, onReplayOnboarding, startAtCompanion = false, onOpenGeneral, companionVoiceEnabled, companionVoiceSaving, onCompanionVoiceChange }) => {
   const isDark = useColorScheme() === 'dark';
   const defaultColors = isDark ? Colors.dark : Colors.light;
   // useWindowDimensions (not Dimensions.get, which is only read once per
@@ -53,11 +55,20 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
   const [companionShown, setCompanionShown] = useState<boolean | null>(null);
   const [companionSaving, setCompanionSaving] = useState(false);
   const [companionError, setCompanionError] = useState(false);
+  const [owlSize, setOwlSize] = useState<IosOwlSize | null>(null);
+  const [owlSizeSaving, setOwlSizeSaving] = useState(false);
+  const owlSizeWrite = React.useRef(false);
+  const [owlSizeError, setOwlSizeError] = useState(false);
   useEffect(() => {
     if (Platform.OS !== 'ios' || !visible) return;
     let current = true;
     setCompanionShown(null);
     setCompanionError(false);
+    setOwlSize(null);
+    setOwlSizeError(false);
+    void SecureStore.getItemAsync(IOS_OWL_SIZE_KEY).then(value => {
+      if (current) setOwlSize(parseIosOwlSize(value));
+    }).catch(() => { if (current) setOwlSizeError(true); });
     void SecureStore.getItemAsync(COMPANION_ENABLED_KEY).then(value => {
       if (current) setCompanionShown(value !== 'true');
     }).catch(() => { if (current) setCompanionError(true); });
@@ -71,6 +82,21 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
       setCompanionShown(shown);
     } catch { setCompanionError(true); }
     finally { setCompanionSaving(false); }
+  };
+
+  const updateOwlSize = async (size: IosOwlSize) => {
+    if (owlSizeWrite.current) return;
+    owlSizeWrite.current = true;
+    setOwlSizeSaving(true);
+    setOwlSizeError(false);
+    try {
+      await SecureStore.setItemAsync(IOS_OWL_SIZE_KEY, size);
+      setOwlSize(size);
+    } catch { setOwlSizeError(true); }
+    finally {
+      owlSizeWrite.current = false;
+      setOwlSizeSaving(false);
+    }
   };
 
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
@@ -294,7 +320,7 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
 
   const companionSection = Platform.OS === 'ios' ? (
       <View style={styles.section}>
-        <Text style={[styles.sectionTitle, { color: colors.text }]}>Companion</Text>
+        <Text style={[styles.sectionTitle, { color: colors.text }]}>Owl</Text>
         <View style={[styles.settingRow, { backgroundColor: colors.surfaceRaised, borderColor: colors.border, justifyContent: 'space-between' }]}>
           <View style={{ flex: 1 }}>
             <Text style={[styles.settingLabel, { color: colors.text }]}>Show companion</Text>
@@ -304,6 +330,23 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
           <Switch accessibilityLabel="Show companion" value={companionShown === true}
             disabled={companionShown === null || companionSaving}
             onValueChange={shown => { void setCompanionVisibility(shown); }} />
+        </View>
+        <View style={[styles.settingRow, { backgroundColor: colors.surfaceRaised, borderColor: colors.border }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.settingLabel, { color: colors.text }]}>Owl size</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+              {(Object.keys(IOS_OWL_SIZES) as IosOwlSize[]).map(size => (
+                <Pressable key={size} accessibilityRole="button" accessibilityLabel={size + ' Owl'}
+                  accessibilityState={{ selected: owlSize === size, disabled: owlSizeSaving }}
+                  disabled={owlSizeSaving} onPress={() => { void updateOwlSize(size); }}
+                  style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 8,
+                    borderWidth: 1, borderColor: owlSize === size ? colors.accent : colors.border }}>
+                  <Text style={[styles.settingLabel, { color: colors.text }]}>{size}</Text>
+                </Pressable>
+              ))}
+            </View>
+            {owlSizeError ? <Text accessibilityRole="alert" style={[styles.hint, { color: colors.textSecondary }]}>Could not confirm your Owl size. Try selecting a size again.</Text> : null}
+          </View>
         </View>
         {onCompanionVoiceChange ? <View style={[styles.settingRow, { backgroundColor: colors.surfaceRaised, borderColor: colors.border, justifyContent: 'space-between' }]}>
           <View style={{ flex: 1 }}>
@@ -328,13 +371,13 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         <View style={[styles.container, { backgroundColor: colors.sheetBackground }]}>
           <View style={[styles.header, { borderBottomColor: colors.border }]}>
-            <Text style={[styles.title, { color: colors.text }]}>Settings</Text>
+            <Text style={[styles.title, { color: colors.text }]}>{startAtCompanion ? 'Owl Settings' : 'Settings'}</Text>
             <Pressable onPress={onClose} hitSlop={8}>
               <Ionicons name="close" size={24} color={colors.text} />
             </Pressable>
           </View>
 
-          {onReplayOnboarding ? (
+          {!startAtCompanion && onReplayOnboarding ? (
             <Pressable
               onPress={onReplayOnboarding}
               style={[styles.settingRow, { borderColor: colors.border, backgroundColor: colors.buttonBackground }]}
@@ -353,13 +396,21 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
               between "not scrollable" (unbounded → clips) and "header only" (flex
               collapse). A definite pixel bound removes that dependency entirely. */}
           <ScrollView
+            key={startAtCompanion ? 'owl-settings' : 'chat-settings'}
             style={{ maxHeight: Math.round(windowHeight * 0.72) }}
             contentContainerStyle={styles.contentInner}
             showsVerticalScrollIndicator
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="interactive"
           >
-            {startAtCompanion ? companionSection : null}
+            {startAtCompanion ? <>
+              {companionSection}
+              {onOpenGeneral ? <Pressable testID="owl-open-chat-settings" accessibilityRole="button"
+                onPress={onOpenGeneral} style={[styles.settingRow, { borderColor: colors.border, backgroundColor: colors.surfaceRaised }]}>
+                <Text style={[styles.settingLabel, { color: colors.text, flex: 1 }]}>Simple Chat Settings</Text>
+                <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />
+              </Pressable> : null}
+            </> : <>
             {/* Theme Presets */}
             <View style={styles.section}>
               <Text style={[styles.sectionTitle, { color: colors.text }]}>Theme</Text>
@@ -473,7 +524,7 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
               {Platform.OS === 'ios' ? <IosCheckInSettings visible={visible} colors={colors} /> : null}
             </View>
 
-            {!startAtCompanion ? companionSection : null}
+            {companionSection}
             {/* Answer style — quick global toggles that shape every reply in chat mode. */}
             <View style={styles.section}>
               <Text style={[styles.sectionTitle, { color: colors.text }]}>Answer style</Text>
@@ -749,6 +800,7 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
 
             {/* AEC Knowledge Section */}
             <AECKnowledgeSection session={session} />
+            </>}
           </ScrollView>
         </View>
       </View>

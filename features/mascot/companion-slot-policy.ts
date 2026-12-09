@@ -19,6 +19,17 @@ export type CompanionAnchor = { x: number; y: number };
 export const DEFAULT_COMPANION_ANCHOR: CompanionAnchor = { x: .5, y: .1 };
 export const COMPANION_HITBOX = 48;
 const COMPANION_COMFORT_SIZE = 68;
+export const IOS_OWL_SIZE_KEY = 'expert-ai.ios.owl-size.v1';
+export const IOS_OWL_SIZES = { Small: 68, Medium: 88, Large: 108 } as const;
+export type IosOwlSize = keyof typeof IOS_OWL_SIZES;
+
+export function parseIosOwlSize(value: string | null): IosOwlSize {
+  return value === 'Small' || value === 'Large' ? value : 'Medium';
+}
+
+export function companionStatus(busy: boolean, voiceListening: boolean) {
+  return voiceListening ? 'Listening' : busy ? 'Thinking' : 'Ready';
+}
 export const COMPANION_NAME_HEIGHT = 16;
 const PADDING = 8;
 
@@ -41,7 +52,11 @@ export function companionTravel(width: number, height: number, spriteSize = COMP
   return x >= 0 && y >= 0 ? { x, y } : null;
 }
 
-export function companionSpriteSize(surface: CompanionSurface, width: number, height: number) {
+export function companionSpriteSize(surface: CompanionSurface, width: number, height: number, iosSize?: IosOwlSize) {
+  if (iosSize) {
+    return [IOS_OWL_SIZES[iosSize], COMPANION_COMFORT_SIZE, COMPANION_HITBOX]
+      .find(size => companionTravel(width, height, size)) ?? COMPANION_HITBOX;
+  }
   // Bigger in Simple Chat, but fall back instead of disappearing when the keyboard squeezes the viewport.
   return surface === 'simple-chat' && companionTravel(width, height, COMPANION_COMFORT_SIZE)
     ? COMPANION_COMFORT_SIZE : COMPANION_HITBOX;
