@@ -65,3 +65,21 @@ export async function fetchAdminRequestSample(token: string, email: string, sign
   const tokens = rows.every(row => amount(row.tokens) && row.tokens >= 0) ? rows.reduce((sum, row) => sum + (row.tokens as number), 0) : null;
   return { requests: rows.length, failed: rows.filter(row => row.ok === false).length, tokens };
 }
+
+export type MemberDiagnostics = { activeAgents: number; lastChatRequestAt: number | null; recordedPeriodTokens: number | null };
+export async function fetchAdminMemberDiagnostics(token: string, email: string, signal?: AbortSignal): Promise<MemberDiagnostics> {
+  const path = '/admin/member-diagnostics?email=' + encodeURIComponent(scopedEmail(email));
+  const response = record(await adminFetch<unknown>(token, path, { method: 'GET', signal }));
+  if (response.ok !== true) throw new Error('Member diagnostics unavailable.');
+  const data = record(response.diagnostics);
+  const devices = record(data.devices);
+  const usage = record(data.usage);
+  const sessions = record(data.sessions);
+  if (sessions.historyAvailable !== false || !amount(devices.agentActiveCount) || devices.agentActiveCount < 0 ||
+      !(usage.lastChatRequestAt === null || (amount(usage.lastChatRequestAt) && usage.lastChatRequestAt > 0 && usage.lastChatRequestAt < 8.64e12)) ||
+      !(usage.recordedPeriodTokens === null || (amount(usage.recordedPeriodTokens) && usage.recordedPeriodTokens >= 0))) {
+    throw new Error('Invalid member diagnostics from Gateway.');
+  }
+  return { activeAgents: devices.agentActiveCount, lastChatRequestAt: usage.lastChatRequestAt as number | null,
+    recordedPeriodTokens: usage.recordedPeriodTokens as number | null };
+}

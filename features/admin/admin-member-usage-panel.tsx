@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { fetchAdminMemberUsage, fetchAdminRequestSample, fetchAdminUsageCatalog, type MemberUsage, type RequestSample, type UsageModel } from '@/lib/admin-usage-client';
+import { fetchAdminMemberDiagnostics, type MemberDiagnostics, fetchAdminMemberUsage, fetchAdminRequestSample, fetchAdminUsageCatalog, type MemberUsage, type RequestSample, type UsageModel } from '@/lib/admin-usage-client';
 
 type Colors = { text: string; textSecondary: string; accent: string; border: string; surfaceRaised: string };
 type Scope = object;
@@ -17,6 +17,7 @@ export function AdminMemberUsagePanel({ token, email, colors, onOpenGateway }: {
   const [usage, setUsage] = useState<Load<MemberUsage> | null>(null);
   const [catalog, setCatalog] = useState<Load<UsageModel[]> | null>(null);
   const [sample, setSample] = useState<Load<RequestSample> | null>(null);
+  const [diagnostics, setDiagnostics] = useState<Load<MemberDiagnostics> | null>(null);
   useEffect(() => {
     if (!open || !token || !email) return;
     const controller = new AbortController();
@@ -27,12 +28,14 @@ export function AdminMemberUsagePanel({ token, email, colors, onOpenGateway }: {
     load(fetchAdminMemberUsage(token, email, controller.signal), setUsage);
     load(fetchAdminUsageCatalog(token, controller.signal), setCatalog);
     load(fetchAdminRequestSample(token, email, controller.signal), setSample);
+    load(fetchAdminMemberDiagnostics(token, email, controller.signal), setDiagnostics);
     return () => controller.abort();
   }, [scope, open, token, email]);
   const member = usage?.scope === scope ? usage.value : undefined;
   const models = catalog?.scope === scope ? catalog.value : undefined;
   const recent = sample?.scope === scope ? sample.value : undefined;
-  const busy = member === undefined || models === undefined || recent === undefined;
+  const activity = diagnostics?.scope === scope ? diagnostics.value : undefined;
+  const busy = activity === undefined || member === undefined || models === undefined || recent === undefined;
   const copy = { color: colors.textSecondary };
   const title = { color: colors.text, fontWeight: '600' as const };
   const availableNames = new Map((models ?? []).map(model => [model.id, model.name]));
@@ -68,6 +71,14 @@ export function AdminMemberUsagePanel({ token, email, colors, onOpenGateway }: {
       {recent ? <Text style={copy}>{recent.requests ? `${recent.failed} failed of ${recent.requests} returned${recent.tokens === null ? '' : ` · ${recent.tokens.toLocaleString()} tokens`}` : 'No recent requests returned.'}</Text>
         : recent === null ? <Text style={copy}>Request sample unavailable.</Text> : null}
       <Text style={copy}>This sample is not a session list, device activity, or a billing total.</Text>
+      <Text accessibilityRole="header" style={title}>Paired agents and sign-ins</Text>
+      {activity ? <>
+        <Text style={copy}>Active paired agents: {activity.activeAgents}</Text>
+        {activity.lastChatRequestAt ? <Text style={copy}>Last chat request: {new Date(activity.lastChatRequestAt * 1000).toLocaleString()}</Text> : null}
+        {activity.recordedPeriodTokens === null ? null :
+          <Text style={copy}>Recorded tokens this period: {activity.recordedPeriodTokens.toLocaleString()}</Text>}
+        <Text style={copy}>The Gateway does not record a login history or list of signed-in phones.</Text>
+      </> : activity === null ? <Text style={copy}>Additional activity data is unavailable.</Text> : null}
       {models === null ? <Text style={copy}>Live model catalog unavailable; displayed member selections use their IDs.</Text> : null}
       {models ? <Pressable accessibilityRole="button" accessibilityState={{ expanded: allModels }}
         onPress={() => setAllModels(!allModels)} style={styles.button}>

@@ -12,7 +12,7 @@ new Function('exports', 'require', code)(exportsObj, moduleName => {
   assert.equal(moduleName, './admin-client');
   return { adminFetch: async (token, path, options) => { calls.push({ token, path, options }); return payload; } };
 });
-const { fetchAdminMemberUsage, fetchAdminUsageCatalog, fetchAdminRequestSample } = exportsObj;
+const { fetchAdminMemberUsage, fetchAdminUsageCatalog, fetchAdminRequestSample, fetchAdminMemberDiagnostics } = exportsObj;
 const token = 'fixture-founder-session';
 const email = 'member+test@example.com';
 const signal = new AbortController().signal;
@@ -37,6 +37,15 @@ const signal = new AbortController().signal;
   assert.equal((await fetchAdminRequestSample(token,email)).tokens, null);
   payload.email = 'someone-else@example.com';
   await assert.rejects(fetchAdminRequestSample(token,email), /verify/);
+  payload = { ok:true, diagnostics:{
+    sessions:{historyAvailable:false}, devices:{agentActiveCount:2, private:'drop'},
+    usage:{lastChatRequestAt:1700000000, recordedPeriodTokens:42},
+  } };
+  assert.deepEqual(await fetchAdminMemberDiagnostics(token,email,signal),
+    {activeAgents:2,lastChatRequestAt:1700000000,recordedPeriodTokens:42});
+  assert.equal(calls.at(-1).path, '/admin/member-diagnostics?email=member%2Btest%40example.com');
+  payload.diagnostics.sessions.historyAvailable = true;
+  await assert.rejects(fetchAdminMemberDiagnostics(token,email), /Invalid/);
   assert.ok(calls.every((call) => call.token === token && call.options.method === 'GET'));
   assert.equal(calls[0].options.signal, signal);
   assert.match(read('lib/admin-client.ts'), /signal: init\?\.signal/);

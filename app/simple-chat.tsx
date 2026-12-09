@@ -8280,7 +8280,7 @@ export default function SimpleChatScreen() {
                 placeholderTextColor={colors.textTertiary}
                 autoCapitalize="none"
                 keyboardType="email-address"
-                onSubmitEditing={handleAdminLookup}
+                onSubmitEditing={() => void handleAdminLookup()}
                 style={{
                   flex: 1,
                   fontFamily: Fonts.sans,
