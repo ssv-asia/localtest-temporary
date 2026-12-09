@@ -8,6 +8,12 @@ on:
         required: true
         type: string
 
+      build_16_device_test:
+        description: One-time upload of the already signed build 16 for internal device testing only
+        required: false
+        type: boolean
+        default: false
+
 permissions:
   actions: read
   contents: read
@@ -23,11 +29,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          DEVICE_TEST: ${{ inputs.build_16_device_test }}
         run: |
           set -euo pipefail
           [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]]
+          expected_sha="$GITHUB_SHA"
+          if [[ "$DEVICE_TEST" == true ]]; then
+            test "$BUILD_RUN_ID" = "48295884789"
+            expected_sha="7bd009d2a56d5c506644ee3f245cbf0a8fd28763"
+            echo "::notice::Private device testing only. Build 16 is not cleared for review; live AI consent and deletion remain unverified."
+          fi
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" |
-            jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            jq -e --arg sha "$expected_sha" --arg repo "$GITHUB_REPOSITORY" '
               .head_sha == $sha and .head_repository.full_name == $repo and
               .path == ".github/workflows/ios-app-store-signed.yml" and
               .event == "workflow_dispatch" and .conclusion == "success"
@@ -43,6 +56,7 @@ jobs:
           node-version: 22
 
       - name: Guard against a missing production AI consent endpoint
+        if: ${{ !inputs.build_16_device_test }}
         run: |
           set -euo pipefail
           # A 401 is expected without credentials and proves only that auth protects
@@ -54,6 +68,7 @@ jobs:
           fi
 
       - name: Verify production capabilities with a dedicated test account
+        if: ${{ !inputs.build_16_device_test }}
         env:
           IOS_RELEASE_TEST_SESSION: ${{ secrets.IOS_RELEASE_TEST_SESSION }}
         run: node scripts/verify-ios-release-capabilities.mjs
