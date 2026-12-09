@@ -68,3 +68,41 @@ Detailed request logs and additional controls open the Gateway logs in an
 external browser with its own admin sign-in; no bearer or administrative secret
 may be passed to the browser. Test unauthorized access with a regular account.
 This does not imply parity between the web dashboards and native Console.
+
+## Admin and native interaction release acceptance
+
+- Use disposable member fixtures for all mutation checks. For each platform,
+  search by exact email, pick a member from the list, change the search while
+  a request is pending, and confirm the panel neither shows another member
+  nor labels service-wide usage as that member's. Switch identities and test
+  an expired, revoked, and non-founder session.
+- Confirm current plan, wallet eligibility, balance, selected model IDs and
+  recent activity against the same Gateway account in /logs. Mobile plan
+  grants use the real plan tier pass and require an exact account confirmation.
+  Verify cancel makes no write, confirm applies once, and a network failure
+  does not auto-repeat a potentially completed grant. It is not a purchase or
+  cancellation of an Apple or Google recurring subscription.
+- Native prepaid usage entitlement edits, credit grants and model-selection
+  writes still require a separate privileged authorization path in /logs.
+  The native app must not embed or retain the shared admin secret. Full
+  device/login history is not recorded. Paired-agent heartbeat counts are
+  not phone installations or signed-in sessions. Do not label the console
+  as having complete /logs parity.
+- Local notification diagnostics belong to the founder Console; verify denied
+  permission, app preference off, Android channel blocked, repeated taps,
+  and diagnostics never targeting a customer. To verify delivery use a
+  signed install and separate APNs/FCM tests in foreground, background and
+  locked mode, with a tap-to-target check. Do not mark remote delivery working
+  from a mocked local test or a queued provider request.
+- On iPhone and iPad, verify Owl in Simple Chat, Cloud and paired Agent. Type
+  while a transcription is pending, change chats and leave the screen; late
+  text must not replace or leak into a different draft. Exercise docked,
+  floating and suggestion-bar keyboard states, model picker, send, dismiss,
+  and composer safe-area after repeated focus changes. No visual sign-off
+  from source checks alone.
+
+Reference designs: [Stripe Dashboard roles](https://docs.stripe.com/get-started/account/teams/roles)
+for separating administrators from sensitive action permissions; [Apple APNs
+provider requirements](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns)
+and [Firebase message delivery reporting](https://firebase.google.com/docs/cloud-messaging/understand-delivery)
+for separating acceptance from a signed-device delivery check.
