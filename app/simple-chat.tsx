@@ -1,3 +1,5 @@
+import { IosVaultLookupSheet, useIosVaultLookup } from '@/features/writing/ios-vault-lookup';
+import { parseVaultLookup } from '@/features/writing/vault-lookup-contract';
 import { reconcileIosCheckIn } from '@/features/daily-notes/ios-check-in';
 import { AdminMemberUsagePanel } from '@/features/admin/admin-member-usage-panel';
 import { IosAiConsentModal } from '@/features/auth/ios-ai-consent-modal';
@@ -4304,6 +4306,8 @@ export default function SimpleChatScreen() {
   const liveIosDraft = useRef({ input, pendingImage, editingMessageId, conversationId });
   liveIosDraft.current = { input, pendingImage, editingMessageId, conversationId };
 
+  const vaultLookup = useIosVaultLookup(token ?? undefined, conversationId);
+  const lookupIosVault = vaultLookup.lookup;
   const sendText = useCallback(async (raw: string, preserveComposer = false) => {
     flushArchiveEditor();
     const text = raw.trim();
@@ -4315,6 +4319,12 @@ export default function SimpleChatScreen() {
     // sending, and leave the user's draft text in place so nothing is lost.
     if (!session) {
       setSignInOpen(true);
+      return;
+    }
+    const vaultIntent = Platform.OS === 'ios' ? parseVaultLookup(text) : null;
+    if (vaultIntent) {
+      if (imageToSend || editingMessageId) { setError({message:'Vault search accepts a new text query without attachments.',notCharged:true}); return; }
+      await lookupIosVault(vaultIntent);
       return;
     }
     if (!editingMessageId && !imageToSend && isChatPdfRequest(text) && await maybeShareChatPdf(text)) return;
@@ -4437,7 +4447,7 @@ export default function SimpleChatScreen() {
       }
     }
     await runCompletion(history, assistantId, turnGeneration);
-  }, [maybeShareChatPdf, runCompletion, runDurableCompletion, session, conversationId, modelId, maybeUpdateMemoryFromMessage, editingMessageId, pendingImage, releaseConversationSend, nextTurnGeneration, hasVerifiedConsent, ensureIosConsentForAction, flushArchiveEditor]);
+  }, [lookupIosVault, maybeShareChatPdf, runCompletion, runDurableCompletion, session, conversationId, modelId, maybeUpdateMemoryFromMessage, editingMessageId, pendingImage, releaseConversationSend, nextTurnGeneration, hasVerifiedConsent, ensureIosConsentForAction, flushArchiveEditor]);
 
   const handleSend = useCallback(() => {
     sendText(input);
@@ -6442,6 +6452,7 @@ export default function SimpleChatScreen() {
         },
       ]}
     >
+      <IosVaultLookupSheet state={vaultLookup.state} close={vaultLookup.close} isDark={isDark} />
       <View onLayout={(event) => registerOnboardingContainer('topBar', event.nativeEvent.layout)} style={[styles.topBar, { justifyContent: 'flex-end', paddingTop: insets.top + 8, borderBottomColor: colors.border }]}>
         <Pressable
           onLayout={(event) => registerOnboardingChild('account', 'topBar', event.nativeEvent.layout)}

@@ -1,3 +1,5 @@
+import { IosVaultLookupSheet, useIosVaultLookup } from '@/features/writing/ios-vault-lookup';
+import { parseVaultLookup } from '@/features/writing/vault-lookup-contract';
 import { iosCloudCheckInEnabled, planIosCloudEntry, reserveIosCloudCheckIn } from '@/features/agent/ios-cloud-check-in';
 import { useDraftStore } from '@/features/workspace/components/prompt-input/draft-store';
 import { IosAgentConsentRequired, requireVerifiedIosAgentConsent, useVerifiedIosConsent } from '@/features/auth/use-verified-ios-consent';
@@ -1257,8 +1259,10 @@ export default function GatewayAgentChatRuntime() {
       ...(item.status === 'cancelled' ? { stopReason: 'aborted' } : {}),
     };
   }), [sortedMessages]);
+  const vaultLookup = useIosVaultLookup(token, current?.id);
   return (
     <Animated.View {...rootProps} style={[styles.root, { backgroundColor: colors.background, paddingBottom: keyboardPadding }]}>
+      <IosVaultLookupSheet state={vaultLookup.state} close={vaultLookup.close} isDark={isDark} />
       {!!bannerError && <Pressable onPress={retryInitialize} accessibilityRole="button" accessibilityLabel="Retry Cloud Agent connection" style={[styles.errorBanner, { borderBottomColor: border }]}><Text accessibilityLiveRegion="polite" style={{ color: colors.errorColor }}>{bannerError} · Tap to retry</Text></Pressable>}
       {Platform.OS === 'ios' && <IosAiConsentModal
         visible={agentConsentVisible && !!token}
@@ -1329,6 +1333,13 @@ export default function GatewayAgentChatRuntime() {
                 const detail = 'Cloud Agent accepts text prompts; open a paired computer to attach local files. [CLOUD-206]';
                 setBannerError(detail);
                 if (Platform.OS === 'ios') throw new Error(detail);
+                return;
+              }
+              const vaultIntent = Platform.OS === 'ios' ? parseVaultLookup(text) : null;
+              if (vaultIntent) {
+                const draft = useDraftStore.getState();
+                if (!draft.getText(agentDraftKey)) draft.setText(agentDraftKey, text);
+                await vaultLookup.lookup(vaultIntent);
                 return;
               }
               await sendAgentComposer(text);

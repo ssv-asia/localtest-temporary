@@ -50,6 +50,7 @@ jobs:
         run: |
           node scripts/test-editor-latex.cjs
           node scripts/test-ios-aec-consent-scope.cjs
+          node scripts/test-ios-vault-lookup.cjs
 
       - name: Generate production iOS project
         run: npx expo prebuild --platform ios --clean --no-install
