@@ -5,7 +5,7 @@
 // job ends at "here's the file the user picked."
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
-import { ActivityIndicator, Alert, Image, Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Linking, Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { Fonts } from '@/constants/theme';
@@ -20,8 +20,9 @@ import {
 import { checkRepoAccessible, createFolder, deleteFile, deleteFolder, getCachedContents, getCachedFile, getCommit, getFile, listCommits, listContents, listMyRepos, putFile, setCachedFile, type GithubCommit, type GithubEntry, type GithubRepo } from '@/lib/github-client';
 import { addArchive, listArchives, parseRepoFullName, removeArchive, type Archive } from '@/lib/archives-store';
 import { getSession, getStoredAccountEmail } from '@/lib/auth';
-import { deleteManagedArchive, deleteManagedArchiveFile, disconnectGithubArchives, linkGithubArchive, listManagedArchiveFiles, listManagedArchives, readManagedArchiveFile, renameManagedArchiveFile, writeManagedArchiveFile, type ManagedArchive, type ManagedArchiveFile } from '@/lib/cloud-agent';
+import { deleteManagedArchive, deleteManagedArchiveFile, disconnectGithubArchives, linkGithubArchive, listManagedArchiveFiles, listManagedArchiveCatalog, unlinkSingleManagedGithubArchive, readManagedArchiveFile, renameManagedArchiveFile, writeManagedArchiveFile, type ManagedArchive, type ManagedArchiveFile } from '@/lib/cloud-agent';
 import { emitCloudArchivesChanged, subscribeCloudArchivesChanged } from '@/features/agent/cloud-agent-controls';
+import { readArchiveSheetHidden, setArchiveSheetHidden } from '@/lib/archive-sheet-visibility';
 import { readManagedArchiveCache, writeManagedArchiveCache } from '@/lib/managed-archive-cache';
 import { listManagedArchiveMetadataCache, readManagedArchiveFileCache, readManagedArchiveFolderCache, writeManagedArchiveFileCache, writeManagedArchiveFolderCache, writeManagedArchiveMetadataCache, listPendingManagedArchiveFiles, removePendingManagedArchiveFile } from '@/lib/managed-archive-offline-store';
 
@@ -139,6 +140,18 @@ export function GithubPanel({
   screenRef.current = screen;
   const [archives, setArchives] = useState<Archive[]>([]);
   const [managedArchives, setManagedArchives] = useState<ManagedArchive[]>([]);
+  const [visibility, setVisibility] = useState<{ account: string; keys: string[]; canChange: boolean } | null>(null);
+  const visibleAccountRef = useRef<string | undefined>(undefined);
+  const [showHidden, setShowHidden] = useState(false);
+  const [visibilityPending, setVisibilityPending] = useState(Platform.OS === 'ios');
+  const [catalogScope, setCatalogScope] = useState<{ account: string; token: string; unlinkAvailable: boolean } | null>(null);
+  const archiveMutationLock = useRef(false);
+  const localCandidates = archives.filter(archive => !managedArchives.some(cloud => cloud.repoFullName?.toLowerCase() === archive.repoFullName.toLowerCase()));
+  const hidden = visibility?.keys ?? [];
+  const shownCloud = managedArchives.filter(archive => !hidden.includes('cloud:' + archive.id));
+  const shownLocal = localCandidates.filter(archive => !hidden.includes('local:' + archive.id));
+  const hiddenRows = [...managedArchives.map(archive => ({ key: 'cloud:' + archive.id, name: archive.name })),
+    ...localCandidates.map(archive => ({ key: 'local:' + archive.id, name: archive.name }))].filter(archive => hidden.includes(archive.key));
   const [managedArchiveError, setManagedArchiveError] = useState<string | null>(null);
   const [managedFiles, setManagedFiles] = useState<ManagedArchiveFile[]>([]);
   const [managedFilesBusy, setManagedFilesBusy] = useState(false);
@@ -216,20 +229,33 @@ export function GithubPanel({
 
   const refresh = useCallback(() => {
     const catalogRequestId = ++managedCatalogRequestRef.current;
+    const isCurrent = () => catalogRequestId === managedCatalogRequestRef.current;
+    setCatalogScope(null);
+    if (Platform.OS === 'ios') { setVisibilityPending(true); setShowHidden(false); }
     listArchives().then(setArchives).catch(() => setArchives([]));
     getGithubToken().then((t) => setConnected(!!t));
     getSession()
       .then(async (session) => {
+        const account = session?.email ?? await getStoredAccountEmail();
+        if (Platform.OS === 'ios') {
+          const keys = account ? await readArchiveSheetHidden(account).catch(() => null) : null;
+          if (isCurrent()) {
+            if (visibleAccountRef.current !== account || !session) setManagedArchives([]);
+            visibleAccountRef.current = account;
+            setVisibility(account && keys ? { account, keys, canChange: !!session } : null);
+            setVisibilityPending(false);
+          }
+        }
         if (!session) {
-          const account = await getStoredAccountEmail();
           const localArchives = account ? await listManagedArchiveMetadataCache(account) : [];
           if (catalogRequestId === managedCatalogRequestRef.current) { setManagedArchives(localArchives); setManagedArchiveError(null); }
           return localArchives;
         }
         const cached = readManagedArchiveCache(session.email);
         if (catalogRequestId === managedCatalogRequestRef.current && cached) setManagedArchives(cached);
-        return listManagedArchives(session.token).then((items) => {
-          if (catalogRequestId === managedCatalogRequestRef.current) {
+        return listManagedArchiveCatalog(session.token).then(({ archives: items, unlinkAvailable }) => {
+          if (isCurrent()) {
+            setCatalogScope({ account: session.email, token: session.token, unlinkAvailable });
             writeManagedArchiveCache(session.email, items);
             void Promise.all(items.map((archive) => writeManagedArchiveMetadataCache(session.email, archive)));
           }
@@ -243,47 +269,102 @@ export function GithubPanel({
       })
       .catch((error) => {
         if (catalogRequestId !== managedCatalogRequestRef.current) return;
+        setVisibilityPending(false);
         setManagedArchiveError(error instanceof Error ? error.message : 'Could not load your private cloud archives.');
       });
     void refreshManagedView();
   }, [refreshManagedView]);
 
-  const confirmDeleteManagedArchive = useCallback((archive: ManagedArchive) => {
-    Alert.alert(
-      'Permanently delete archive?',
-      `“${archive.name}” and its GitHub repository, files, and history will be deleted. This cannot be undone.`,
-      [
+  const changeVisibility = async (key: string, hiddenValue: boolean) => {
+    const account = visibility?.account;
+    if (!account || !visibility?.canChange || (await getSession())?.email !== account) return;
+    try {
+      const keys = await setArchiveSheetHidden(account, key, hiddenValue);
+      setVisibility(previous => previous?.account === account ? { ...previous, keys } : previous);
+    } catch {
+      Alert.alert('Could not change archive visibility', 'The archive and its files are unchanged.');
+    }
+  };
+
+  const offerUnlink = (archive: ManagedArchive) => {
+    if (!catalogScope?.unlinkAvailable || archiveMutationLock.current || archive.source !== 'github-user') return;
+    const owned = catalogScope;
+    Alert.alert('Unlink this GitHub archive?', `${archive.name}\n${archive.repoFullName ?? ''}\n\nThis removes Expert AI access across devices. It does not delete anything on GitHub. To hide it only here, choose Hide instead.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Unlink only', style: 'default', onPress: () => {
+        if (archiveMutationLock.current) return;
+        archiveMutationLock.current = true;
+        void (async () => {
+          const session = await getSession();
+          if (session?.email !== owned.account || session.token !== owned.token) throw new Error('Your account session changed. Refresh first.');
+          await unlinkSingleManagedGithubArchive(owned.token, archive);
+          const after = await getSession();
+          if (after?.email !== owned.account || after.token !== owned.token) return;
+          managedCatalogRequestRef.current += 1;
+          // Cancel any older catalog render. Keep the repo's existing local row, if any.
+          writeManagedArchiveCache(owned.account, managedArchives.filter(item => item.id !== archive.id));
+          setManagedArchives(items => items.filter(item => item.id !== archive.id));
+          refresh();
+          emitCloudArchivesChanged();
+        })().catch(() => {
+          Alert.alert('Unlink not verified', 'Refresh Archives and review its status before trying again. Nothing was requested for deletion.');
+        }).finally(() => { archiveMutationLock.current = false; });
+      } },
+    ]);
+  };
+
+  const confirmDeleteManagedArchive = (archive: ManagedArchive) => {
+    if (archive.source === 'github-user' || archiveMutationLock.current) return;
+    const scope = catalogScope;
+    if (Platform.OS === 'ios' && !scope) return;
+    const deleteManaged = (phrase?: string) => {
+      if (Platform.OS === 'ios' && phrase?.trim() !== 'DELETE') return;
+      if (archiveMutationLock.current) return;
+      archiveMutationLock.current = true;
+      setDeletingManagedArchiveId(archive.id);
+      void (async () => {
+        const session = await getSession();
+        if (!session || (scope && (session.email !== scope.account || session.token !== scope.token))) throw new Error('Your sign-in changed.');
+        await deleteManagedArchive(session.token, archive.id);
+        const after = await getSession();
+        if (after?.email !== session.email || after.token !== session.token) return;
+        managedCatalogRequestRef.current += 1;
+        const remaining = managedArchives.filter(item => item.id !== archive.id);
+        setManagedArchives(remaining);
+        writeManagedArchiveCache(session.email, remaining);
+        if ((screenRef.current.name === 'managed-browse' || screenRef.current.name === 'managed-file') && screenRef.current.archive.id === archive.id) setScreen({ name: 'archives' });
+        emitCloudArchivesChanged();
+        setManagedArchiveError(null);
+      })().catch(() => Alert.alert('Deletion not verified', 'Refresh Archives and check its status before trying again.')).finally(() => {
+        archiveMutationLock.current = false;
+        setDeletingManagedArchiveId(null);
+      });
+    };
+    const detail = `"${archive.name}" and its managed repository, files, and history will be deleted. This cannot be undone.`;
+    if (Platform.OS === 'ios') {
+      Alert.prompt('Permanently delete archive?', detail + '\n\nType DELETE to continue.', [
         { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete archive',
-          style: 'destructive',
-          onPress: () => {
-            void (async () => {
-              if (deletingManagedArchiveId) return;
-              setDeletingManagedArchiveId(archive.id);
-              try {
-                const session = await getSession();
-                if (!session) throw new Error('Sign in again before deleting a private archive. [ARCHIVE-401]');
-                await deleteManagedArchive(session.token, archive.id);
-                const remaining = managedArchives.filter((item) => item.id !== archive.id);
-                setManagedArchives(remaining);
-                writeManagedArchiveCache(session.email, remaining);
-                if ((screenRef.current.name === 'managed-browse' || screenRef.current.name === 'managed-file') && screenRef.current.archive.id === archive.id) {
-                  setScreen({ name: 'archives' });
-                }
-                emitCloudArchivesChanged();
-                setManagedArchiveError(null);
-              } catch (error) {
-                Alert.alert('Could not delete archive', error instanceof Error ? error.message : 'The archive was not removed. Refresh and try again. [ARCHIVE-502]');
-              } finally {
-                setDeletingManagedArchiveId(null);
-              }
-            })();
-          },
-        },
-      ],
-    );
-  }, [deletingManagedArchiveId, managedArchives]);
+        { text: 'Delete archive', style: 'destructive', onPress: deleteManaged },
+      ], 'plain-text');
+    } else {
+      Alert.alert('Permanently delete archive?', detail, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete archive', style: 'destructive', onPress: () => deleteManaged() },
+      ]);
+    }
+  };
+
+  const openIosArchiveActions = (archive: ManagedArchive) => {
+    const hide = { text: 'Hide from this device', onPress: () => { void changeVisibility('cloud:' + archive.id, true); } };
+    const next = archive.source === 'github-user'
+      ? catalogScope?.unlinkAvailable ? { text: 'Unlink from Expert AI', onPress: () => offerUnlink(archive) } : null
+      : catalogScope ? { text: 'Delete archive...', style: 'destructive' as const, onPress: () => confirmDeleteManagedArchive(archive) } : null;
+    Alert.alert(archive.name, 'Hiding only changes this Archive sheet. Your files and Agent access stay as they are.', [
+      { text: 'Cancel', style: 'cancel' },
+      ...(visibility?.canChange ? [hide] : []),
+      ...(next ? [next] : []),
+    ]);
+  };
 
   // Case-insensitive on purpose — matches archives-store's own dedupe check,
   // so a suggested archive already joined under a different letter-casing of
@@ -744,7 +825,7 @@ export function GithubPanel({
             >
               {connecting ? <ActivityIndicator size="small" color={colors.onTint} /> : <Ionicons name="logo-github" size={16} color={colors.onTint} />}
               <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.onTint }} numberOfLines={1} adjustsFontSizeToFit>
-                {connected ? 'Add my archive' : 'Connect archive'}
+                {Platform.OS === 'ios' ? 'Add my archive' : connected ? 'Add my archive' : 'Connect archive'}
               </Text>
             </Pressable>
             <Pressable
@@ -820,17 +901,17 @@ export function GithubPanel({
           Cloud Archives
         </Text>
         <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textSecondary, lineHeight: 15 }}>
-          Private archives are available to Cloud Agent here. Your unlinked GitHub repositories remain below as local archives; disconnecting GitHub never deletes a repository.
+          Cloud archives are available to Agent. Hide only changes this sheet. Unlink removes Expert AI access without deleting anything on GitHub.
         </Text>
-        {managedArchiveError ? (
+        {visibilityPending ? <ActivityIndicator size="small" color={colors.tint} /> : managedArchiveError ? (
           <Text accessibilityLiveRegion="polite" style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textTertiary ?? colors.textSecondary }}>
             Cloud archives could not be loaded: {managedArchiveError}
           </Text>
-        ) : managedArchives.length === 0 ? (
+        ) : shownCloud.length === 0 ? (
           <Text style={{ fontFamily: Fonts.sans, fontSize: 13, color: colors.textSecondary }}>
             Your Expert AI cloud archives will appear here.
           </Text>
-        ) : managedArchives.map((archive) => (
+        ) : shownCloud.map((archive) => (
           <View key={archive.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.background, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: colors.border }}>
             <Ionicons name="cloud-outline" size={18} color={colors.tint} />
             <View style={{ flex: 1 }}>
@@ -843,21 +924,26 @@ export function GithubPanel({
             <Pressable onPress={() => router.push({ pathname: '/agent-chat', params: { runtime: 'cloud', archiveId: archive.id, returnTo: 'archive' } })} accessibilityRole="button" accessibilityLabel={`Open ${archive.name} in Expert AI Agent Cloud`} style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, backgroundColor: colors.tint }}>
               <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 11, color: colors.onTint }}>Agent</Text>
             </Pressable>
-            <Pressable onPress={() => confirmDeleteManagedArchive(archive)} disabled={deletingManagedArchiveId === archive.id} accessibilityRole="button" accessibilityLabel={`Delete private archive ${archive.name}`} hitSlop={8} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center', opacity: deletingManagedArchiveId === archive.id ? 0.5 : 1 }}>
+            {Platform.OS === 'ios' && (visibility?.canChange || (catalogScope && (archive.source !== 'github-user' || catalogScope.unlinkAvailable))) ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={`Archive options for ${archive.name}`} onPress={() => openIosArchiveActions(archive)} style={{ width: 40, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
+                <Ionicons name="ellipsis-horizontal" size={19} color={colors.textSecondary} />
+              </Pressable>
+            ) : null}
+            {Platform.OS !== 'ios' && archive.source !== 'github-user' ? <Pressable onPress={() => confirmDeleteManagedArchive(archive)} disabled={deletingManagedArchiveId === archive.id} accessibilityRole="button" accessibilityLabel={`Delete private archive ${archive.name}`} hitSlop={8} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center', opacity: deletingManagedArchiveId === archive.id ? 0.5 : 1 }}>
               {deletingManagedArchiveId === archive.id ? <ActivityIndicator size="small" color={colors.textSecondary} /> : <Ionicons name="trash-outline" size={17} color={colors.textSecondary} />}
-            </Pressable>
+            </Pressable> : null}
           </View>
         ))}
 
         <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.4, marginTop: 16 }}>
           Local Archives
         </Text>
-        {archives.filter((archive) => !managedArchives.some((cloud) => cloud.repoFullName?.toLowerCase() === archive.repoFullName.toLowerCase())).length === 0 ? (
+        {visibilityPending ? null : shownLocal.length === 0 ? (
           <Text style={{ fontFamily: Fonts.sans, fontSize: 13, color: colors.textSecondary }}>
-            No unlinked GitHub repositories. Connect an account to add one.
+            No repositories saved for local browsing. Add your own archive or join by link.
           </Text>
         ) : (
-          archives.filter((archive) => !managedArchives.some((cloud) => cloud.repoFullName?.toLowerCase() === archive.repoFullName.toLowerCase())).map((a) => (
+          shownLocal.map((a) => (
             <Pressable
               key={a.id}
               onPress={() => setScreen({ name: 'browse', archive: a, path: '' })}
@@ -868,6 +954,7 @@ export function GithubPanel({
                 <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.text }} numberOfLines={1}>{a.name}</Text>
                 <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textSecondary }} numberOfLines={1}>{a.repoFullName}</Text>
               </View>
+              {Platform.OS === 'ios' && visibility?.canChange ? <Pressable accessibilityRole="button" accessibilityLabel={`Hide ${a.name} on this device`} onPress={(event) => { event.stopPropagation(); void changeVisibility('local:' + a.id, true); }} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ color: colors.textSecondary }}>Hide</Text></Pressable> : null}
               <Pressable onPress={() => handleRemoveArchive(a)} hitSlop={8} accessibilityRole="button" accessibilityLabel={`Remove ${a.name} from local archives`}>
                 <Ionicons name="close" size={16} color={colors.textSecondary} />
               </Pressable>
@@ -876,6 +963,21 @@ export function GithubPanel({
             </Pressable>
           ))
         )}
+        {!visibilityPending && hiddenRows.length ? (
+          <View style={{ gap: 8 }}>
+            <Pressable accessibilityRole="button" accessibilityState={{ expanded: showHidden }} onPress={() => setShowHidden(value => !value)} style={{ minHeight: 44, justifyContent: 'center' }}>
+              <Text style={{ color: colors.textSecondary }}>Hidden archives ({hiddenRows.length})</Text>
+            </Pressable>
+            {showHidden ? hiddenRows.map(archive => (
+              <View key={archive.key} style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                <Text numberOfLines={1} style={{ flex: 1, color: colors.text }}>{archive.name}</Text>
+                {visibility?.canChange ? <Pressable accessibilityRole="button" accessibilityLabel={`Show ${archive.name} on this device`} onPress={() => { void changeVisibility(archive.key, false); }} style={{ minHeight: 44, justifyContent: 'center' }}>
+                  <Text style={{ color: colors.tint }}>Unhide</Text>
+                </Pressable> : null}
+              </View>
+            )) : null}
+          </View>
+        ) : null}
       </ScrollView>
     );
   }

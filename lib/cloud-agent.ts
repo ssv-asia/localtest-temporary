@@ -38,10 +38,27 @@ async function readGatewayJson<T>(response: Response): Promise<T> {
   return body as T;
 }
 
-export async function listManagedArchives(token: string): Promise<ManagedArchive[]> {
+export async function listManagedArchiveCatalog(token: string): Promise<{ archives: ManagedArchive[]; unlinkAvailable: boolean }> {
   const response = await resilientFetch('/v1/archives', { headers: { Authorization: `Bearer ${token}` } });
-  const body = await readGatewayJson<{ archives?: ManagedArchive[] }>(response);
-  return Array.isArray(body.archives) ? body.archives : [];
+  const body = await readGatewayJson<{ archives?: ManagedArchive[]; capabilities?: { unlink?: unknown } }>(response);
+  return { archives: Array.isArray(body.archives) ? body.archives : [], unlinkAvailable: body.capabilities?.unlink === true };
+}
+
+export async function listManagedArchives(token: string): Promise<ManagedArchive[]> {
+  return (await listManagedArchiveCatalog(token)).archives;
+}
+
+export async function unlinkSingleManagedGithubArchive(token: string, archive: ManagedArchive): Promise<void> {
+  if (archive.source !== 'github-user' || !/^[a-f0-9]{20}$/.test(archive.id) || !archive.updatedAt) throw new Error('Choose a linked GitHub archive.');
+  const response = await resilientFetch(`/v1/archives/${archive.id}/unlink`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ confirmation: 'unlink', expectedUpdatedAt: archive.updatedAt }),
+  }, { singleAttempt: true, retries: 0 });
+  const body = await readGatewayJson<{ ok?: boolean; disconnected?: boolean; archiveId?: string; repositoryDeleted?: boolean }>(response);
+  if (body.ok !== true || body.disconnected !== true || body.archiveId !== archive.id || body.repositoryDeleted !== false) {
+    throw new Error('Unlink not verified. Refresh the archive list before trying again.');
+  }
 }
 
 /** Links one repo the user explicitly selected in the GitHub picker to their
@@ -87,7 +104,7 @@ export async function updateManagedArchive(token: string, archiveId: string, upd
 export async function deleteManagedArchive(token: string, archiveId: string): Promise<void> {
   const response = await resilientFetch(`/v1/archives/${encodeURIComponent(archiveId)}`, {
     method: 'DELETE', headers: { Authorization: `Bearer ${token}` },
-  });
+  }, { singleAttempt: true, retries: 0 });
   await readGatewayJson<{ ok: boolean }>(response);
 }
 
