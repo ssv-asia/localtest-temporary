@@ -1,5 +1,6 @@
 import { IosVaultLookupSheet, useIosVaultLookup } from '@/features/writing/ios-vault-lookup';
 import { parseVaultLookup } from '@/features/writing/vault-lookup-contract';
+import { requestInlineAecAnswer, validateInlineAecQuery } from '@/features/writing/inline-aec-answer';
 import { reconcileIosCheckIn } from '@/features/daily-notes/ios-check-in';
 import { AdminMemberUsagePanel } from '@/features/admin/admin-member-usage-panel';
 import { IosAiConsentModal } from '@/features/auth/ios-ai-consent-modal';
@@ -3148,6 +3149,57 @@ export default function SimpleChatScreen() {
       const hasAnswerContent = () => fullText
         .replace(/^⚠️ AEC Knowledge isn't connected — reconnect it in Settings\. Answering from general knowledge instead\.\s*/u, '')
         .trim().length > 0;
+      const inlineAec = Platform.OS === 'ios' ? parseVaultLookup(lastUserText) : null;
+      if (inlineAec?.vault === 'aec') {
+        const hasActiveTurn = () => turnGenerationRef.current.get(assistantId) === generation
+          && streamRuntimeRef.current.get(assistantId) === runtime && !controller.signal.aborted;
+        const settleAec = (text: string, failed: boolean) => {
+          if (!hasActiveTurn()) return;
+          runtime.completed = true;
+          streamRuntimeRef.current.delete(assistantId);
+          queuedSendsRef.current.delete(assistantId);
+          const timer = retryTimersRef.current.get(assistantId);
+          if (timer) { clearTimeout(timer); retryTimersRef.current.delete(assistantId); }
+          setMessages((previous) => previous.map((message) => message.id === assistantId
+            ? { ...message, text, streaming: false, queued: false, failed, usedTools: failed ? undefined : ['aec'] }
+            : message));
+          void persistStreamFinal(runtime, text);
+          releaseConversationSend(runtime.conversationId);
+        };
+        const deadline = new AbortController();
+        const stop = () => deadline.abort();
+        const timer = setTimeout(stop, 30_000);
+        controller.signal.addEventListener('abort', stop, { once: true });
+        try {
+          if (!token || !hasVerifiedConsent() || (await getSession())?.token !== token) {
+            throw new Error('Your chat session changed. Sign in again to search the AEC vault.');
+          }
+          if (!hasActiveTurn()) return { success: false, text: '' };
+          const answer = await requestInlineAecAnswer(inlineAec.query, token, deadline.signal);
+          if (!hasActiveTurn()) return { success: false, text: '' };
+          if ((await getSession())?.token !== token || !hasVerifiedConsent()) {
+            throw new Error('Your chat session changed. Sign in again to search the AEC vault.');
+          }
+          if (!hasActiveTurn()) return { success: false, text: '' };
+          if (answer) {
+            settleAec(answer.text, false);
+            return { success: true, text: answer.text };
+          }
+          // Only verified no-hit responses continue as ordinary chat. Strip the
+          // command itself so the standard model never tries to run a lookup.
+          history = history.map((message) => message === lastUserMessage
+            ? { ...message, content: inlineAec.query } : message);
+        } catch (error) {
+          const message = deadline.signal.aborted ? 'The AEC vault did not respond in time. Retry when it is available.'
+            : error instanceof Error && error.name === 'Error' ? error.message
+            : 'Could not verify the AEC vault response. Try again.';
+          settleAec(message, true);
+          return { success: false, text: '' };
+        } finally {
+          clearTimeout(timer);
+          controller.signal.removeEventListener('abort', stop);
+        }
+      }
       const shouldUseAEC = Platform.OS !== 'ios' && lastUserMessage && AECKnowledgeService.shouldUseAECKnowledge(lastUserText);
 
       if (shouldUseAEC) {
@@ -4324,10 +4376,16 @@ export default function SimpleChatScreen() {
     const vaultIntent = Platform.OS === 'ios' ? parseVaultLookup(text) : null;
     if (vaultIntent) {
       if (imageToSend || editingMessageId) { setError({message:'Vault search accepts a new text query without attachments.',notCharged:true}); return; }
-      await lookupIosVault(vaultIntent);
-      return;
+      if (vaultIntent.vault === 'ssv') {
+        await lookupIosVault(vaultIntent);
+        return;
+      }
+      if (!validateInlineAecQuery(vaultIntent.query)) {
+        setError({ message: 'Enter a single-line question of 3 to 500 characters after /aec.', notCharged: true });
+        return;
+      }
     }
-    if (!editingMessageId && !imageToSend && isChatPdfRequest(text) && await maybeShareChatPdf(text)) return;
+    if (!vaultIntent && !editingMessageId && !imageToSend && isChatPdfRequest(text) && await maybeShareChatPdf(text)) return;
     if (Platform.OS === 'ios' && !hasVerifiedConsent()) {
       const draft = liveIosDraft.current;
       if (!(await ensureIosConsentForAction())) return;
@@ -4342,7 +4400,7 @@ export default function SimpleChatScreen() {
     const baseMessages = editingMessageId
       ? currentMessages.slice(0, Math.max(0, currentMessages.findIndex((m) => m.id === editingMessageId)))
       : currentMessages;
-    const scheduleIntent = !editingMessageId && !imageToSend ? parseScheduledTaskIntent(text) : null;
+    const scheduleIntent = !vaultIntent && !editingMessageId && !imageToSend ? parseScheduledTaskIntent(text) : null;
     if (scheduleIntent) {
       setEditingMessageId(null);
       setPendingImage(null);
@@ -4430,7 +4488,7 @@ export default function SimpleChatScreen() {
       if (last && last.role === 'user') last.content = imageToSend.contentParts;
     }
 
-    maybeUpdateMemoryFromMessage(text, baseMessages);
+    if (!vaultIntent) maybeUpdateMemoryFromMessage(text, baseMessages);
     if (Platform.OS === 'android' && /^(?:\/task|\/research)\b/i.test(text.trim())) {
       try {
         await runDurableCompletion(history, assistantId, 0, undefined, turnGeneration);

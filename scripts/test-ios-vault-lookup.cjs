@@ -14,7 +14,8 @@ assert.throws(()=>c.decodeVaultCards({ok:true,vault:'ssv',aiSynthesis:true,resul
 const simple=fs.readFileSync('app/simple-chat.tsx','utf8');
 const agent=fs.readFileSync('features/agent/components/agent-chat-gateway-runtime.tsx','utf8');
 const sheet=fs.readFileSync('features/writing/ios-vault-lookup.tsx','utf8');
-assert.match(simple,/if \(vaultIntent\) \{[\s\S]*?await lookupIosVault\(vaultIntent\);\s*return;/);
+assert.match(simple,/if \(vaultIntent\.vault === 'ssv'\) \{\s*await lookupIosVault\(vaultIntent\);\s*return;/);
+assert.match(simple,/if \(inlineAec\?\.vault === 'aec'\) \{[\s\S]*?await requestInlineAecAnswer\(inlineAec.query, token, deadline.signal\);[\s\S]*?if \(answer\)[\s\S]*?content: inlineAec.query/);
 assert.match(agent,/if \(vaultIntent\) \{[\s\S]*?await vaultLookup\.lookup\(vaultIntent\);\s*return;/);
 assert.doesNotMatch(sheet,/streamChatCompletion|saveChat|AsyncStorage|decision: 'accept'/);
 assert.match(sheet,/getSession\(\)[\s\S]*?\/v1\/vault\/search[\s\S]*?getSession\(\)/);
