@@ -14,6 +14,8 @@ import type { useMarkdownHookOptions } from "react-native-marked";
 import { Renderer } from "react-native-marked";
 import type { ReactNode } from "react";
 import { Text, type TextStyle, type ViewStyle } from "react-native";
+import { attachMarkdownMath } from "@/features/writing/attach-markdown-math";
+import { projectMath } from "@/features/writing/project-math";
 import { CodePreview } from "../components/message-list/code-preview";
 
 interface ParserLike {
@@ -362,8 +364,10 @@ export function useStableMarkdown(
         },
       ]) as TextStyle;
       const renderer = new StableRenderer(blockCodeTextStyle, options.colorScheme === "dark");
+      const equations = !isStreaming ? projectMath(markdownSource, true) : null;
+      if (equations) attachMarkdownMath(renderer, equations.spans, (styles.text as TextStyle).color as string ?? "#1C1C1E", 16);
       const parser = new Parser({ styles, baseUrl: options.baseUrl, renderer });
-      const tokens = lexer(markdownSource, {
+      const tokens = lexer(equations?.text ?? markdownSource, {
         gfm: true,
         tokenizer: options.tokenizer,
       });
@@ -375,7 +379,7 @@ export function useStableMarkdown(
       console.warn("[useStableMarkdown] parse failed, falling back to plain text:", error);
       return [<Text key="fallback" style={styles.text as TextStyle}>{markdownSource}</Text>] as unknown as JSX.Element[];
     }
-  }, [markdownSource, styles, options.baseUrl, options.tokenizer, Parser]);
+  }, [markdownSource, isStreaming, styles, options.baseUrl, options.colorScheme, options.tokenizer, Parser]);
 
   return elements;
 }

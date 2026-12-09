@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -23,7 +24,17 @@ interface AECKnowledgeSectionProps {
   session: Session | null;
 }
 
-export const AECKnowledgeSection: React.FC<AECKnowledgeSectionProps> = ({ session }) => {
+export const AECKnowledgeSection: React.FC<AECKnowledgeSectionProps> = (props) => {
+  const isDark = useColorScheme() === 'dark';
+  const colors = isDark ? Colors.dark : Colors.light;
+  if (Platform.OS !== 'ios') return <ConnectedAECKnowledgeSection {...props} />;
+  return <View style={styles.section}>
+    <Text style={[styles.sectionTitle, { color: colors.text }]}>Architecture &amp; Construction Knowledge</Text>
+    <Text style={[styles.hint, { color: colors.textSecondary }]}>The specialist knowledge connection is not available on iOS yet. You can still ask general questions in Simple Chat.</Text>
+  </View>;
+};
+
+const ConnectedAECKnowledgeSection: React.FC<AECKnowledgeSectionProps> = ({ session }) => {
   const isDark = useColorScheme() === 'dark';
   const colors = isDark ? Colors.dark : Colors.light;
   const [state, setState] = useState<AECKnowledgeState>({ enabled: false, activated: false });

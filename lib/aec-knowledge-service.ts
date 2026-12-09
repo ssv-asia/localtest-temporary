@@ -17,6 +17,7 @@ import { GATEWAY_BASE_URL } from './gateway-client';
 const GATEWAY_URL = GATEWAY_BASE_URL;
 const STORAGE_KEY_ENABLED = 'aec_knowledge_enabled';
 const STORAGE_KEY_STATE = 'aec_knowledge_state';
+const IOS_AEC_UNAVAILABLE = 'The specialist knowledge connection is not available on iOS yet.';
 
 // Logging utility
 function logAEC(action: string, details: any) {
@@ -81,6 +82,7 @@ export class AECKnowledgeService {
    * signed payload, so no client-supplied identity claim is trusted here.
    */
   static async checkStatus(token: string): Promise<AECKnowledgeState> {
+    if (Platform.OS === 'ios') throw new Error(IOS_AEC_UNAVAILABLE);
     try {
       if (!token) {
         throw new Error('No session token — sign in again');
@@ -134,6 +136,7 @@ export class AECKnowledgeService {
    * Auth is the session bearer token — see checkStatus().
    */
   static async activate(token: string): Promise<AECKnowledgeState> {
+    if (Platform.OS === 'ios') throw new Error(IOS_AEC_UNAVAILABLE);
     try {
       if (!token) {
         throw new Error('No session token — sign in again');
@@ -369,8 +372,9 @@ export class AECKnowledgeService {
     onDone: () => void,
     onError: (error: Error) => void,
   ): Promise<void> {
+    if (Platform.OS === 'ios') { onError(new Error(IOS_AEC_UNAVAILABLE)); return; }
     try {
-      logAEC('Query', { query, mpcLink: mpcLink.substring(0, 50) + '...' });
+      logAEC('Query', {});
 
       // Use JSON-RPC 2.0 format with tools/call method
       // Calls the "aec" tool to query building codes and standards
@@ -443,6 +447,7 @@ export class AECKnowledgeService {
   static async queryMCPBalance(
     mpcLink: string,
   ): Promise<{ freeLeft?: number; credits?: number }> {
+    if (Platform.OS === 'ios') throw new Error(IOS_AEC_UNAVAILABLE);
     try {
       logAEC('QueryBalance', {});
 

@@ -47,7 +47,9 @@ jobs:
           yarn install --immutable
 
       - name: Verify offline editor equation rendering
-        run: node scripts/test-editor-latex.cjs
+        run: |
+          node scripts/test-editor-latex.cjs
+          node scripts/test-ios-aec-consent-scope.cjs
 
       - name: Generate production iOS project
         run: npx expo prebuild --platform ios --clean --no-install

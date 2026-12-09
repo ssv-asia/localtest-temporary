@@ -175,7 +175,7 @@ import { EditorKeyboardViewport } from '@/features/writing/editor-keyboard-viewp
 import { AccountSheetFrame } from '@/features/auth/account-sheet-frame';
 import { iosArchiveSavePresentation } from '@/features/archives/archive-save-presentation';
 import { projectMath } from '@/features/writing/project-math';
-import { MathEquation } from '@/features/writing/math-equation';
+import { attachMarkdownMath } from '@/features/writing/attach-markdown-math';
 import { DocumentEditorInput, type DocumentEditorHandle } from '@/features/archives/document-editor-input';
 import { ExtractedTasksSheet } from '@/features/daily-notes/extracted-tasks-sheet';
 import {
@@ -610,8 +610,9 @@ const TIER_LABELS: Record<string, string> = {
 // nest a FlatList inside each row of the chat's own FlatList — a real perf/
 // scroll-conflict bug, not just a lint warning.
 function AssistantMarkdown({ text, textColor, isDark }: { text: string; textColor: string; isDark: boolean }) {
-  const renderer = useMemo(() => createLowDataMarkdownRenderer(textColor), [textColor]);
-  const elements = useMarkdown(text, {
+  const equations = useMemo(() => projectMath(text, true), [text]);
+  const renderer = useMemo(() => attachMarkdownMath(createLowDataMarkdownRenderer(textColor), equations.spans, textColor, 15), [textColor, equations]);
+  const elements = useMarkdown(equations.text, {
     renderer,
     theme: {
       colors: {
@@ -680,20 +681,7 @@ function DocumentMarkdownPreview({ text, textColor, isDark, viewport, padding }:
   text: string; textColor: string; isDark: boolean; viewport?: StyleProp<ViewStyle>; padding?: StyleProp<ViewStyle>;
 }) {
   const equations = useMemo(() => projectMath(text || '_Empty file_', true), [text]);
-  const renderer = useMemo(() => {
-    const base = createLowDataMarkdownRenderer(textColor);
-    const image = base.image.bind(base);
-    const code = base.code.bind(base);
-    base.image = (uri, alt, style, title) => {
-      const math = equations.spans.get(uri);
-      return math ? <MathEquation key={base.getKey()} math={math} color={textColor} fontSize={13.5} /> : image(uri, alt, style, title);
-    };
-    base.code = (source, language) => {
-      const math = language === 'expert-math' && equations.spans.get(source.trim());
-      return math ? <MathEquation key={base.getKey()} math={math} color={textColor} fontSize={15} /> : code(source, language);
-    };
-    return base;
-  }, [textColor, equations]);
+  const renderer = useMemo(() => attachMarkdownMath(createLowDataMarkdownRenderer(textColor), equations.spans, textColor, 13.5), [textColor, equations]);
   const elements = useMarkdown(equations.text, {
     renderer,
     theme: {
@@ -3158,7 +3146,7 @@ export default function SimpleChatScreen() {
       const hasAnswerContent = () => fullText
         .replace(/^⚠️ AEC Knowledge isn't connected — reconnect it in Settings\. Answering from general knowledge instead\.\s*/u, '')
         .trim().length > 0;
-      const shouldUseAEC = lastUserMessage && AECKnowledgeService.shouldUseAECKnowledge(lastUserText);
+      const shouldUseAEC = Platform.OS !== 'ios' && lastUserMessage && AECKnowledgeService.shouldUseAECKnowledge(lastUserText);
 
       if (shouldUseAEC) {
         console.log('[Chat] AEC keyword detected');
