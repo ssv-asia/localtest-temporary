@@ -101,3 +101,11 @@ test('iOS refresh attaches only the exact started job, and does not act after a 
  assert.equal(JSON.parse(raw)[0].jobId,'existing');
  assert.deepEqual(calls,[{idempotencyKey:'key',conversationId:'c',scheduledFor:1111},{idempotencyKey:'key',conversationId:'c',scheduledFor:1111}]);
 });
+
+test('the actual Gateway status contract uses id, normalized only when it matches the requested task',async()=>{
+ const get=(body)=>moduleAt('lib/chat-jobs.ts',{'./gateway-client':{resilientFetch:async()=>({ok:true,json:async()=>body})}}).getChatJob('fixture','expected');
+ assert.equal((await get({id:'expected'})).jobId,'expected');
+ assert.equal((await get({jobId:'expected'})).jobId,'expected');
+ await assert.rejects(get({id:'different'}),{status:502});
+ await assert.rejects(get({id:'expected',jobId:'different'}),{status:502});
+});

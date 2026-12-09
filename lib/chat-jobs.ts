@@ -126,7 +126,13 @@ export async function getChatJob(token: string, jobId: string): Promise<ChatJob>
   const response = await resilientFetch(`/v1/chat/jobs?jobId=${encodeURIComponent(jobId)}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  return readJson(response);
+  const body = await readJson(response);
+  // The Gateway status route returns the stored job as "id"; create and
+  // lookup use "jobId". Do not let a contradictory response bind a local row.
+  if ((body?.id ?? body?.jobId) !== jobId || (body?.jobId != null && body.jobId !== jobId)) {
+    throw new ChatJobRequestError('The Gateway returned a different task.', 502);
+  }
+  return { ...body, jobId };
 }
 
 export async function cancelChatJob(token: string, jobId: string): Promise<ChatJob> {
