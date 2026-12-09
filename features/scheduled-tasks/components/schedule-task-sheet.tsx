@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -106,7 +106,7 @@ export function ScheduleTaskSheet({
       setIsPM(h >= 12);
       setHour12(h % 12 === 0 ? 12 : h % 12);
       setMinute(base.getMinutes());
-      setCustomOpen(true);
+      setCustomOpen(false);
     } else {
       setSelectedTime(null);
       setCustomOpen(false);
@@ -128,6 +128,22 @@ export function ScheduleTaskSheet({
 
   const effectiveTime = customOpen ? customTime : selectedTime;
   const canSchedule = prompt.trim().length > 0 && !!effectiveTime && effectiveTime.getTime() > Date.now();
+
+  const openCustomTime = () => {
+    Keyboard.dismiss();
+    const base = selectedTime && selectedTime.getTime() > Date.now()
+      ? selectedTime : new Date(Date.now() + 60 * 60 * 1000);
+    setDayOffset(Math.round((startOfDay(base).getTime() - startOfDay(new Date()).getTime()) / 86400000));
+    setHour12(base.getHours() % 12 || 12);
+    setMinute(base.getMinutes());
+    setIsPM(base.getHours() >= 12);
+    setCustomOpen(true);
+  };
+
+  const closeCurrentStep = () => {
+    if (customOpen) setCustomOpen(false);
+    else onClose();
+  };
 
   const handlePickPreset = (getTime: () => Date) => {
     setSelectedTime(getTime());
@@ -155,13 +171,14 @@ export function ScheduleTaskSheet({
   const inputBg = isDark ? '#1E1E1E' : '#F6F6F6';
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} onDismiss={onDismiss}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={closeCurrentStep} onDismiss={onDismiss}>
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        enabled={!customOpen}
       >
-        <Pressable style={styles.overlay} onPress={onClose}>
-          <Pressable onPress={(e) => e.stopPropagation()} style={{ width: '100%' }}>
+        <View style={styles.overlay}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Close scheduler" style={StyleSheet.absoluteFill} onPress={closeCurrentStep} />
             <View
               style={[
                 styles.sheet,
@@ -170,15 +187,18 @@ export function ScheduleTaskSheet({
             >
             <View style={[styles.handle, { backgroundColor: colors.sheetHandle }]} />
             <View style={styles.headerRow}>
-              <Text style={[styles.title, { color: colors.text }]}>
-                {(Platform.OS === 'ios' ? isRescheduling : initialPrompt !== undefined) ? 'Reschedule task' : 'Schedule a task'}
+              <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>
+                {customOpen ? 'Choose a time' : null}
+                {!customOpen && (
+                  (Platform.OS === 'ios' ? isRescheduling : initialPrompt !== undefined) ? 'Reschedule task' : 'Schedule a task'
+                )}
               </Text>
-              <Pressable onPress={onClose} hitSlop={10}>
-                <Ionicons name="close" size={22} color={colors.textSecondary} />
+              <Pressable accessibilityRole="button" accessibilityLabel={customOpen ? 'Back to task' : 'Close scheduler'} onPress={closeCurrentStep} hitSlop={10}>
+                <Ionicons name={customOpen ? 'arrow-back' : 'close'} size={22} color={colors.textSecondary} />
               </Pressable>
             </View>
 
-            <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: scrollMaxHeight }}>
+            {!customOpen && <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: scrollMaxHeight }}>
               <Text style={[styles.label, { color: colors.textSecondary }]}>What should it do?</Text>
               <TextInput
                 value={prompt}
@@ -216,7 +236,7 @@ export function ScheduleTaskSheet({
                   );
                 })}
                 <Pressable
-                  onPress={() => setCustomOpen((v) => !v)}
+                  onPress={openCustomTime}
                   style={({ pressed }) => [
                     styles.presetChip,
                     { borderColor: colors.border, backgroundColor: customOpen ? (isDark ? '#333' : '#1A1A1A') : inputBg },
@@ -229,7 +249,10 @@ export function ScheduleTaskSheet({
                 </Pressable>
               </View>
 
-              {customOpen && (
+            </ScrollView>}
+
+            {/* The wheels live outside the prompt scroll view so native scrolling cannot steal their drag. */}
+            {customOpen && (
                 <View style={styles.customBlock}>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 4 }}>
                     {Array.from({ length: 8 }, (_, i) => i).map((offset) => (
@@ -252,19 +275,19 @@ export function ScheduleTaskSheet({
                   <Text style={{ textAlign: 'center', color: colors.textSecondary }}>Swipe the numbers or tap the arrows.</Text>
                   <View style={styles.timeRow}>
                     <ScheduleTimeWheel label="Hour" min={1} max={12} value={hour12} color={colors.text} lineColor={colors.border}
-                      onChange={(value) => { setHour12(value); setSelectedTime(null); }} />
+                      onChange={setHour12} />
                     <Text style={[styles.timeColon, { color: colors.text }]}>:</Text>
                     <ScheduleTimeWheel label="Minute" min={0} max={59} value={minute} color={colors.text} lineColor={colors.border}
-                      onChange={(value) => { setMinute(value); setSelectedTime(null); }} />
+                      onChange={setMinute} />
                     <View style={styles.ampmCol}>
                       <Pressable
-                        onPress={() => { setIsPM(false); setSelectedTime(null); }}
+                        onPress={() => setIsPM(false)}
                         style={[styles.ampmBtn, { backgroundColor: !isPM ? (isDark ? '#333' : '#1A1A1A') : 'transparent', borderColor: colors.border }]}
                       >
                         <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: !isPM ? '#fff' : colors.textSecondary }}>AM</Text>
                       </Pressable>
                       <Pressable
-                        onPress={() => { setIsPM(true); setSelectedTime(null); }}
+                        onPress={() => setIsPM(true)}
                         style={[styles.ampmBtn, { backgroundColor: isPM ? (isDark ? '#333' : '#1A1A1A') : 'transparent', borderColor: colors.border }]}
                       >
                         <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: isPM ? '#fff' : colors.textSecondary }}>PM</Text>
@@ -286,9 +309,14 @@ export function ScheduleTaskSheet({
                   {submitError}
                 </Text>
               ) : null}
-            </ScrollView>
-
-            <Pressable
+            {customOpen ? (
+              <Pressable accessibilityRole="button" testID="schedule-use-custom-time"
+                onPress={() => { if (customTime.getTime() <= Date.now()) return; setSelectedTime(customTime); setCustomOpen(false); }}
+                disabled={customTime.getTime() <= Date.now()}
+                style={[styles.confirmBtn, { backgroundColor: isDark ? '#E8E8E8' : '#1A1A1A', opacity: customTime.getTime() <= Date.now() ? 0.4 : 1 }]}>
+                <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: isDark ? '#1A1A1A' : '#FFFFFF' }}>Use this time</Text>
+              </Pressable>
+            ) : <Pressable
               onPress={handleConfirm}
               disabled={!canSchedule || submitting}
               style={({ pressed }) => [
@@ -299,10 +327,9 @@ export function ScheduleTaskSheet({
               <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: isDark ? '#1A1A1A' : '#FFFFFF' }}>
                 {Platform.OS === 'ios' && submitting ? 'Scheduling…' : (Platform.OS === 'ios' ? isRescheduling : initialPrompt !== undefined) ? 'Reschedule' : 'Schedule'}
               </Text>
-            </Pressable>
+            </Pressable>}
             </View>
-          </Pressable>
-        </Pressable>
+        </View>
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -318,6 +345,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.4)',
   },
   sheet: {
+    width: '100%',
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     padding: 20,
