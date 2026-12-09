@@ -10,6 +10,8 @@ export interface CloudAgentMessage {
   /** Unique Gateway idempotency segment for a particular regeneration attempt. */
   attemptId?: string;
   iosArchiveCheckIn?: boolean;
+  /** Device-only action or result: never replay into Gateway/paired inference. */
+  localOnly?: boolean;
   startedAt?: number;
   turnDurationMs?: number;
   status?: 'running' | 'completed' | 'failed' | 'cancelled';

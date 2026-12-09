@@ -139,13 +139,14 @@ export async function readManagedArchiveFile(token: string, archiveId: string, p
   return { content: typeof body.content === 'string' ? body.content : '', truncated: !!body.truncated, manifestVersion: Number(body.manifestVersion) || 0, fileUpdatedAt: body.fileUpdatedAt };
 }
 
-export async function loadCloudAgentTools(token: string): Promise<CloudAgentTool[]> {
+export async function loadCloudAgentTools(token: string, requireExecution = false): Promise<CloudAgentTool[]> {
   const response = await resilientFetch('/v1/agent/cloud/tools', { headers: { Authorization: `Bearer ${token}` } });
-  const body = await readGatewayJson<{ available?: boolean; error?: string; tools?: { name: string; description: string; inputSchema?: Record<string, unknown> }[] }>(response);
+  const body = await readGatewayJson<{ available?: boolean; executionAvailable?: boolean; error?: string; tools?: { name: string; description: string; inputSchema?: Record<string, unknown> }[] }>(response);
   if (body.available === false) throw new Error(body.error || 'Private Git archives are not configured. [ARCHIVE-503]');
   // Keep this allowlist aligned with the Gateway schema. Omitting lifecycle
   // tools here silently made rename/delete unavailable to the cloud agent even
   // though the Gateway implemented them.
+  if (requireExecution && body.executionAvailable !== true) return [];
   return (body.tools ?? []).filter((tool) => /^archive_(list|create|rename|delete|delete_files|list_files|search|read|write_batch)$/.test(tool.name)).map((tool) => ({
     type: 'function',
     function: { name: tool.name, description: tool.description, parameters: tool.inputSchema ?? { type: 'object', properties: {} } },

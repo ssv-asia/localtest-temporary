@@ -24,7 +24,11 @@ assert.match(index,/await onSend\?\.\(savedText, savedAttachments,[\s\S]+setText
 assert.match(consent,/if \(!isIosAiScopedToken\(token\)\) return 'review';[\s\S]+gateway\.readConsent\(token, signal, paired, cloudCheckIn\)/);
 assert.match(consent,/return receipt\.accepted \? 'accepted' : 'review';/);
 assert.match(consent,/readCurrentIosAiPermission\(token, op\.signal, paired, cloudCheckIn\)/);
-assert.match(cloud,/const iosChatOnly = Platform\.OS === 'ios' && !iosArchiveCheckIn;\s*const activeTools = iosChatOnly \? \[\] : runtime\?\.tools \?\? tools;/);
-assert.match(cloud,/const archiveFocusId = Platform\.OS === 'ios' \? undefined : conversation\.archiveId \?\? activeArchiveId;/);
+assert.match(cloud,/loadCloudAgentTools\(session\.token, Platform\.OS === 'ios'\)/);
+assert.match(requests,/requireExecution && body\.executionAvailable !== true/);
+assert.match(cloud,/explicitList \? availableTools\.filter\(tool => tool\.function\.name === 'archive_list'\)/);
+assert.match(cloud,/if \(message\.localOnly\) return \[\]/);
+assert.match(cloud,/if \(deviceCatalogFallback\) \{[\s\S]+listManagedArchives\(activeToken\)[\s\S]+localOnly: true[\s\S]+return null;[\s\S]+await requireVerifiedIosAgentConsent\(false, iosArchiveCheckIn\);/);
+assert.match(cloud,/router\.navigate\(\{ pathname: '\/simple-chat', params: \{ openDailyNoteCheckIn: '1' \} \}\)/);
 assert.doesNotMatch(cloud,/console\.(log|debug|info)\(/);
 console.log('PASS iOS Cloud: verified entry check-ins, verified scope, guarded retry/sending, exact model forwarding, truthful account-local notification targets and no debug logging.');

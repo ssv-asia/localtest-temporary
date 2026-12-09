@@ -29,6 +29,8 @@ export interface ChatJob {
   /** Exact upstream model reported by the gateway, including fallback selection. */
   servedModel?: string | null;
   error: string | null;
+  /** Terminal first-party result: not a job that can be polled or replayed to inference. */
+  firstPartyOnly?: boolean;
   retryable?: boolean;
   nextRetryAt?: number | null;
   deadLetterAt?: number;
