@@ -72,6 +72,8 @@ jobs:
           node scripts/test-ios-aec-consent-scope.cjs
           node scripts/test-ios-vault-lookup.cjs
           node scripts/test-inline-aec-answer.cjs
+          node scripts/test-ios-consent-no-repeat.cjs
+          node scripts/test-ios-consent-recovery.cjs
           node scripts/test-ios-apple-code-handoff.cjs
           node scripts/test-ios-build17-internal-only.mjs
 
