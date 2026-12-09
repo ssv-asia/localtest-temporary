@@ -45,6 +45,8 @@ import { parseLocalNoteReview } from '@/features/agent/local-note-review';
 import { LocalNoteReviewSheet } from '@/features/agent/local-note-review-sheet';
 import { isLocalKnowledgeCommand, type LocalKnowledgeScope } from '@/features/agent/local-knowledge-runtime';
 import { LocalKnowledgeSheet } from '@/features/agent/local-knowledge-sheet';
+import { isConnectionsCommand, type ConnectionScope } from '@/features/agent/connection-contract';
+import { ConnectionsSheet } from '@/features/agent/connections-sheet';
 import { archiveEditPreview, archiveResultForDisplay, parseIosArchiveIntent, selectedArchiveAction, type IosArchiveActionName } from '@/features/agent/ios-archive-action';
 import { makeDocumentId, saveDocument } from '@/lib/documents-store';
 import { speakText, stopSpeaking } from '@/lib/tts';
@@ -1374,6 +1376,11 @@ export default function GatewayAgentChatRuntime() {
   }, [executionTarget, connection.status, runJob, runPairedAwareTurn, runLocalComputerTurn, updateMessage, router, token, speakingMessageId]);
 
   const agentFocused = useIsFocused();
+  const [connectionScope, setConnectionScope] = useState<ConnectionScope | null>(null);
+  const closeConnections = useCallback(() => setConnectionScope(null), []);
+  useEffect(() => {
+    if (connectionScope && (!agentFocused || connectionScope.token !== token || connectionScope.turnId !== current?.id)) closeConnections();
+  }, [agentFocused, connectionScope, token, current?.id, closeConnections]);
   const [localKnowledge, setLocalKnowledge] = useState<LocalKnowledgeScope | null>(null);
   const closeLocalKnowledge = useCallback(() => setLocalKnowledge(null), []);
   useEffect(() => {
@@ -1425,6 +1432,14 @@ export default function GatewayAgentChatRuntime() {
 
   const sendAgentComposer = async (text: string) => {
     if (Platform.OS !== 'ios') return send(text);
+    if (isConnectionsCommand(text)) {
+      const chat = currentRef.current;
+      if (!chat || !token || !agentFocused || AppState.currentState !== 'active') throw new Error('Open the current chat to review Connections.');
+      const draft = useDraftStore.getState();
+      if (!draft.getText(agentDraftKey)) draft.setText(agentDraftKey,text);
+      setConnectionScope({ token, turnId: chat.id });
+      return;
+    }
     if (isLocalKnowledgeCommand(text)) {
       const chat = currentRef.current;
       if (!chat || !token || !agentFocused || AppState.currentState !== 'active') throw new Error('Open Agent Chat to review Your Knowledge on this device.');
@@ -1505,6 +1520,9 @@ export default function GatewayAgentChatRuntime() {
   const vaultLookup = useIosVaultLookup(token, current?.id);
   return (
     <Animated.View {...rootProps} style={[styles.root, { backgroundColor: colors.background, paddingBottom: keyboardPadding }]}>
+      {connectionScope && agentFocused && connectionScope.turnId === current?.id && connectionScope.token === token
+        ? <ConnectionsSheet scope={connectionScope} colors={{ text: foreground, textSecondary: muted, background: colors.background, tint: colors.accent }}
+            onClose={closeConnections} /> : null}
       {localKnowledge && agentFocused && localKnowledge.conversationId === current?.id && localKnowledge.token === token
         ? <LocalKnowledgeSheet request={localKnowledge}
             colors={{ text: foreground, textSecondary: muted, background: colors.background, tint: colors.accent, onTint: colors.onTint }} onClose={closeLocalKnowledge} /> : null}

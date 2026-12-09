@@ -37,6 +37,8 @@ import { parseLocalNoteReview } from '@/features/agent/local-note-review';
 import { LocalNoteReviewSheet } from '@/features/agent/local-note-review-sheet';
 import { isLocalKnowledgeCommand, type LocalKnowledgeScope } from '@/features/agent/local-knowledge-runtime';
 import { LocalKnowledgeSheet } from '@/features/agent/local-knowledge-sheet';
+import { isConnectionsCommand, type ConnectionScope } from '@/features/agent/connection-contract';
+import { ConnectionsSheet } from '@/features/agent/connections-sheet';
 import { canContinueIosMessage, isIosUnsettledReceipt } from '@/lib/ios-pending-message';
 import { readUnreadTaskResults, shouldRecordUnreadTaskResult, updateUnreadTaskResults } from '@/features/scheduled-tasks/unread-results';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -4364,12 +4366,23 @@ export default function SimpleChatScreen() {
 
   const vaultLookup = useIosVaultLookup(token ?? undefined, conversationId);
   const lookupIosVault = vaultLookup.lookup;
+  const [connectionScope, setConnectionScope] = useState<ConnectionScope | null>(null);
+  const closeConnections = useCallback(() => setConnectionScope(null), []);
   const [localKnowledge, setLocalKnowledge] = useState<LocalKnowledgeScope | null>(null);
   const closeLocalKnowledge = useCallback(() => setLocalKnowledge(null), []);
   const [localNoteReview, setLocalNoteReview] = useState<{ token: string; chat: string; threshold: number } | null>(null);
   const closeLocalNoteReview = useCallback(() => setLocalNoteReview(null), []);
 
   const sendText = useCallback(async (raw: string, preserveComposer = false) => {
+    if (Platform.OS === 'ios' && isConnectionsCommand(raw)) {
+      const activeToken = getActiveToken(session);
+      if (!activeToken) { setSignInOpen(true); return; }
+      if (!taskViewFocused || pdfShareLocked.current || onboardingOpen || isIncognito || AppState.currentState !== 'active' ||
+          preserveComposer || pendingImage || editingMessageId) return;
+      // Keep the chat turn and composer intact. Browser return can never send.
+      setConnectionScope({ token: activeToken, turnId: conversationId });
+      return;
+    }
     if (Platform.OS === 'ios' && isLocalKnowledgeCommand(raw)) {
       const activeToken = getActiveToken(session);
       if (!activeToken) { setSignInOpen(true); return; }
@@ -4739,6 +4752,10 @@ export default function SimpleChatScreen() {
   const [isLocked, setIsLocked] = useState(false);
   const [appLockChecked, setAppLockChecked] = useState(!APP_LOCK_AVAILABLE);
   pdfShareLocked.current = !appLockChecked || isLocked;
+  useEffect(() => {
+    if (connectionScope && (!taskViewFocused || !appLockChecked || isLocked || onboardingOpen || isIncognito ||
+      connectionScope.turnId !== conversationId || connectionScope.token !== token)) closeConnections();
+  }, [connectionScope, taskViewFocused, appLockChecked, isLocked, onboardingOpen, isIncognito, conversationId, token, closeConnections]);
   useEffect(() => {
     if (localKnowledge && (!taskViewFocused || !appLockChecked || isLocked || onboardingOpen || isIncognito ||
       localKnowledge.conversationId !== conversationId || localKnowledge.token !== token)) closeLocalKnowledge();
@@ -6554,6 +6571,9 @@ export default function SimpleChatScreen() {
         },
       ]}
     >
+      {connectionScope && taskViewFocused && appLockChecked && !isLocked && !onboardingOpen && !isIncognito &&
+        connectionScope.turnId === conversationId && connectionScope.token === token
+        ? <ConnectionsSheet scope={connectionScope} colors={{ ...colors, tint: colors.tint ?? colors.accent }} onClose={closeConnections} /> : null}
       {localKnowledge && taskViewFocused && appLockChecked && !isLocked && !onboardingOpen && !isIncognito &&
         localKnowledge.conversationId === conversationId && localKnowledge.token === token
         ? <LocalKnowledgeSheet request={localKnowledge} colors={{ ...colors, tint: colors.tint ?? colors.accent }}
