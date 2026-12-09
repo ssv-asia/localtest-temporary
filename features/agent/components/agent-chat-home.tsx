@@ -1,7 +1,8 @@
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { FolderOpen, MessageSquare } from 'lucide-react-native';
 
 import { Fonts } from '@/constants/theme';
+import { AgentLandingOwlMark } from './agent-landing-owl-mark';
 import { agentThemeColors } from '@/features/agent/agent-colors';
 import { useThemeStore } from '@/lib/theme-store';
 
@@ -31,7 +32,7 @@ export function AgentChatHome({
 
   return (
     <View style={[styles.hero, compact && styles.compactHero]}>
-      <Image source={require('@/assets/images/expert-ai-owl-transparent.png')} style={compact ? styles.compactMark : styles.heroMark} resizeMode="contain" accessibilityLabel="Expert AI owl" />
+      <AgentLandingOwlMark style={compact ? styles.compactMark : styles.heroMark} />
       {!compact && <Text style={[styles.eyebrow, { color: colors.accent }]}>EXPERT AI AGENT</Text>}
       <Text accessibilityRole="header" style={[styles.heroTitle, compact && styles.compactTitle, { color: colors.text }]}>
         What should your {runtime === 'cloud' ? 'cloud agent' : 'computer'} do?

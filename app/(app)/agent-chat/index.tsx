@@ -3,12 +3,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
-  Image,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { AgentLandingOwlMark } from '@/features/agent/components/agent-landing-owl-mark';
 import { AgentKeyboardBackground } from '@/features/agent/components/agent-keyboard-background';
 import { IosAgentOwl, useIosAgentOwlComposerVoice } from '@/features/agent/components/ios-agent-owl';
 import { useAgentComposerLayout } from '@/hooks/use-agent-keyboard-padding';
@@ -203,7 +203,7 @@ function ComputerAgentChatScreen() {
           </View>
         ) : (
           <View style={styles.hero}>
-            <Image source={require('@/assets/images/expert-ai-owl-transparent.png')} style={styles.heroMark} resizeMode="contain" accessibilityLabel="Expert AI owl" />
+            <AgentLandingOwlMark style={styles.heroMark} />
             <Text style={[styles.eyebrow, { color: colors.accent }]}>EXPERT AI AGENT</Text>
             <Text style={[styles.heroTitle, { color: colors.text }]}>What should your computer do?</Text>
             <Text style={[styles.heroBody, { color: colors.textSecondary }]}>Work with files, research, and code on your paired computer. Tell the agent what you need; you can follow along here.</Text>

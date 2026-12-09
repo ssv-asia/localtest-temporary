@@ -1,13 +1,16 @@
 import { useIsFocused } from '@react-navigation/native';
 import { Image } from 'expo-image';
 import * as SecureStore from 'expo-secure-store';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, AppState, Keyboard, PanResponder, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { cleanOwlName, OWL_NAME_STORAGE_KEY } from './owl-name';
 import { IOS_OWL_SIZE_KEY, companionStatus, parseIosOwlSize, type IosOwlSize, COMPANION_NAME_HEIGHT, DEFAULT_COMPANION_ANCHOR, companionDragAnchor, companionOffsets, companionSlotPose, companionSpriteSize, companionTravel, parseCompanionAnchor, shouldShowCompanionSlot, type CompanionAnchor, type CompanionSurface } from './companion-slot-policy';
 
 import { COMPANION_DOUBLE_DELAY_MS, COMPANION_REACTIONS, companionKeyboardBlocks, nextCompanionTapCount, nextCompanionReaction, type CompanionReaction } from './companion-gesture';
+
+// Descendants such as the Agent landing can de-emphasize duplicate artwork.
+export const CompanionDrawnContext = createContext(false);
 
 export const COMPANION_ENABLED_KEY = 'expert-ai.android.companion-hidden.v1'; // Preserve the Android preference.
 const frames = {
@@ -36,11 +39,16 @@ type SlotProps = {
 // Wrap just the measured message viewport. The header, composer, sheets, and
 // editors are not part of the touch surface; web does not get a native overlay.
 export function CompanionSlot({ children, ...props }: SlotProps & { children: ReactNode }) {
+  const [companionDrawn, setCompanionDrawn] = useState(false);
   if (Platform.OS !== 'ios' && Platform.OS !== 'android') return <>{children}</>;
-  return <View style={styles.viewport}>{children}<CompanionOverlay {...props} /></View>;
+  const reportDrawn = Platform.OS === 'ios' && props.surface !== 'simple-chat' ? setCompanionDrawn : undefined;
+  return <View style={styles.viewport}>
+    {reportDrawn ? <CompanionDrawnContext.Provider value={companionDrawn}>{children}</CompanionDrawnContext.Provider> : children}
+    <CompanionOverlay {...props} reportDrawn={reportDrawn} />
+  </View>;
 }
 
-function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListening = false, onVoiceShortcut, onOpenSettings, interactionBlocked = false }: SlotProps) {
+function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListening = false, onVoiceShortcut, onOpenSettings, interactionBlocked = false, reportDrawn }: SlotProps & { reportDrawn?: (drawn: boolean) => void }) {
   const focused = useIsFocused();
   const native = Platform.OS === 'ios' || Platform.OS === 'android';
   const [hidden, setHidden] = useState<boolean | null>(null);
@@ -58,6 +66,10 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
   const travel = useMemo(() => companionTravel(bounds.width, bounds.height, spriteSize), [bounds.width, bounds.height, spriteSize]);
   const keyboardBlocks = companionKeyboardBlocks(surface, keyboard, Platform.OS === 'ios');
   const visible = shouldShowCompanionSlot({ native, focused, active, blocked, keyboard: keyboardBlocks, hidden });
+  const companionDrawn = visible && !!travel && !!anchor;
+  useLayoutEffect(() => {
+    reportDrawn?.(companionDrawn);
+  }, [companionDrawn, reportDrawn]);
   const canInteract = visible && !interactionBlocked;
   const latest = useRef({ visible: canInteract, travel, anchor, positionKey });
   latest.current = { visible: canInteract, travel, anchor, positionKey };
