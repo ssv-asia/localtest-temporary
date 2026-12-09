@@ -214,7 +214,7 @@ export function AppleSubscriptions({ colors, onEntitlementUpdated, accountRefres
   // `colors.onTint` belongs to the app theme accent (gold in Expert AI purple),
   // so reusing it here produced low-contrast gold-on-pastel text.
   const foregroundOnAccent = '#211A32';
-  const planApps = ['iOS', ...selectedPlan.apps.filter((app) => app !== 'iOS')];
+  const planApps = ['iPhone', 'iPad'];
 
   const startPurchase = useCallback(async (sku: string) => {
     if (!iap.connected) {
@@ -314,7 +314,7 @@ export function AppleSubscriptions({ colors, onEntitlementUpdated, accountRefres
         <Text style={[styles.detailText, { color: colors.textSecondary }]}>
           {period === 'monthly' ? 'Monthly' : 'Weekly'} · {selectedProduct?.displayPrice ?? (productsLoaded ? 'Price unavailable for this storefront' : 'Checking App Store price…')} per {period === 'monthly' ? 'month' : 'week'}
         </Text>
-        <Text style={[styles.planMessage, { color: colors.textSecondary }]}>{selected === 11 ? 'Everyday AI help for questions, research, and daily work on iOS and Android.' : selectedPlan.message}</Text>
+        <Text style={[styles.planMessage, { color: colors.textSecondary }]}>{selected === 11 ? 'Everyday AI help for questions, research, and daily work.' : selectedPlan.message}</Text>
         <View style={styles.benefits}>
           {planFeatureLines(selectedPlan, period).filter((line) => !line.startsWith('Works with ')).map((line) => <Text key={line} style={[styles.benefit, { color: colors.textSecondary }]}>✓  {line}</Text>)}
         </View>

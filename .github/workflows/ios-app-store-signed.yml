@@ -178,6 +178,23 @@ jobs:
           unzip -q release/ExpertAI-App-Store.ipa -d "$RUNNER_TEMP/exported-ipa"
           APP="$RUNNER_TEMP/exported-ipa/Payload/ExpertAI.app"
           codesign --verify --deep --strict --verbose=2 "$APP"
+          test -f "$APP/Sentry.bundle/PrivacyInfo.xcprivacy"
+          plutil -lint "$APP/PrivacyInfo.xcprivacy" "$APP/Sentry.bundle/PrivacyInfo.xcprivacy"
+          node - "$APP/PrivacyInfo.xcprivacy" "$APP/Sentry.bundle/PrivacyInfo.xcprivacy" <<'NODE'
+          const { execFileSync } = require('child_process');
+          const readManifest = (path) => JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', path], { encoding: 'utf8' }));
+          const app = readManifest(process.argv[2]);
+          const appTypes = new Set((app.NSPrivacyCollectedDataTypes || []).map((item) => item.NSPrivacyCollectedDataType));
+          for (const type of ['NSPrivacyCollectedDataTypeEmailAddress', 'NSPrivacyCollectedDataTypeUserID', 'NSPrivacyCollectedDataTypeDeviceID', 'NSPrivacyCollectedDataTypeOtherUserContent', 'NSPrivacyCollectedDataTypePhotosorVideos']) {
+            if (!appTypes.has(type)) throw new Error(`Packaged app privacy manifest is missing ${type}.`);
+          }
+          if (app.NSPrivacyTracking !== false) throw new Error('Packaged app privacy manifest must disable tracking.');
+          const sentry = readManifest(process.argv[3]);
+          const sentryTypes = new Set((sentry.NSPrivacyCollectedDataTypes || []).map((item) => item.NSPrivacyCollectedDataType));
+          for (const type of ['NSPrivacyCollectedDataTypeCrashData', 'NSPrivacyCollectedDataTypePerformanceData', 'NSPrivacyCollectedDataTypeOtherDiagnosticData']) {
+            if (!sentryTypes.has(type)) throw new Error(`Packaged Sentry privacy manifest is missing ${type}.`);
+          }
+          NODE
           SIGNED_ENTITLEMENTS="$RUNNER_TEMP/signed-app-entitlements.plist"
           codesign --display --entitlements :- "$APP" > "$SIGNED_ENTITLEMENTS" 2> "$RUNNER_TEMP/codesign-entitlements.log"
           plutil -lint "$SIGNED_ENTITLEMENTS"
