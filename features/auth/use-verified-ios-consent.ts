@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
-import { getActiveToken, getSession, IosAiSessionUpgradeError, isIosAiScopedToken, rotateIosAiSession } from '@/lib/auth';
+import NetInfo from '@react-native-community/netinfo';
+import { getActiveToken, getIosAiConsentSessionId, getSession, IosAiSessionUpgradeError, isIosAiScopedToken, rotateIosAiSession } from '@/lib/auth';
 import { GATEWAY_BASE_URL } from '@/lib/gateway-client';
 import { createStagedIosReviewClient, IosReviewContractError } from './ios-review-transport-staged';
 import { iosCloudCheckInEnabled, saveIosCloudCheckIn } from '@/features/agent/ios-cloud-check-in';
 import type { ProposedConsentReceipt } from './ios-review-contract-proposal';
+import { cacheVerifiedIosConsent, cancelOfflineIosConsent, getOfflineIosConsent, queueOfflineIosConsent, reconcileOfflineIosConsent } from './ios-consent-offline';
+
+const disconnected = (state: { isConnected: boolean | null; isInternetReachable: boolean | null }) =>
+  state.isConnected === false || state.isInternetReachable === false;
+const offlineNotice = 'You’re offline. Cloud AI is paused. Local notes and drafts are still available.';
+const pendingNotice = 'Choice saved on this device. It will take effect after the gateway confirms the same notice. Nothing was sent.';
 
 const gateway = createStagedIosReviewClient(GATEWAY_BASE_URL, (url, options) => fetch(url, options));
 
@@ -28,7 +35,8 @@ export async function requireVerifiedIosAgentConsent(paired = false, cloudCheckI
   } catch { throw new IosAgentConsentRequired(paired); }
   finally { clearTimeout(timer); }
 }
-type ViewState = { token: string; receipt: ProposedConsentReceipt | null; busy: boolean; error: string | null; recovery?: 'retry' | 'sign_in' | 'close' };
+type ViewState = { token: string; receipt: ProposedConsentReceipt | null; busy: boolean; error: string | null;
+  recovery?: 'retry' | 'sign_in' | 'close'; offline?: boolean; pending?: boolean; information?: string };
 export function describeIosConsentFailure(error: unknown): { error: string; recovery: NonNullable<ViewState['recovery']> } {
   if (error instanceof IosAiSessionUpgradeError && error.reason === 'reauthenticate') {
     return { error: 'Sign in again to review AI data sharing. Your draft is still here.', recovery: 'sign_in' };
@@ -55,9 +63,9 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
     if (token) setAck({ token, accepted: false });
     setState(null);
   }, [cancel, token]);
-  const apply = useCallback((op: AbortController, accountToken: string, receipt: ProposedConsentReceipt) => {
+  const apply = useCallback((op: AbortController, accountToken: string, receipt: ProposedConsentReceipt, information?: string) => {
     if (operation.current !== op || currentToken.current !== accountToken) return;
-    setState({ token: accountToken, receipt, busy: false, error: null });
+    setState({ token: accountToken, receipt, busy: false, error: null, information });
     setAck({ token: accountToken, accepted: receipt.accepted });
   }, []);
   const load = useCallback(async () => {
@@ -71,6 +79,19 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
       const current = await getSession();
       if (getActiveToken(current) !== token) throw new IosAiSessionUpgradeError('session_changed');
       if (current?.iosAiUpgradePending) throw new IosAiSessionUpgradeError('reauthenticate');
+      const sid = getIosAiConsentSessionId(token);
+      const network = await NetInfo.fetch().catch(() => null);
+      if (network && disconnected(network)) {
+        const cached = sid ? await getOfflineIosConsent(sid) : null;
+        if (operation.current === op && currentToken.current === token) {
+          setState({ token, receipt: cached?.policy ?? null, busy: false, error: null, offline: true,
+            pending: cached?.pending ?? false, recovery: 'retry',
+            information: cached?.pending ? pendingNotice : cached
+              ? offlineNotice : 'Connect to review who receives AI data. Local notes and drafts are still available.' });
+          setAck({ token, accepted: false });
+        }
+        return;
+      }
       if (!isIosAiScopedToken(token)) {
         if (!(await gateway.canUpgradeAiSession(token, op.signal))) throw new IosReviewContractError('unsupported');
         await rotateIosAiSession(token, () => gateway.upgradeAiSession(token, op.signal), op.signal);
@@ -78,11 +99,19 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
         // effect. The predecessor must never fetch or accept a receipt.
         return;
       }
-      const receipt = await gateway.readConsent(token, op.signal);
+      const verified = await gateway.readConsent(token, op.signal);
+      const stillCurrent = async () => operation.current === op && !op.signal.aborted &&
+        currentToken.current === token && getActiveToken(await getSession()) === token;
+      const result = sid ? await reconcileOfflineIosConsent(sid, verified, async () => {
+        if (!(await stillCurrent())) throw new IosAiSessionUpgradeError('session_changed');
+        return gateway.decideConsent(token, verified.policyVersion, 'accept', op.signal);
+      }, stillCurrent) : { receipt: verified, synced: false, reviewChanged: false };
+      const { receipt } = result;
       const configured = receipt.cloudArchiveCheckIn && current?.email ? await iosCloudCheckInEnabled(current.email).catch(() => false) : false;
-      if (getActiveToken(await getSession()) === token && operation.current === op && currentToken.current === token) {
+      if (await stillCurrent()) {
         setCloudCheckIn(configured);
-        apply(op, token, receipt);
+        apply(op, token, receipt, result.reviewChanged ? 'The AI data notice changed while you were offline. Review it again before sending.'
+          : result.synced ? 'AI data sharing confirmed. Nothing was sent from this screen.' : undefined);
       }
     }
     catch (error) {
@@ -93,8 +122,17 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
     } finally { clearTimeout(timer); if (operation.current === op) operation.current = null; }
   }, [token, apply, cancel]);
   useEffect(() => {
-    if (visible) void load();
-    return cancel;
+    if (Platform.OS !== 'ios' || !visible) return cancel;
+    void load();
+    let wasOffline = false;
+    const unsubscribe = NetInfo.addEventListener(network => {
+      if (disconnected(network)) wasOffline = true;
+      else if (wasOffline && network.isConnected === true) {
+        wasOffline = false;
+        void load();
+      }
+    });
+    return () => { unsubscribe(); cancel(); };
   }, [token, visible, load, cancel]);
 
   const decide = useCallback(async (decision: 'accept' | 'withdraw') => {
@@ -104,13 +142,28 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
     operation.current = op;
     // If a consent change cannot be verified, don't trust the old receipt.
     setAck({ token, accepted: false });
-    setState({token, receipt, busy: true, error: null});
+    setState({ ...state, token, receipt, busy: true, error: null });
     const timer = setTimeout(() => op.abort(), 12000);
     try {
       const current = await getSession();
       if (getActiveToken(current) !== token) throw new IosAiSessionUpgradeError('session_changed');
+      const sid = getIosAiConsentSessionId(token);
+      if (state?.offline) {
+        const adding = decision === 'accept' && !state.pending;
+        const removing = decision === 'withdraw' && state.pending;
+        if (!sid || receipt.accepted || (!adding && !removing) ||
+            !(await (adding ? queueOfflineIosConsent(sid, receipt) : cancelOfflineIosConsent(sid, receipt)))) {
+          throw new IosReviewContractError('version_changed');
+        }
+        if (operation.current === op && currentToken.current === token) {
+          setState({ token, receipt, busy: false, error: null, pending: adding, offline: true,
+            recovery: 'retry', information: adding ? pendingNotice : 'Saved choice canceled. Cloud AI is still off.' });
+        }
+        return;
+      }
       const next = await gateway.decideConsent(token, receipt.policyVersion, decision, op.signal);
       if (getActiveToken(await getSession()) !== token) throw new IosAiSessionUpgradeError('session_changed');
+      if (sid) await cacheVerifiedIosConsent(sid, next);
       if (current?.email && (decision === 'withdraw' || next.cloudArchiveCheckIn)) {
         await saveIosCloudCheckIn(current.email, decision === 'accept' && cloudCheckIn).catch(() => setCloudCheckIn(false));
       }

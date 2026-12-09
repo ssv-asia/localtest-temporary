@@ -1263,6 +1263,8 @@ export default function GatewayAgentChatRuntime() {
         receipt={agentConsent.state?.receipt ?? null}
         busy={agentConsent.state?.busy ?? true}
         error={agentConsent.state?.error ?? null}
+        offline={agentConsent.state?.offline} pending={agentConsent.state?.pending}
+        information={agentConsent.state?.information}
         cloudCheckIn={agentConsent.cloudCheckIn}
         onCloudCheckIn={(enabled) => { void agentConsent.toggleCloudCheckIn(enabled); }}
         onAccept={() => { void agentConsent.decide('accept'); }}

@@ -4,9 +4,9 @@ import type { ProposedConsentReceipt } from './ios-review-contract-proposal';
 import { openExternalUrl } from '@/lib/open-external-url';
 
 type Props = { visible: boolean; isDark: boolean; receipt: ProposedConsentReceipt | null; busy: boolean;
-  error: string | null; cloudCheckIn: boolean; onCloudCheckIn: (enabled: boolean) => void; onAccept: () => void; onWithdraw: () => void; onRetry?: () => void; onClose: () => void; onReauthenticate?: () => void; onDismiss?: () => void };
+  error: string | null; offline?: boolean; pending?: boolean; information?: string; cloudCheckIn: boolean; onCloudCheckIn: (enabled: boolean) => void; onAccept: () => void; onWithdraw: () => void; onRetry?: () => void; onClose: () => void; onReauthenticate?: () => void; onDismiss?: () => void };
 
-export function IosAiConsentModal({ visible, isDark, receipt, busy, error, cloudCheckIn, onCloudCheckIn,
+export function IosAiConsentModal({ visible, isDark, receipt, busy, error, offline, pending, information, cloudCheckIn, onCloudCheckIn,
   onAccept, onWithdraw, onRetry, onClose, onReauthenticate, onDismiss }: Props) {
   const colors = Colors[isDark ? 'dark' : 'light'];
   const action = (label: string, handler: () => void, disabled = busy) => (
@@ -28,6 +28,7 @@ export function IosAiConsentModal({ visible, isDark, receipt, busy, error, cloud
               Your draft stays here until you send it. Local notes are available without sharing.
             </Text>
             {busy ? <ActivityIndicator accessibilityLabel="Checking AI data settings" /> : null}
+            {information ? <Text accessibilityLiveRegion="polite" style={{ color: colors.text }}>{information}</Text> : null}
             {error ? <Text accessibilityRole="alert" style={{ color: colors.text }}>{error}</Text> : null}
             {receipt ? <>
               <Text style={{ color: colors.text }}>Data used when relevant to a request:</Text>
@@ -47,8 +48,10 @@ export function IosAiConsentModal({ visible, isDark, receipt, busy, error, cloud
                 <Switch accessibilityLabel="Automatic Cloud check-ins" disabled={busy}
                   value={cloudCheckIn} onValueChange={onCloudCheckIn} />
               </View> : null}
-              {receipt.accepted ? action('Withdraw permission', onWithdraw) : action('Allow AI data sharing', onAccept)}
-            </> : error ? (onReauthenticate ? action('Sign in again', onReauthenticate) : onRetry ? action('Try again', onRetry) : null) : null}
+              {offline ? (pending ? action('Cancel saved choice', onWithdraw)
+                : !receipt.accepted ? action('Allow when online', onAccept) : null)
+                : receipt.accepted ? action('Withdraw permission', onWithdraw) : action('Allow AI data sharing', onAccept)}
+            </> : error || information ? (onReauthenticate ? action('Sign in again', onReauthenticate) : onRetry ? action('Try again', onRetry) : null) : null}
             {action(receipt?.accepted ? 'Done' : error && !onRetry && !onReauthenticate ? 'Close' : 'Not now', onClose)}
           </ScrollView>
         </View>

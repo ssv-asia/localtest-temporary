@@ -677,6 +677,12 @@ export function isIosAiScopedToken(token: string) {
     Number.isSafeInteger(claim.exp) && claim.exp * 1000 > Date.now());
 }
 
+/** Installation-local outbox identity; never a credential or authentication proof. */
+export function getIosAiConsentSessionId(token: string) {
+  if (!isIosAiScopedToken(token)) return null;
+  return decodeSessionToken(token)?.sid?.toLowerCase() ?? null;
+}
+
 export class IosAiSessionUpgradeError extends Error {
   constructor(public readonly reason: 'reauthenticate' | 'session_changed' | 'storage') { super(reason); }
 }

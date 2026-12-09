@@ -9157,6 +9157,8 @@ export default function SimpleChatScreen() {
         isDark={isDark} receipt={verifiedIosConsent.state?.receipt ?? null}
         busy={verifiedIosConsent.state?.busy ?? Boolean(token)}
         error={!token ? 'Sign in first to manage AI data sharing.' : verifiedIosConsent.state?.error ?? null}
+        offline={verifiedIosConsent.state?.offline} pending={verifiedIosConsent.state?.pending}
+        information={verifiedIosConsent.state?.information}
         cloudCheckIn={verifiedIosConsent.cloudCheckIn}
         onCloudCheckIn={(enabled) => { void verifiedIosConsent.toggleCloudCheckIn(enabled); }}
         onAccept={() => { void verifiedIosConsent.decide('accept'); }}
