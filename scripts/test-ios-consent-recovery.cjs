@@ -24,7 +24,11 @@ const hook = compile('features/auth/use-verified-ios-consent.ts', (name) => {
   return {};
 });
 const element = (type, props) => ({ type, props });
+let expandedPolicy = null;
+let openedPolicy = null;
 const modal = compile('features/auth/ios-ai-consent-modal.tsx', (name) => {
+  if (name === 'react') return { useState: () => [expandedPolicy, next => { expandedPolicy = next; }], useEffect() {} };
+  if (name === '@/lib/open-external-url') return { openExternalUrl: (url) => { openedPolicy = url; } };
   if (name === 'react/jsx-runtime') return { jsx: element, jsxs: element };
   if (name === 'react-native') return { Modal: 'Modal', Pressable: 'Pressable', Text: 'Text', StyleSheet: { create: (x) => x } };
   if (name === '@/constants/theme') return { Colors: { light: {} }, Fonts: {} };
@@ -33,7 +37,7 @@ const modal = compile('features/auth/ios-ai-consent-modal.tsx', (name) => {
 function buttons(node) {
   if (!node || typeof node !== 'object') return [];
   if (Array.isArray(node)) return Array.from(node).flatMap(buttons);
-  if (node.props.accessibilityRole === 'button') return [node.props.children.props.children];
+  if (node.props.accessibilityRole === 'button') return [node.props.accessibilityLabel ?? (Array.isArray(node.props.children) ? node.props.children[0] : node.props.children).props.children];
   return buttons(node.props.children);
 }
 function check(error, actions) {
@@ -51,19 +55,41 @@ function renderedText(node) {
   if (Array.isArray(node)) return Array.from(node).map(renderedText).join(' ');
   return renderedText(node.props?.children);
 }
+function findBy(node, predicate) {
+  if (!node || typeof node !== 'object') return undefined;
+  if (Array.isArray(node)) return Array.from(node).map(child => findBy(child, predicate)).find(Boolean);
+  return predicate(node.props) ? node : findBy(node.props?.children, predicate);
+}
 function checkDisclosure() {
   const props = {visible:true,busy:false,error:null,onClose(){},onAccept(){},onWithdraw(){}};
   const render = receipt => modal.IosAiConsentModal({...props,receipt});
-  const notice = {accepted:false,categories:['Chat messages and conversation context'],
-    recipients:[{name:'OpenRouter',purpose:'Routes your messages'}, {name:'Named Model Host',purpose:'Generates replies'}],
+  const notice = {policyVersion:'ios-ai-test',accepted:false,categories:['Chat messages and conversation context', 'Photos you attach'],
+    recipients:[{name:'OpenRouter',purpose:'Routes your messages'}, {name:'Groq',purpose:'Generates replies'},
+      {name:'Google',purpose:'Processes the photos you attach'}],
     policyUrl:'https://ssv.asia/privacy-policy/'};
   const disclosure = render(notice);
   const text = renderedText(disclosure);
-  assert.match(text,/Expert AI uses OpenRouter/);
-  assert.match(text,/Named Model Host/);
-  assert.match(text,/Chat messages and conversation context/);
-  assert.match(text,/Local notes are available without sharing/);
-  assert.deepEqual(buttons(disclosure), ['Allow AI data sharing','Not now']);
+  assert.match(text,/The Expert AI Gateway sends your request to OpenRouter\. The reply comes back through the Expert AI Gateway to the app\./);
+  assert.match(text,/relevant chat history[\s\S]+Photos you attach/);
+  assert.match(text,/local notes either way[\s\S]+without sending your draft/);
+  assert.doesNotMatch(text,/Groq|Google/);
+  assert.deepEqual(buttons(disclosure), ['Who processes my data?', 'Allow AI data sharing and start using AI', 'Not now, continue with notes only']);
+  const busy = modal.IosAiConsentModal({...props,receipt:notice,busy:true});
+  assert.equal(buttons(busy)[1],buttons(disclosure)[1]);
+  assert.ok(findBy(busy, props => props?.testID === 'ios-consent-action-spinner'));
+  assert.equal(findBy(busy, props => props?.testID === 'ios-consent-checking'),undefined);
+  const policyLink = findBy(disclosure, props => props.accessibilityRole === 'link');
+  policyLink.props.onPress();
+  assert.equal(openedPolicy,notice.policyUrl);
+  const details = findBy(disclosure, props => props.testID === 'ios-consent-processor-details');
+  assert.equal(details.props.accessibilityRole,'button');
+  assert.equal(details.props.accessibilityState.expanded,false);
+  details.props.onPress();
+  const expanded = render(notice);
+  assert.equal(findBy(expanded, props => props.testID === 'ios-consent-processor-details').props.accessibilityState.expanded,true);
+  assert.match(renderedText(expanded),/Groq[\s\S]+Generates replies[\s\S]+Google[\s\S]+Processes the photos you attach/);
+  const changed = render({...notice,policyVersion:'ios-ai-next'});
+  assert.equal(findBy(changed, props => props.testID === 'ios-consent-processor-details').props.accessibilityState.expanded,false);
   assert.doesNotMatch(renderedText(render(null)),/OpenRouter/);
   assert.doesNotMatch(renderedText(render({...notice,recipients:notice.recipients.slice(1)})),/OpenRouter/);
   const agentSource = fs.readFileSync('features/agent/components/agent-chat-gateway-runtime.tsx','utf8');
@@ -89,9 +115,9 @@ function checkDisclosure() {
   status = 200;
   assert.equal(await gateway.canUpgradeAiSession('synthetic-existing-session'), false);
   check(new transport.IosReviewContractError('unsupported'), ['Close']);
-  check(new transport.IosReviewContractError('unavailable'), ['Try again', 'Not now']);
-  check(new transport.IosReviewContractError('version_changed'), ['Try again', 'Not now']);
-  check(new IosAiSessionUpgradeError('reauthenticate'), ['Sign in again', 'Not now']);
+  check(new transport.IosReviewContractError('unavailable'), ['Try again', 'Keep AI off']);
+  check(new transport.IosReviewContractError('version_changed'), ['Try again', 'Keep AI off']);
+  check(new IosAiSessionUpgradeError('reauthenticate'), ['Sign in again', 'Keep AI off']);
   assert.equal(fetchCalls, 2);
   console.log('PASS existing iOS account: missing/disabled consent capability closes without an Allow or retry loop; transient and reauthentication paths stay usable.');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

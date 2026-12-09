@@ -31,6 +31,7 @@ function elements(node, type) {
   return (node.type === type ? [node] : []).concat(elements(node.props?.children, type));
 }
 const modal = compile('features/auth/ios-ai-consent-modal.tsx', name => {
+  if (name === 'react') return {useState:()=>[null,()=>{}],useEffect(){}};
   if (name === 'react/jsx-runtime') {
     const create = (type, props) => ({ type, props });
     return { jsx: create, jsxs: create };
@@ -40,8 +41,8 @@ const modal = compile('features/auth/ios-ai-consent-modal.tsx', name => {
   return {};
 });
 const buttons = props => elements(modal.IosAiConsentModal({visible:true, isDark:false, busy:false, error:null,
-  cloudCheckIn:false, onCloudCheckIn(){}, onAllow(){}, onWithdraw(){}, onClose(){}, ...props}), 'Pressable')
-  .filter(node => node.props.accessibilityRole === 'button').map(node => node.props.children.props.children);
+  cloudCheckIn:false, onCloudCheckIn(){}, onAccept(){}, onWithdraw(){}, onClose(){}, ...props}), 'Pressable')
+  .filter(node => node.props.accessibilityRole === 'button').map(node => node.props.accessibilityLabel ?? (Array.isArray(node.props.children) ? node.props.children[0] : node.props.children).props.children);
 (async () => {
   assert.equal(await queue.getOfflineIosConsent(a), null);
   assert.equal(await queue.queueOfflineIosConsent(a, notice), false, 'no unseen policy can be accepted');
@@ -82,9 +83,9 @@ const buttons = props => elements(modal.IosAiConsentModal({visible:true, isDark:
   await queue.reconcileOfflineIosConsent(a, notice, confirm, current);
   assert.equal(confirmations, 1);
   assert.doesNotMatch(stored, /bearer|token|attachment|draft/i);
-  assert.deepEqual(buttons({ offline:true, receipt:notice }), ['Allow when online', 'Not now']);
-  assert.deepEqual(buttons({ offline:true, pending:true, receipt:notice }), ['Cancel saved choice', 'Not now']);
-  assert.deepEqual(buttons({ offline:true, receipt:null, information:'Connect to review' }), ['Not now']);
+  assert.deepEqual(buttons({ offline:true, receipt:notice }), ['Who processes my data?', 'Allow when online', 'Not now, continue with notes only']);
+  assert.deepEqual(buttons({ offline:true, pending:true, receipt:notice }), ['Who processes my data?', 'Cancel saved choice', 'Close']);
+  assert.deepEqual(buttons({ offline:true, receipt:null, information:'Connect to review' }), ['Keep AI off']);
   const hook = read('features/auth/use-verified-ios-consent.ts');
   assert.match(hook, /if \(network && disconnected\(network\)\)[\s\S]*?recordAck\(\{ token, accepted: false \}\);[\s\S]*?return;/);
   assert.match(hook, /const result = sid \? await reconcileOfflineIosConsent\(sid, verified/);
