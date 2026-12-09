@@ -77,6 +77,7 @@ jobs:
           node scripts/test-ios-review-native-entry.cjs
           node scripts/test-gateway-cloud-tool-manifest.cjs
           node scripts/test-ios-agent-daily-note.cjs
+          node scripts/test-ios-agent-archive-actions.cjs
           node scripts/test-ios-apple-code-handoff.cjs
           node scripts/test-ios-build17-internal-only.mjs
 
