@@ -18,19 +18,50 @@ import * as Linking from 'expo-linking';
 import { Colors, Fonts } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { AECKnowledgeService, type AECKnowledgeState } from '@/lib/aec-knowledge-service';
-import { getSession, type Session } from '@/lib/auth';
+import { getActiveToken, getSession, isIosAiScopedToken, type Session } from '@/lib/auth';
+import { GATEWAY_BASE_URL } from '@/lib/gateway-client';
 
 interface AECKnowledgeSectionProps {
   session: Session | null;
 }
 
 export const AECKnowledgeSection: React.FC<AECKnowledgeSectionProps> = (props) => {
+  if (Platform.OS !== 'ios') return <ConnectedAECKnowledgeSection {...props} />;
+  return <IosAECKnowledgeSection {...props} />;
+};
+
+const IosAECKnowledgeSection: React.FC<AECKnowledgeSectionProps> = ({session}) => {
   const isDark = useColorScheme() === 'dark';
   const colors = isDark ? Colors.dark : Colors.light;
-  if (Platform.OS !== 'ios') return <ConnectedAECKnowledgeSection {...props} />;
+  const token = getActiveToken(session);
+  const [availability, setAvailability] = useState<{token:string; aec:boolean; privateState:'hidden'|'ready'|'empty'} | null>(null);
+  useEffect(() => {
+    if (!token || !isIosAiScopedToken(token)) return;
+    const activeToken = token;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    void (async () => {
+      try {
+        const response = await fetch(GATEWAY_BASE_URL + '/v1/vault/access', {
+          signal:controller.signal, redirect:'error', headers:{Authorization:'Bearer '+activeToken,'Cache-Control':'no-store'},
+        });
+        if (!response.ok) return;
+        const data = await response.json();
+        if (data?.ok!==true || data?.aiSynthesis!==false || controller.signal.aborted || (await getSession())?.token!==activeToken || controller.signal.aborted) return;
+        setAvailability({token:activeToken, aec:data.aec===true, privateState:data.ssv===true?'ready':data.availability?.ssv==='empty'?'empty':'hidden'});
+      } catch { /* The legacy endpoint stays disabled. Leave the neutral unavailable state. */ }
+      finally { clearTimeout(timeout); }
+    })();
+    return () => { clearTimeout(timeout); controller.abort(); };
+  }, [token]);
+  const status = availability?.token === token ? availability : null;
   return <View style={styles.section}>
     <Text style={[styles.sectionTitle, { color: colors.text }]}>Architecture &amp; Construction Knowledge</Text>
-    <Text style={[styles.hint, { color: colors.textSecondary }]}>The specialist knowledge connection is not available on iOS yet. You can still ask general questions in Simple Chat.</Text>
+    <Text style={[styles.hint, { color: colors.textSecondary }]}>{status?.aec
+      ? 'Type /aec followed by your search in Simple Chat or Agent Mode. Source excerpts open separately and aren’t sent to cloud AI.'
+      : 'The specialist knowledge connection is not available for this iOS session. You can still ask general questions in Simple Chat.'}</Text>
+    {status?.privateState==='ready' ? <Text style={[styles.hint,{color:colors.textSecondary}]}>Type /ssv followed by your search to look up a private source.</Text> : null}
+    {status?.privateState==='empty' ? <Text style={[styles.hint,{color:colors.textSecondary}]}>The private ssv vault isn’t indexed yet.</Text> : null}
   </View>;
 };
 

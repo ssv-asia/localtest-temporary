@@ -18,4 +18,7 @@ assert.match(simple,/if \(vaultIntent\) \{[\s\S]*?await lookupIosVault\(vaultInt
 assert.match(agent,/if \(vaultIntent\) \{[\s\S]*?await vaultLookup\.lookup\(vaultIntent\);\s*return;/);
 assert.doesNotMatch(sheet,/streamChatCompletion|saveChat|AsyncStorage|decision: 'accept'/);
 assert.match(sheet,/getSession\(\)[\s\S]*?\/v1\/vault\/search[\s\S]*?getSession\(\)/);
+const status=fs.readFileSync('components/aec-knowledge-section.tsx','utf8');
+assert.match(status,/\/v1\/vault\/access/);
+assert.doesNotMatch(status.slice(status.indexOf('const IosAECKnowledgeSection'),status.indexOf('const ConnectedAECKnowledgeSection')), /setInterval|\/mcp\/me/);
 console.log('PASS scoped iOS vault lookup: explicit command, bounded excerpts, session changes, and no model/history fallthrough.');
