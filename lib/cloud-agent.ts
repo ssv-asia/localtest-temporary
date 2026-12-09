@@ -1,3 +1,4 @@
+import { parseGatewayCloudTools } from '@/features/agent/gateway-cloud-tool-manifest';
 import { resilientFetch } from '@/lib/gateway-client';
 import type { ChatJob } from '@/lib/chat-jobs';
 import { createChatJob } from '@/lib/chat-jobs';
@@ -143,14 +144,7 @@ export async function loadCloudAgentTools(token: string, requireExecution = fals
   const response = await resilientFetch('/v1/agent/cloud/tools', { headers: { Authorization: `Bearer ${token}` } });
   const body = await readGatewayJson<{ available?: boolean; executionAvailable?: boolean; error?: string; tools?: { name: string; description: string; inputSchema?: Record<string, unknown> }[] }>(response);
   if (body.available === false) throw new Error(body.error || 'Private Git archives are not configured. [ARCHIVE-503]');
-  // Keep this allowlist aligned with the Gateway schema. Omitting lifecycle
-  // tools here silently made rename/delete unavailable to the cloud agent even
-  // though the Gateway implemented them.
-  if (requireExecution && body.executionAvailable !== true) return [];
-  return (body.tools ?? []).filter((tool) => /^archive_(list|create|rename|delete|delete_files|list_files|search|read|write_batch)$/.test(tool.name)).map((tool) => ({
-    type: 'function',
-    function: { name: tool.name, description: tool.description, parameters: tool.inputSchema ?? { type: 'object', properties: {} } },
-  }));
+  return parseGatewayCloudTools(body, requireExecution);
 }
 
 export async function startCloudAgentJob(input: {
