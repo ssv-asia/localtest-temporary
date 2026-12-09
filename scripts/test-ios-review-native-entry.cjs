@@ -15,7 +15,9 @@ assert.match(chat,/if \(Platform.OS === 'ios'\) return;[\s\S]*?const checkDiscla
 assert.match(chat,/const aiDisclosureAccepted = verifiedIosConsent\.accepted/);
 assert.match(chat,/onWithdraw=\{\(\) => \{ void verifiedIosConsent\.decide\('withdraw'\)/);
 assert.match(modal,/receipt\.recipients\.map/);
-assert.match(modal,/action\(receipt\?\.accepted \? 'Done' : error && !onRetry && !onReauthenticate \? 'Close' : 'Not now', onClose\)/);
+assert.match(modal,/action\('Allow AI data sharing and start using AI', onAccept, busy, true, true\)/);
+assert.match(modal,/'Not now, continue with notes only'[\s\S]*?onClose\)/);
+assert.match(modal,/accessibilityState=\{\{ disabled, busy: showProgress && busy \}\} disabled=\{disabled\}/);
 assert.match(hook,/operation\.current !== op \|\| currentToken\.current !== accountToken/);
 assert.match(hook,/ack\?\.token === token && ack\.accepted/);
 assert.match(agent,/requireVerifiedIosAgentConsent[\s\S]*?startCloudAgentJob/);

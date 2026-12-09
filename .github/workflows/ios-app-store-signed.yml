@@ -74,6 +74,7 @@ jobs:
           node scripts/test-inline-aec-answer.cjs
           node scripts/test-ios-consent-no-repeat.cjs
           node scripts/test-ios-consent-recovery.cjs
+          node scripts/test-ios-review-native-entry.cjs
           node scripts/test-gateway-cloud-tool-manifest.cjs
           node scripts/test-ios-agent-daily-note.cjs
           node scripts/test-ios-apple-code-handoff.cjs
