@@ -78,7 +78,7 @@ import { MobilePlanOverview } from '@/components/mobile-plan-overview';
 import { AppleSubscriptions } from '@/features/billing/apple-subscriptions';
 import { acknowledgePlayPurchase, prefetchPlayProducts, queryPlayPurchases } from '@/lib/play-billing';
 import { TIER_PRODUCT_IDS } from '@/lib/plan-catalog';
-import { makeDocumentId, saveDocument } from '@/lib/documents-store';
+import { getDocument, makeDocumentId, saveDocument } from '@/lib/documents-store';
 import { shareChatPdf } from '@/lib/document-export';
 import { chatPdfIntent, isChatPdfRequest } from '@/features/chat/chat-pdf-intent';
 import { consumeGoogleRedirectSession, getActiveTier, getActiveToken, getSession, getStoredAccountEmail, requestSsvAsiaCode, restoreSession, signOut, startFreeTrial, subscribeIosAiSessionRotation, verifySsvAsiaCode, type EmailCodeChallenge, type Session } from '@/lib/auth';
@@ -168,6 +168,7 @@ import { useScheduledTasksStore, type ScheduledTask } from '@/features/scheduled
 import { PlannerSheet, type PlannerTab } from '@/features/planner/planner-sheet';
 import { NoteWriter, type NoteWriterAction } from '@/features/daily-notes/note-writer';
 import { EditorKeyboardViewport } from '@/features/writing/editor-keyboard-viewport';
+import { STARTER_ARCHIVE_DEMO } from '@/features/archives/starter-demo';
 import { iosArchiveSavePresentation } from '@/features/archives/archive-save-presentation';
 import { DocumentEditorInput, type DocumentEditorHandle } from '@/features/archives/document-editor-input';
 import { ExtractedTasksSheet } from '@/features/daily-notes/extracted-tasks-sheet';
@@ -2765,6 +2766,15 @@ export default function SimpleChatScreen() {
     archiveCommitInFlight.current = true;
     setDocCommitting(true);
     try {
+      if (activeDocument.source === 'demo') {
+        const existing = await getDocument(activeDocument.archiveId);
+        const now = Date.now();
+        await saveDocument({ id: activeDocument.archiveId, title: 'Starter archive practice note', kind: 'markdown',
+          content: activeDocument.content, conversationId: 'starter-archive-demo', createdAt: existing?.createdAt ?? now, updatedAt: now }, { requirePersistence: true });
+        documentChatMarkCommitted(undefined, activeDocument.content, { archiveId: activeDocument.archiveId, path: activeDocument.path });
+        setDocumentsRefreshKey((k) => k + 1);
+        return;
+      }
       if (activeDocument.source === 'managed') {
         const session = await getSession();
         if (session?.email && activeDocument.accountEmail && session.email.trim().toLowerCase() !== activeDocument.accountEmail.trim().toLowerCase()) throw new Error('Reopen this document from the account it belongs to.');
@@ -2814,7 +2824,7 @@ export default function SimpleChatScreen() {
       if (err instanceof GithubApiError && err.status === 409) {
         Alert.alert('This file changed on GitHub', 'It was edited elsewhere since you opened it. Close and reopen it to get the latest version before committing.');
       } else {
-        Alert.alert('Could not commit', err instanceof Error ? err.message : 'Please try again.');
+        Alert.alert(activeDocument.source === 'demo' ? 'Could not save the practice copy' : 'Could not commit', err instanceof Error ? err.message : 'Please try again.');
       }
     } finally {
       archiveCommitInFlight.current = false;
@@ -2825,6 +2835,7 @@ export default function SimpleChatScreen() {
   const archiveSavePresentation = iosArchiveSavePresentation({
     dirty: docDirty, saving: docCommitting, offlinePending: activeDocument?.offlinePending,
     managed: activeDocument?.source === 'managed',
+    demo: activeDocument?.source === 'demo',
   });
   const renderIosArchiveStatus = (archiveName: string) => (
     <>
@@ -2877,6 +2888,15 @@ export default function SimpleChatScreen() {
       documentChatClose();
     }
   }, [flushArchiveEditor, documentChatClose]);
+
+  const handleOpenStarterDemo = useCallback(() => {
+    runAfterClosingDocument(() => {
+      const demo = STARTER_ARCHIVE_DEMO;
+      documentChatOpen({ source: 'demo', archiveId: makeDocumentId(), archiveName: demo.name,
+        path: demo.path, content: demo.content, original: demo.content });
+      setSidePanelOpen(false);
+    });
+  }, [documentChatOpen, runAfterClosingDocument]);
 
   const handleOpenArchiveFile = useCallback(async (archive: Archive | ManagedArchive, path: string) => {
     try {
@@ -6534,7 +6554,7 @@ export default function SimpleChatScreen() {
               <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.text }} numberOfLines={1}>
                 {activeDocument.path.split('/').pop()}
               </Text>
-              {Platform.OS === 'ios' ? renderIosArchiveStatus(activeDocument.archiveName) :
+              {Platform.OS === 'ios' || activeDocument.source === 'demo' ? renderIosArchiveStatus(activeDocument.archiveName) :
                 <Text style={{ fontFamily: Fonts.sans, fontSize: 10, color: colors.textTertiary }} numberOfLines={1}>
                   {activeDocument.archiveName} · {docDirty ? 'Uncommitted edits' : 'Synced'}
                 </Text>}
@@ -6625,7 +6645,7 @@ export default function SimpleChatScreen() {
                 <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.text }} numberOfLines={1}>
                   {activeDocument.path.split('/').pop()}
                 </Text>
-                {Platform.OS === 'ios' ? renderIosArchiveStatus(activeDocument.archiveName) :
+                {Platform.OS === 'ios' || activeDocument.source === 'demo' ? renderIosArchiveStatus(activeDocument.archiveName) :
                   <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textTertiary }} numberOfLines={1}>
                     {activeDocument.archiveName} · {docDirty ? 'Uncommitted edits' : 'Synced'}
                   </Text>}
@@ -8988,6 +9008,7 @@ export default function SimpleChatScreen() {
         onOpenConversation={handleOpenConversationId}
         onNewChatInProject={handleNewChatInProject}
         onOpenArchiveFile={handleOpenArchiveFile}
+        onOpenStarterDemo={handleOpenStarterDemo}
       /> : null}
 
       {Platform.OS === 'ios' ? <IosAiConsentModal

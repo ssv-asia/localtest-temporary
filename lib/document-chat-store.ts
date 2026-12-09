@@ -17,7 +17,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { create } from 'zustand';
 
 export interface ActiveDocument {
-  source?: 'github' | 'managed';
+  source?: 'github' | 'managed' | 'demo';
   archiveId: string;
   archiveName: string;
   accountEmail?: string;

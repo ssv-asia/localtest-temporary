@@ -3,12 +3,13 @@
 // a file hands off to the PARENT (simple-chat.tsx), which loads it straight
 // into the chat screen as an editable, AI-editable document — this panel's
 // job ends at "here's the file the user picked."
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
 import { ActivityIndicator, Alert, Image, Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { Fonts } from '@/constants/theme';
+import { STARTER_ARCHIVE_DEMO } from '@/features/archives/starter-demo';
 import {
   GITHUB_CLIENT_ID,
   disconnectGithub,
@@ -114,24 +115,15 @@ async function syncPendingGithubArchive(account: string, fullName: string) {
   return syncedCount;
 }
 
-/** Publisher-curated public archives worth suggesting to every user — a
- *  one-tap "Join" instead of them needing to know a repo URL at all.
- *  Public suggested archives can be browsed without signing in. */
-const SUGGESTED_ARCHIVES: { name: string; description: string; repoFullName: string | null }[] = [
-  {
-    name: 'github.com/ssv-asia/archive.expert.ai',
-    description: 'Public starter archive — browse without sign-up',
-    repoFullName: 'ssv-asia/archive.expert.ai',
-  },
-];
-
 export function GithubPanel({
   colors,
   onOpenFile,
+  onOpenStarterDemo,
 }: {
   colors: Colors;
   /** The user picked a file to open — parent loads it into the chat screen. */
   onOpenFile: (archive: Archive | ManagedArchive, path: string) => void;
+  onOpenStarterDemo: () => void;
 }) {
   const router = useRouter();
   const [screen, setScreen] = useState<Screen>({ name: 'archives' });
@@ -285,13 +277,6 @@ export function GithubPanel({
     );
   }, [deletingManagedArchiveId, managedArchives]);
 
-  // Case-insensitive on purpose — matches archives-store's own dedupe check,
-  // so a suggested archive already joined under a different letter-casing of
-  // the same repo doesn't show up as both "already added" AND still "Suggested".
-  const unjoinedSuggested = useMemo(
-    () => SUGGESTED_ARCHIVES.filter((s) => !archives.some((a) => a.repoFullName.toLowerCase() === s.repoFullName?.toLowerCase())),
-    [archives],
-  );
 
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => subscribeCloudArchivesChanged(refresh), [refresh]);
@@ -565,23 +550,6 @@ export function GithubPanel({
     }
   }, [refresh]);
 
-  const handleJoinSuggested = useCallback(async (name: string, repoFullName: string) => {
-    setAddBusy(true);
-    try {
-      const ok = await checkRepoAccessible(repoFullName);
-      if (!ok) {
-        Alert.alert('Not available yet', 'This archive isn’t published yet — check back soon.');
-        return;
-      }
-      await addArchive(name, repoFullName);
-      refresh();
-    } catch (err) {
-      Alert.alert('Could not add archive', err instanceof Error ? err.message : 'Please try again.');
-    } finally {
-      setAddBusy(false);
-    }
-  }, [refresh]);
-
   const handleRemoveArchive = useCallback((archive: Archive) => {
     Alert.alert('Remove archive', `Remove "${archive.name}"? The repo itself is untouched.`, [
       { text: 'Cancel', style: 'cancel' },
@@ -787,34 +755,18 @@ export function GithubPanel({
           </Pressable>
         ) : null}
 
-        {unjoinedSuggested.length > 0 ? (
-          <>
-            <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.4, marginTop: 8 }}>
-              Suggested
-            </Text>
-            {unjoinedSuggested.map((s) => (
-              <View
-                key={s.name}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.background, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: colors.border, opacity: s.repoFullName ? 1 : 0.6 }}
-              >
-                <Ionicons name="sparkles-outline" size={18} color={colors.tint} />
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.text }}>{s.name}</Text>
-                  <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textSecondary }}>{s.description}</Text>
-                </View>
-                {s.repoFullName ? (
-                  <Pressable
-                    onPress={() => handleJoinSuggested(s.name, s.repoFullName!)}
-                    disabled={addBusy}
-                    style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, backgroundColor: colors.tint }}
-                  >
-                    <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.onTint }}>Join</Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            ))}
-          </>
-        ) : null}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: colors.background, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: colors.border }}>
+          <Ionicons name="sparkles-outline" size={18} color={colors.tint} />
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.text }}>{STARTER_ARCHIVE_DEMO.name}</Text>
+            <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textSecondary }}>Practice in the editor. Save a copy to Documents on this device.</Text>
+          </View>
+          <Pressable testID="open-starter-archive-demo" accessibilityRole="button" onPress={onOpenStarterDemo}
+            style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: "center", borderRadius: 8, backgroundColor: colors.tint }}>
+            <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.onTint }}>Open demo</Text>
+          </Pressable>
+        </View>
+
 
         <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.4, marginTop: 8 }}>
           Cloud Archives
