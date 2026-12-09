@@ -141,7 +141,7 @@ export function GithubPanel({
   const [archives, setArchives] = useState<Archive[]>([]);
   const [managedArchives, setManagedArchives] = useState<ManagedArchive[]>([]);
   const [visibility, setVisibility] = useState<{ account: string; keys: string[]; canChange: boolean } | null>(null);
-  const visibleAccountRef = useRef<string | undefined>(undefined);
+  const visibleAccountRef = useRef<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const [visibilityPending, setVisibilityPending] = useState(Platform.OS === 'ios');
   const [catalogScope, setCatalogScope] = useState<{ account: string; token: string; unlinkAvailable: boolean } | null>(null);
