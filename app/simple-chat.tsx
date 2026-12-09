@@ -33,6 +33,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused } from '@react-navigation/native';
+import { parseLocalNoteReview } from '@/features/agent/local-note-review';
+import { LocalNoteReviewSheet } from '@/features/agent/local-note-review-sheet';
 import { canContinueIosMessage, isIosUnsettledReceipt } from '@/lib/ios-pending-message';
 import { readUnreadTaskResults, shouldRecordUnreadTaskResult, updateUnreadTaskResults } from '@/features/scheduled-tasks/unread-results';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -4360,7 +4362,25 @@ export default function SimpleChatScreen() {
 
   const vaultLookup = useIosVaultLookup(token ?? undefined, conversationId);
   const lookupIosVault = vaultLookup.lookup;
+  const [localNoteReview, setLocalNoteReview] = useState<{ token: string; chat: string; threshold: number } | null>(null);
+  const closeLocalNoteReview = useCallback(() => setLocalNoteReview(null), []);
+
   const sendText = useCallback(async (raw: string, preserveComposer = false) => {
+    const noteReview = Platform.OS === 'ios' ? parseLocalNoteReview(raw) : null;
+    if (noteReview) {
+      const activeToken = getActiveToken(session);
+      if (!activeToken) { setSignInOpen(true); return; }
+      if (!taskViewFocused || pdfShareLocked.current || onboardingOpen || AppState.currentState !== 'active') return;
+      if (preserveComposer || pendingImage || editingMessageId || noteReview.threshold == null) {
+        setError({ message: 'Send a new text-only request such as /daily-notes over 300 words (up to 10,000).', notCharged: true });
+        return;
+      }
+      setError(null);
+      setLocalNoteReview({ token: activeToken, chat: conversationId, threshold: noteReview.threshold });
+      setInput('');
+      setDraft(conversationId, '').catch(() => {});
+      return;
+    }
     flushArchiveEditor();
     const text = raw.trim();
     const imageToSend = pendingImage;
@@ -4505,7 +4525,7 @@ export default function SimpleChatScreen() {
       }
     }
     await runCompletion(history, assistantId, turnGeneration);
-  }, [lookupIosVault, maybeShareChatPdf, runCompletion, runDurableCompletion, session, conversationId, modelId, maybeUpdateMemoryFromMessage, editingMessageId, pendingImage, releaseConversationSend, nextTurnGeneration, hasVerifiedConsent, ensureIosConsentForAction, flushArchiveEditor]);
+  }, [lookupIosVault, maybeShareChatPdf, runCompletion, runDurableCompletion, session, conversationId, modelId, maybeUpdateMemoryFromMessage, editingMessageId, pendingImage, releaseConversationSend, nextTurnGeneration, hasVerifiedConsent, ensureIosConsentForAction, flushArchiveEditor, taskViewFocused, onboardingOpen]);
 
   const handleSend = useCallback(() => {
     sendText(input);
@@ -4702,6 +4722,9 @@ export default function SimpleChatScreen() {
   const [isLocked, setIsLocked] = useState(false);
   const [appLockChecked, setAppLockChecked] = useState(!APP_LOCK_AVAILABLE);
   pdfShareLocked.current = !appLockChecked || isLocked;
+  useEffect(() => {
+    if (localNoteReview && (!taskViewFocused || !appLockChecked || isLocked || onboardingOpen || localNoteReview.chat !== conversationId || localNoteReview.token !== token)) closeLocalNoteReview();
+  }, [taskViewFocused, appLockChecked, isLocked, onboardingOpen, conversationId, token, localNoteReview, closeLocalNoteReview]);
   taskViewRef.current = { account: taskResultAccount, conversationId, canSee: taskViewFocused && appLockChecked && !isLocked && !isIncognito && !historyOpen && !plannerOpen && !onboardingOpen && !showAiDisclaimer
     && !scheduleNewOpen && !noteWriterOpen && !accountOpen && !settingsOpen && !sidePanelOpen && !signInOpen && !assistantOpen && !trialGateOpen && !docFullView };
   useEffect(() => {
@@ -6510,6 +6533,9 @@ export default function SimpleChatScreen() {
         },
       ]}
     >
+      {localNoteReview && taskViewFocused && appLockChecked && !isLocked && !onboardingOpen && localNoteReview.chat === conversationId && localNoteReview.token === token
+        ? <LocalNoteReviewSheet request={localNoteReview} archive={activeDocument?.archiveName}
+            colors={{ ...colors, tint: colors.tint ?? colors.accent }} onClose={closeLocalNoteReview} /> : null}
       <IosVaultLookupSheet state={vaultLookup.state} close={vaultLookup.close} synthesize={vaultLookup.synthesize} dismissApproval={vaultLookup.dismissApproval} isDark={isDark} />
       <View onLayout={(event) => registerOnboardingContainer('topBar', event.nativeEvent.layout)} style={[styles.topBar, { justifyContent: 'flex-end', paddingTop: insets.top + 8, borderBottomColor: colors.border }]}>
         <Pressable

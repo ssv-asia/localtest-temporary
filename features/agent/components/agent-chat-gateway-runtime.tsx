@@ -41,6 +41,8 @@ import { executePairedComputerTask, PAIRED_COMPUTER_TOOL } from '@/lib/paired-co
 import { useWorkspaceStore } from '@/features/workspace/store';
 import { appendAgentDailyNote, appendToDailyNote, localDayKey } from '@/lib/daily-notes';
 import { parseAgentDailyNoteIntent } from '@/features/agent/daily-note-intent';
+import { parseLocalNoteReview } from '@/features/agent/local-note-review';
+import { LocalNoteReviewSheet } from '@/features/agent/local-note-review-sheet';
 import { archiveEditPreview, archiveResultForDisplay, parseIosArchiveIntent, selectedArchiveAction, type IosArchiveActionName } from '@/features/agent/ios-archive-action';
 import { makeDocumentId, saveDocument } from '@/lib/documents-store';
 import { speakText, stopSpeaking } from '@/lib/tts';
@@ -1370,6 +1372,11 @@ export default function GatewayAgentChatRuntime() {
   }, [executionTarget, connection.status, runJob, runPairedAwareTurn, runLocalComputerTurn, updateMessage, router, token, speakingMessageId]);
 
   const agentFocused = useIsFocused();
+  const [localNoteReview, setLocalNoteReview] = useState<{ token: string; chat: string; threshold: number } | null>(null);
+  const closeLocalNoteReview = useCallback(() => setLocalNoteReview(null), []);
+  useEffect(() => {
+    if (localNoteReview && (!agentFocused || localNoteReview.chat !== current?.id || localNoteReview.token !== token)) closeLocalNoteReview();
+  }, [agentFocused, current?.id, token, localNoteReview, closeLocalNoteReview]);
   type PendingMessage = { id: string; chat: string; token: string; account: string; anchor: string; text: string; archive?: string; selectedArchive: typeof activeArchiveId; model: string; target: AgentExecutionTarget };
   const [waitingAgents, setWaitingAgents] = useState<PendingMessage[]>([]);
   const waitingAgentRef = useRef<PendingMessage[]>([]);
@@ -1411,6 +1418,17 @@ export default function GatewayAgentChatRuntime() {
 
   const sendAgentComposer = async (text: string) => {
     if (Platform.OS !== 'ios') return send(text);
+    const noteReview = parseLocalNoteReview(text);
+    if (noteReview) {
+      const chat = currentRef.current;
+      if (!chat || !token || !agentFocused || AppState.currentState !== 'active') throw new Error('Open Agent Chat to review notes on this device.');
+      if (noteReview.threshold == null) {
+        setBannerError('Use a threshold from 0 to 10,000, for example: /daily-notes over 300 words.');
+        throw new Error('Could not open Daily Notes review.');
+      }
+      setLocalNoteReview({ token, chat: chat.id, threshold: noteReview.threshold });
+      return;
+    }
     const chat = currentRef.current;
     if (!chat || !ready) throw new Error('Cloud Agent is connecting. Your draft is still here.');
     if (!agentBusy && !agentDispatchRef.current) {
@@ -1474,6 +1492,9 @@ export default function GatewayAgentChatRuntime() {
   const vaultLookup = useIosVaultLookup(token, current?.id);
   return (
     <Animated.View {...rootProps} style={[styles.root, { backgroundColor: colors.background, paddingBottom: keyboardPadding }]}>
+      {localNoteReview && agentFocused && localNoteReview.chat === current?.id && localNoteReview.token === token
+        ? <LocalNoteReviewSheet request={localNoteReview} archive={archives.find(item => item.id === (current.archiveId ?? activeArchiveId))?.name}
+            colors={{ text: foreground, textSecondary: muted, background: colors.background, tint: colors.accent, onTint: colors.onTint }} onClose={closeLocalNoteReview} /> : null}
       <IosVaultLookupSheet state={vaultLookup.state} close={vaultLookup.close} synthesize={vaultLookup.synthesize} dismissApproval={vaultLookup.dismissApproval} isDark={isDark} />
       {!!bannerError && <Pressable onPress={retryInitialize} accessibilityRole="button" accessibilityLabel="Retry Cloud Agent connection" style={[styles.errorBanner, { borderBottomColor: border }]}><Text accessibilityLiveRegion="polite" style={{ color: colors.errorColor }}>{bannerError} · Tap to retry</Text></Pressable>}
       {Platform.OS === 'ios' && <IosAiConsentModal
