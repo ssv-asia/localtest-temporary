@@ -41,7 +41,7 @@ const composerControls: Control[] = [
   { icon: 'mic-outline', label: 'Speak', detail: 'Dictate a message and review it before sending.' },
   { icon: 'arrow-up-outline', label: 'Send', detail: 'Send the text in the composer. Nothing is sent from this practice panel.' },
 ];
-const nextHints = ['See what you can ask', 'See other devices', 'Continue to account', 'Open starter setup'];
+const nextHints = ['See what you can ask', 'See other devices', 'Continue to account', 'Open starter setup', 'Continue without creating an Archive'];
 
 const downloads = [
   { glyph: 'phone-portrait-outline' as const, label: 'Expert AI for Android', note: 'Get the Android app on Google Play.', url: 'https://play.google.com/store/apps/details?id=com.ssvasia.expertai' },
@@ -71,6 +71,7 @@ export function IosOnboarding({ dark, token, guest, onSignIn, onTrial, onFinish,
   const starterReady = Boolean(archiveName.trim() && subject.trim());
   const [selectedControl, setSelectedControl] = useState<Control>(toolbar[2]);
   const title = ['A place for the things you learn', 'What can I get done?', 'Use Expert AI elsewhere', 'Choose how to start', 'Make it yours'][page];
+  const nextLabel = page === 4 ? "I'll set it up later" : page === 3 ? "Get started" : "Next";
   const [selectedExample, setSelectedExample] = useState(0);
   const intro = [
     'Ask a question, make a plan, and save what matters.',
@@ -120,8 +121,8 @@ export function IosOnboarding({ dark, token, guest, onSignIn, onTrial, onFinish,
       <Text style={[styles.copy, compact && styles.compactCopy, { color: sub }]}>{intro}</Text>
       <View style={styles.navigationActions}>
         {page > 0 && button('Back', () => go(page - 1))}
-        <Pressable testID="onboarding-next" accessibilityRole="button" accessibilityLabel={page === 4 ? "Done" : page === 3 ? "Get started" : "Next"} accessibilityHint={nextHints[page]} onPress={() => page === 4 ? onFinish() : go(page + 1)} style={[styles.button, styles.primary, styles.next]}>
-          <Text style={[styles.label, { color: "#FFF" }]}>{page === 4 ? "Done" : page === 3 ? "Get started" : "Next"}</Text><Ionicons name="arrow-forward" color="#FFF" size={18} />
+        <Pressable testID="onboarding-next" accessibilityRole="button" accessibilityLabel={nextLabel} accessibilityHint={nextHints[page]} onPress={() => page === 4 ? onFinish() : go(page + 1)} style={[styles.button, styles.primary, styles.next]}>
+          <Text style={[styles.label, styles.nextLabel, { color: "#FFF" }]}>{nextLabel}</Text><Ionicons name="arrow-forward" color="#FFF" size={18} />
         </Pressable>
       </View>
     </View>
@@ -200,7 +201,8 @@ const styles = StyleSheet.create({
   scroll: { minHeight: 0, flex: 1 },
   navigation: { alignSelf: 'center', width: '100%', maxWidth: 680, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth },
   navigationActions: { flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', marginTop: 2 },
-  next: { minWidth: 138, minHeight: 48, flexDirection: 'row', gap: 8 },
+  next: { minWidth: 138, minHeight: 48, flexDirection: 'row', flexShrink: 1, gap: 8 },
+  nextLabel: { flexShrink: 1, textAlign: 'center' },
   compactCopy: { fontSize: 14, lineHeight: 19 },
   exampleChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
   exampleChoice: { minHeight: 44, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderRadius: 999 },
