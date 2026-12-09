@@ -76,6 +76,8 @@ import { AppleSubscriptions } from '@/features/billing/apple-subscriptions';
 import { acknowledgePlayPurchase, prefetchPlayProducts, queryPlayPurchases } from '@/lib/play-billing';
 import { TIER_PRODUCT_IDS } from '@/lib/plan-catalog';
 import { makeDocumentId, saveDocument } from '@/lib/documents-store';
+import { shareChatPdf } from '@/lib/document-export';
+import { chatPdfIntent, isChatPdfRequest } from '@/features/chat/chat-pdf-intent';
 import { consumeGoogleRedirectSession, getActiveTier, getActiveToken, getSession, getStoredAccountEmail, requestSsvAsiaCode, restoreSession, signOut, startFreeTrial, subscribeIosAiSessionRotation, verifySsvAsiaCode, type EmailCodeChallenge, type Session } from '@/lib/auth';
 import {
   fetchAudit,
@@ -4186,6 +4188,61 @@ export default function SimpleChatScreen() {
     return { success: false, text: latest.text || '' };
   }, [session, modelId, conversationId, nextTurnGeneration, releaseConversationSend, markScheduledTaskRunSafely, reconcileDurableJobs, aiDisclosureAccepted]);
 
+  const pdfShareBusy = useRef(false);
+  // The legacy saved-history store is device-scoped. A restored message
+  // is not proof this signed-in session produced it; only fresh sends can
+  // make an assistant reply eligible for implicit local export.
+  const pdfReplySource = useRef<{ id: string; conversationId: string; token: string } | null>(null);
+  const pdfShareMounted = useRef(false);
+  const pdfShareLocked = useRef(true);
+  useEffect(() => {
+    pdfShareMounted.current = true;
+    return () => { pdfShareMounted.current = false; };
+  }, []);
+
+  const pdfShareScope = useRef({ conversationId, token: session?.token, focused: taskViewFocused });
+  pdfShareScope.current = { conversationId, token: session?.token, focused: taskViewFocused };
+
+  const maybeShareChatPdf = useCallback(async (text: string) => {
+    const source = pdfReplySource.current;
+    const scope = pdfShareScope.current;
+    const verifiedReplyId = source && source.conversationId === conversationId && source.token === scope.token
+      && loadedConversationIdRef.current === conversationId ? source.id : undefined;
+    const intent = chatPdfIntent(text, messagesRef.current, verifiedReplyId);
+    if (!intent) return false;
+    if (intent.kind === 'needsContent') {
+      setError({ message: 'Put the text after “make a PDF:” or ask Expert AI to draft it first, then send “make a PDF”.', notCharged: true });
+      return true;
+    }
+    if (intent.kind === 'tooLarge') {
+      setError({ message: 'This is too long to export at once. Try a shorter section.', notCharged: true });
+      return true;
+    }
+    if (Platform.OS === 'web') {
+      setError({ message: 'To save a PDF on the web, print the reply and choose Save as PDF. The mobile app can export it directly.', notCharged: true });
+      return true;
+    }
+    if (pdfShareBusy.current) return true;
+    pdfShareBusy.current = true;
+    const captured = pdfShareScope.current;
+    const canPresent = () => {
+      const current = pdfShareScope.current;
+      return pdfShareMounted.current && !pdfShareLocked.current && AppState.currentState === 'active'
+        && current.focused && !!captured.token && current.token === captured.token && current.conversationId === captured.conversationId;
+    };
+    try {
+      setError(null);
+      await shareChatPdf(intent.title, intent.markdown, canPresent);
+    } catch {
+      if (canPresent()) setError({ message: 'Could not open a shareable PDF on this device. Your text is still here. Try again.', notCharged: true });
+    } finally {
+      pdfShareBusy.current = false;
+    }
+    // Leave the composer draft untouched; printing never consumes a draft or
+    // changes the conversation, even if the user dismisses the share sheet.
+    return true;
+  }, [conversationId]);
+
   const sendText = useCallback(async (raw: string) => {
     flushArchiveEditor();
     const text = raw.trim();
@@ -4199,6 +4256,7 @@ export default function SimpleChatScreen() {
       setSignInOpen(true);
       return;
     }
+    if (!editingMessageId && !imageToSend && isChatPdfRequest(text) && await maybeShareChatPdf(text)) return;
     if (Platform.OS === 'ios' && !aiDisclosureAccepted) {
       setShowAiDisclaimer(true);
       return;
@@ -4233,6 +4291,7 @@ export default function SimpleChatScreen() {
       text: text || '📷 Image attached',
     };
     const assistantId = makeId();
+    if (session.token) pdfReplySource.current = { id: assistantId, conversationId, token: session.token };
     const turnGeneration = nextTurnGeneration(assistantId);
     sendingConversationRef.current = conversationId;
     pendingTurnsRef.current.set(assistantId, { conversationId, generation: turnGeneration });
@@ -4311,7 +4370,7 @@ export default function SimpleChatScreen() {
       }
     }
     await runCompletion(history, assistantId, turnGeneration);
-  }, [runCompletion, runDurableCompletion, session, conversationId, modelId, maybeUpdateMemoryFromMessage, editingMessageId, pendingImage, releaseConversationSend, nextTurnGeneration, aiDisclosureAccepted, flushArchiveEditor]);
+  }, [maybeShareChatPdf, runCompletion, runDurableCompletion, session, conversationId, modelId, maybeUpdateMemoryFromMessage, editingMessageId, pendingImage, releaseConversationSend, nextTurnGeneration, aiDisclosureAccepted, flushArchiveEditor]);
 
   const handleSend = useCallback(() => {
     sendText(input);
@@ -4501,6 +4560,7 @@ export default function SimpleChatScreen() {
   isIncognitoRef.current = isIncognito;
   const [isLocked, setIsLocked] = useState(false);
   const [appLockChecked, setAppLockChecked] = useState(!APP_LOCK_AVAILABLE);
+  pdfShareLocked.current = !appLockChecked || isLocked;
   taskViewRef.current = { account: taskResultAccount, conversationId, canSee: taskViewFocused && appLockChecked && !isLocked && !isIncognito && !historyOpen && !plannerOpen && !onboardingOpen && !showAiDisclaimer
     && !scheduleNewOpen && !noteWriterOpen && !accountOpen && !settingsOpen && !sidePanelOpen && !signInOpen && !assistantOpen && !trialGateOpen && !docFullView };
   useEffect(() => {

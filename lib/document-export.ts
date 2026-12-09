@@ -305,3 +305,41 @@ export async function exportAsMarkdown(title: string, content: string): Promise<
 export async function exportAsText(title: string, content: string): Promise<string> {
   return exportAsPlainFile(title, content, 'txt', 'text/plain');
 }
+
+// Text-only local chat export: the native print view must not load assets
+// from model/user supplied markdown or expose the PDF if the chat changed.
+const offlinePdfMarked = new Marked({
+  gfm: true,
+  renderer: {
+    html({ text }) { return escapeHtml(text); },
+    image({ text }) { return escapeHtml(text || '[Image omitted]'); },
+    link({ text }) { return escapeHtml(text); },
+  },
+});
+
+export function renderChatPdfHtml(title: string, markdown: string): string {
+  return wrapHtml(title, offlinePdfMarked.parse(markdown, { async: false }) as string, { branding: false });
+}
+
+export async function shareChatPdf(
+  title: string, markdown: string, canPresent: () => boolean,
+): Promise<'presented' | 'interrupted'> {
+  if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
+    throw new Error('native_pdf_unavailable');
+  }
+  if (!await Sharing.isAvailableAsync()) throw new Error('pdf_sharing_unavailable');
+  if (!canPresent()) return 'interrupted';
+  const { uri } = await Print.printToFileAsync({ html: renderChatPdfHtml(title, markdown), base64: false });
+  const info = await FileSystem.getInfoAsync(uri);
+  if (!info.exists || info.isDirectory || info.size < 8) throw new Error('pdf_missing');
+  const header = await FileSystem.readAsStringAsync(uri, {
+    encoding: FileSystem.EncodingType.Base64, position: 0, length: 5,
+  });
+  if (header !== 'JVBERi0=') throw new Error('pdf_invalid');
+  if (!canPresent()) {
+    await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+    return 'interrupted';
+  }
+  await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: 'Share PDF' });
+  return 'presented';
+}
