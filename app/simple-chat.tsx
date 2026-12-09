@@ -163,6 +163,7 @@ import { useScheduledTasksStore, type ScheduledTask } from '@/features/scheduled
 import { PlannerSheet, type PlannerTab } from '@/features/planner/planner-sheet';
 import { NoteWriter, type NoteWriterAction } from '@/features/daily-notes/note-writer';
 import { EditorKeyboardViewport } from '@/features/writing/editor-keyboard-viewport';
+import { iosArchiveSavePresentation } from '@/features/archives/archive-save-presentation';
 import { DocumentEditorInput, type DocumentEditorHandle } from '@/features/archives/document-editor-input';
 import { ExtractedTasksSheet } from '@/features/daily-notes/extracted-tasks-sheet';
 import {
@@ -1075,7 +1076,7 @@ function MessageBubble({
                   style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 5, paddingHorizontal: 10, borderRadius: 14, backgroundColor: colors.surface }}
                 >
                   <Ionicons name="albums-outline" size={14} color={colors.textSecondary} />
-                  <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textSecondary }}>Save to workspace</Text>
+                  <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textSecondary }}>{Platform.OS === 'ios' ? 'Save to Your Knowledge' : 'Save to workspace'}</Text>
                 </Pressable>
                 <Pressable
                   onPress={() => onScheduleFollowup(display.text)}
@@ -2817,22 +2818,46 @@ export default function SimpleChatScreen() {
     }
   }, [archiveId, archivePath, archiveAccount, archiveRepository, documentChatMarkCommitted, flushArchiveEditor]);
 
+  const archiveSavePresentation = iosArchiveSavePresentation({
+    dirty: docDirty, saving: docCommitting, offlinePending: activeDocument?.offlinePending,
+    managed: activeDocument?.source === 'managed',
+  });
+  const renderIosArchiveStatus = (archiveName: string) => (
+    <>
+      <Text numberOfLines={1} style={{ fontFamily: Fonts.sans, fontSize: 10, color: colors.textTertiary }}>{archiveName}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 }}>
+        {archiveSavePresentation.showDraftIndicator ? <View accessibilityElementsHidden
+          style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#D97706' }} /> : null}
+        <Text numberOfLines={2} accessibilityLiveRegion="polite"
+          style={{ flexShrink: 1, fontFamily: Fonts.sans, fontSize: 11, color: colors.textSecondary }}>
+          {archiveSavePresentation.status}
+        </Text>
+      </View>
+    </>
+  );
   const renderArchiveSave = () => (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={docCommitting ? 'Saving archive document' : 'Save archive document'}
-      accessibilityState={{ disabled: !docDirty || docCommitting, busy: docCommitting }}
+      accessibilityLabel={Platform.OS === 'ios' ? archiveSavePresentation.actionLabel : docCommitting ? 'Saving archive document' : 'Save archive document'}
+      accessibilityState={{ disabled: archiveSavePresentation.disabled, busy: docCommitting }}
+      accessibilityHint={Platform.OS === 'ios' && !archiveSavePresentation.disabled ? 'Saves the changes shown in this editor' : undefined}
       onPress={handleCommitDocument}
-      disabled={!docDirty || docCommitting}
-      style={{
+      disabled={archiveSavePresentation.disabled}
+      style={Platform.OS === 'ios' ? {
+        minHeight: 48, minWidth: 56, paddingHorizontal: 8,
+        alignItems: 'center', justifyContent: 'center', borderRadius: 8,
+        backgroundColor: docDirty ? colors.surfaceRaised : colors.surface,
+        borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border,
+      } : {
         minHeight: 44, minWidth: 52, paddingHorizontal: 8,
         alignItems: 'center', justifyContent: 'center', borderRadius: 8,
         backgroundColor: colors.accent, opacity: docDirty && !docCommitting ? 1 : 0.45,
       }}
     >
       {docCommitting
-        ? <ActivityIndicator size="small" color={colors.onTint ?? '#fff'} />
-        : <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.onTint ?? '#fff' }}>Save</Text>}
+        ? <ActivityIndicator size="small" color={Platform.OS === 'ios' ? colors.text : colors.onTint ?? '#fff'} />
+        : <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13,
+          color: Platform.OS === 'ios' ? (archiveSavePresentation.disabled ? colors.textTertiary : colors.text) : colors.onTint ?? '#fff' }}>Save</Text>}
     </Pressable>
   );
 
@@ -6374,11 +6399,12 @@ export default function SimpleChatScreen() {
               <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.text }} numberOfLines={1}>
                 {activeDocument.path.split('/').pop()}
               </Text>
-              <Text style={{ fontFamily: Fonts.sans, fontSize: 10, color: colors.textTertiary }} numberOfLines={1}>
-                {activeDocument.archiveName} · {docDirty ? 'Uncommitted edits' : 'Synced'}
-              </Text>
+              {Platform.OS === 'ios' ? renderIosArchiveStatus(activeDocument.archiveName) :
+                <Text style={{ fontFamily: Fonts.sans, fontSize: 10, color: colors.textTertiary }} numberOfLines={1}>
+                  {activeDocument.archiveName} · {docDirty ? 'Uncommitted edits' : 'Synced'}
+                </Text>}
             </View>
-            {docDirty ? <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#FF9500' }} /> : null}
+            {Platform.OS !== 'ios' && docDirty ? <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#FF9500' }} /> : null}
             {!docCardCollapsed ? (
               <>
                 {renderArchiveSave()}
@@ -6464,9 +6490,10 @@ export default function SimpleChatScreen() {
                 <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.text }} numberOfLines={1}>
                   {activeDocument.path.split('/').pop()}
                 </Text>
-                <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textTertiary }} numberOfLines={1}>
-                  {activeDocument.archiveName} · {docDirty ? 'Uncommitted edits' : 'Synced'}
-                </Text>
+                {Platform.OS === 'ios' ? renderIosArchiveStatus(activeDocument.archiveName) :
+                  <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textTertiary }} numberOfLines={1}>
+                    {activeDocument.archiveName} · {docDirty ? 'Uncommitted edits' : 'Synced'}
+                  </Text>}
               </View>
               <Pressable onPress={switchArchiveEditorMode} hitSlop={8}>
                 <Ionicons name={docViewMode === 'preview' ? 'pencil-outline' : 'eye-outline'} size={20} color={colors.textSecondary} />

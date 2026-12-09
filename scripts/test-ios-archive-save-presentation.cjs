@@ -1,0 +1,31 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const ts = require('typescript');
+const vm = require('node:vm');
+const read = path => fs.readFileSync(path, 'utf8');
+const exportsObj = {};
+vm.runInNewContext(ts.transpileModule(read('features/archives/archive-save-presentation.ts'), {compilerOptions: { module: ts.ModuleKind.CommonJS }}).outputText, {exports: exportsObj});
+const {iosArchiveSavePresentation: show} = exportsObj;
+const start = { dirty:false, saving:false, managed:true };
+assert.equal(show(start).status,'Saved to private archive');
+assert.equal(show(start).disabled,true);
+assert.equal(show({...start, managed:false}).actionLabel,'Commit to GitHub');
+assert.equal(show({...start, managed:false}).status,'Synced');
+assert.equal(show({...start, offlinePending:true}).status,'Saved on device · Sync pending');
+for (const managed of [false,true]) {
+  const draft = show({...start, dirty:true, offlinePending:true, managed});
+  assert.equal(draft.status,'Not saved to archive','a newer draft takes precedence over a prior queued write');
+  assert.equal(draft.disabled,false);
+  assert.equal(draft.showDraftIndicator,true);
+  const saving = show({...start,saving:true,dirty:true,managed});
+  assert.equal(saving.status,'Saving changes…');
+  assert.equal(saving.disabled,true);
+}
+const app = read('app/simple-chat.tsx');
+assert.equal((app.match(/renderIosArchiveStatus\(activeDocument.archiveName\)/g) || []).length,2,'same status in inline and full archive');
+assert.match(app,/accessibilityLiveRegion="polite"[\s\S]+archiveSavePresentation.status/);
+assert.match(app,/#D97706/);
+assert.match(app,/onPress=\{handleCommitDocument\}[\s\S]+minHeight: 48, minWidth: 56/);
+assert.match(app,/Save to Your Knowledge/);
+assert.match(app,/onPress=\{\(\) => onSaveDocument\(display.text\)\}/);
+console.log('PASS iOS Archive Save: accessible neutral 48pt control, inline/full draft, queued, saving and synced states; local reply action unchanged.');
