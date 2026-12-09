@@ -784,7 +784,7 @@ export const SimpleChatSettings: React.FC<SimpleChatSettingsProps> = ({ visible,
             </View>
 
             {/* AEC Knowledge Section */}
-            <AECKnowledgeSection session={session} />
+            <AECKnowledgeSection session={session} visible={visible} />
             </>}
           </ScrollView>
         </View>

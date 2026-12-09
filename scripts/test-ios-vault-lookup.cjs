@@ -21,7 +21,8 @@ assert.match(agent,/if \(inlineAec\) \{[\s\S]*?await requestInlineAecAnswer\(inl
 assert.doesNotMatch(sheet,/streamChatCompletion|saveChat|AsyncStorage|decision: 'accept'/);
 assert.match(sheet,/getSession\(\)[\s\S]*?\/v1\/vault\/search[\s\S]*?getSession\(\)/);
 const status=fs.readFileSync('components/aec-knowledge-section.tsx','utf8');
-assert.match(status,/\/v1\/vault\/access/);
+assert.match(status,/readIosAecSettingsStatus/);
+assert.match(fs.readFileSync('features/writing/ios-aec-settings-status.ts','utf8'),/\/v1\/vault\/access/);
 assert.doesNotMatch(status.slice(status.indexOf('const IosAECKnowledgeSection'),status.indexOf('const ConnectedAECKnowledgeSection')), /setInterval|\/mcp\/me/);
 
 const now=Date.now();

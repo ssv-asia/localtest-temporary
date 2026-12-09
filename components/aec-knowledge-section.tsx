@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Modal,
   Platform,
   Pressable,
@@ -20,9 +21,12 @@ import { useColorScheme } from '@/hooks/use-color-scheme';
 import { AECKnowledgeService, type AECKnowledgeState } from '@/lib/aec-knowledge-service';
 import { getActiveToken, getSession, isIosAiScopedToken, type Session } from '@/lib/auth';
 import { GATEWAY_BASE_URL } from '@/lib/gateway-client';
+import { readCurrentIosAiPermission } from '@/features/auth/use-verified-ios-consent';
+import { describeIosAecSettings, readIosAecSettingsStatus, type IosAecSettingsStatus } from '@/features/writing/ios-aec-settings-status';
 
 interface AECKnowledgeSectionProps {
   session: Session | null;
+  visible?: boolean;
 }
 
 export const AECKnowledgeSection: React.FC<AECKnowledgeSectionProps> = (props) => {
@@ -30,38 +34,55 @@ export const AECKnowledgeSection: React.FC<AECKnowledgeSectionProps> = (props) =
   return <IosAECKnowledgeSection {...props} />;
 };
 
-const IosAECKnowledgeSection: React.FC<AECKnowledgeSectionProps> = ({session}) => {
+const IosAECKnowledgeSection: React.FC<AECKnowledgeSectionProps> = ({ session, visible = true }) => {
   const isDark = useColorScheme() === 'dark';
   const colors = isDark ? Colors.dark : Colors.light;
   const token = getActiveToken(session);
-  const [availability, setAvailability] = useState<{token:string; aec:boolean; privateState:'hidden'|'ready'|'empty'} | null>(null);
+  const scoped = isIosAiScopedToken(token);
+  const [result, setResult] = useState<{ token: string; status: IosAecSettingsStatus } | null>(null);
+  const [refresh, setRefresh] = useState(0);
+  const reload = () => { setResult(null); setRefresh((previous) => previous + 1); };
+
   useEffect(() => {
-    if (!token || !isIosAiScopedToken(token)) return;
-    const activeToken = token;
+    if (!visible || !token || !scoped) return;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        setResult(null);
+        setRefresh((previous) => previous + 1);
+      }
+    });
+    return () => subscription.remove();
+  }, [visible, token, scoped]);
+
+  useEffect(() => {
+    setResult(null);
+    if (!visible || !token || !scoped) return;
+    let disposed = false;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8000);
-    void (async () => {
-      try {
-        const response = await fetch(GATEWAY_BASE_URL + '/v1/vault/access', {
-          signal:controller.signal, redirect:'error', headers:{Authorization:'Bearer '+activeToken,'Cache-Control':'no-store'},
-        });
-        if (!response.ok) return;
-        const data = await response.json();
-        if (data?.ok!==true || data?.aiSynthesis!==false || controller.signal.aborted || (await getSession())?.token!==activeToken || controller.signal.aborted) return;
-        setAvailability({token:activeToken, aec:data.aec===true, privateState:data.ssv===true?'ready':data.availability?.ssv==='empty'?'empty':'hidden'});
-      } catch { /* The legacy endpoint stays disabled. Leave the neutral unavailable state. */ }
-      finally { clearTimeout(timeout); }
-    })();
-    return () => { clearTimeout(timeout); controller.abort(); };
-  }, [token]);
-  const status = availability?.token === token ? availability : null;
+    const timeout = setTimeout(() => controller.abort(), 9000);
+    void readIosAecSettingsStatus({
+      gateway: GATEWAY_BASE_URL, token, signal: controller.signal,
+      currentToken: async () => getActiveToken(await getSession()),
+      readPermission: readCurrentIosAiPermission,
+    }).then((status) => {
+      if (!disposed) setResult({ token, status });
+    }).finally(() => clearTimeout(timeout));
+    return () => { disposed = true; clearTimeout(timeout); controller.abort(); };
+  }, [visible, token, scoped, refresh]);
+
+  const status = !token ? { kind: 'signed-out' as const } : !scoped ? { kind: 'review-session' as const }
+    : result?.token === token ? result.status : { kind: 'checking' as const };
+  const { headline, description, privateHint } = describeIosAecSettings(status);
   return <View style={styles.section}>
     <Text style={[styles.sectionTitle, { color: colors.text }]}>Architecture &amp; Construction Knowledge</Text>
-    <Text style={[styles.hint, { color: colors.textSecondary }]}>{status?.aec
-      ? 'Type /aec followed by your search in Simple Chat or Agent Mode. Source excerpts open separately and aren’t sent to cloud AI.'
-      : 'The specialist knowledge connection is not available for this iOS session. You can still ask general questions in Simple Chat.'}</Text>
-    {status?.privateState==='ready' ? <Text style={[styles.hint,{color:colors.textSecondary}]}>Type /ssv followed by your search to look up a private source.</Text> : null}
-    {status?.privateState==='empty' ? <Text style={[styles.hint,{color:colors.textSecondary}]}>The private ssv vault isn’t indexed yet.</Text> : null}
+    <Text accessibilityLiveRegion="polite" style={[styles.settingLabel, { color: colors.text }]}>{headline}</Text>
+    <Text style={[styles.hint, { color: colors.textSecondary }]}>{description}</Text>
+    {privateHint ? <Text style={[styles.hint, { color: colors.textSecondary }]}>{privateHint}</Text> : null}
+    {token && scoped ? <Pressable testID="ios-aec-refresh" accessibilityRole="button"
+      accessibilityState={{ disabled: status.kind === 'checking', busy: status.kind === 'checking' }}
+      onPress={reload} disabled={status.kind === 'checking'} style={{ minHeight: 44, justifyContent: 'center' }}>
+      <Text style={[styles.settingLabel, { color: colors.text }]}>Refresh AEC status</Text>
+    </Pressable> : null}
   </View>;
 };
 
