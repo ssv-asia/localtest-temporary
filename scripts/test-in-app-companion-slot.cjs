@@ -155,29 +155,55 @@ for (const state of ['historyVisible', 'speechSettingsVisible', 'archivesVisible
 const native = { Platform:{OS:'ios'}, Keyboard:{ dismiss:() => { keyboardDismissed++; }} };
 let keyboardDismissed = 0;
 let settingsState = null;
+let stateIndex = 0;
+let enabled = false;
+let focused = true;
+let toggles = 0;
+const composerVoice = { nativeVoiceControlsRef: {current:{toggle: () => { toggles++; }}}, voiceListening:true };
 const stubs = {
   'react': {
-    useState: () => [settingsState, next => { settingsState = next; }],
+    useState: () => stateIndex++ === 0
+      ? [settingsState, next => { settingsState = next; }]
+      : [enabled, () => {}],
+    useEffect: () => {},
     createElement: (name, props, ...children) => ({ name, props, children }),
     Fragment: 'Fragment',
   },
   'react-native': native,
+  '@react-navigation/native': { useIsFocused: () => focused },
+  'expo-secure-store': {},
+  '@/features/mascot/companion-gesture': {},
   '@/components/simple-chat-settings': {SimpleChatSettings: 'Settings'},
   '@/features/mascot/companion-slot': {CompanionSlot: 'Owl'},
 };
 const testSrc = read('features/agent/components/ios-agent-owl.tsx').replace(
-  "import { useState, type ReactNode }", "import React, { useState, type ReactNode }");
+  "import { useEffect, useRef, useState, type ReactNode }", "import React, { useEffect, useRef, useState, type ReactNode }");
 const compiledOwl = ts.transpileModule(testSrc, {compilerOptions:{jsx:ts.JsxEmit.React, module:ts.ModuleKind.CommonJS, esModuleInterop:true}}).outputText;
 const owlExport = {};
 new Function('exports', 'require', compiledOwl)(owlExport, n => stubs[n]);
-const renderAgentOwl = (surface='agent-cloud') => owlExport.IosAgentOwl({ surface, busy:false, foregroundColor:'black', children:'content' });
+const renderAgentOwl = (surface='agent-cloud', blocked=false) => {
+  stateIndex = 0;
+  return owlExport.IosAgentOwl({ surface, blocked, busy:false, foregroundColor:'black', children:'content', composerVoice });
+};
 const [owlClosed, noSettings] = renderAgentOwl().children;
 assert.equal(noSettings, null);
 assert.equal(owlClosed.props.blocked, false);
+assert.equal(owlClosed.props.onVoiceShortcut, undefined);
+enabled = true;
+const withDictation = renderAgentOwl().children[0];
+assert.equal(withDictation.props.voiceListening, true);
+withDictation.props.onVoiceShortcut();
+assert.equal(toggles, 1);
+assert.equal(renderAgentOwl('agent-cloud', true).children[0].props.onVoiceShortcut, undefined);
+focused = false;
+assert.equal(renderAgentOwl().children[0].props.onVoiceShortcut, undefined);
+assert.equal(renderAgentOwl().children[0].props.voiceListening, false);
+focused = true;
 owlClosed.props.onOpenSettings();
 assert.equal(keyboardDismissed, 1);
 const [owlHidden, owlSettings] = renderAgentOwl().children;
 assert.equal(owlHidden.props.blocked, true);
+assert.equal(owlHidden.props.onVoiceShortcut, undefined);
 assert.equal(owlSettings.props.startAtCompanion, true);
 owlSettings.props.onOpenGeneral();
 assert.equal(renderAgentOwl().children[1].props.startAtCompanion, false);

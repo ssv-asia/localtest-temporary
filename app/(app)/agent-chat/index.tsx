@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { AgentKeyboardBackground } from '@/features/agent/components/agent-keyboard-background';
-import { IosAgentOwl } from '@/features/agent/components/ios-agent-owl';
+import { IosAgentOwl, useIosAgentOwlComposerVoice } from '@/features/agent/components/ios-agent-owl';
 import { useAgentComposerLayout } from '@/hooks/use-agent-keyboard-padding';
 
 import { Fonts } from '@/constants/theme';
@@ -41,6 +41,7 @@ function ComputerAgentChatScreen() {
   useThemeStore((s) => s.settings);
   const themeState = useThemeStore.getState();
   const colors = agentThemeColors(themeState.getColors(), themeState.settings.preset);
+  const composerVoice = useIosAgentOwlComposerVoice();
   const { rootProps, keyboardPadding } = useAgentComposerLayout();
   const router = useRouter();
   const { draft } = useLocalSearchParams<{ draft?: string }>();
@@ -188,7 +189,7 @@ function ComputerAgentChatScreen() {
   return (
     <Animated.View {...rootProps} style={[styles.container, { backgroundColor: colors.background, paddingBottom: keyboardPadding }]}>
       <View style={[styles.editorColumn, { backgroundColor: editorBg }]}>
-        <IosAgentOwl surface="agent-computer" busy={sending} foregroundColor={colors.textSecondary}>
+        <IosAgentOwl composerVoice={composerVoice} surface="agent-computer" busy={sending} foregroundColor={colors.textSecondary}>
         <AgentKeyboardBackground>
         {sending ? (
           <View style={styles.sendingContainer}>
@@ -216,6 +217,8 @@ function ComputerAgentChatScreen() {
         </AgentKeyboardBackground>
         </IosAgentOwl>
         <PromptInput
+            nativeVoiceControlsRef={composerVoice.nativeVoiceControlsRef}
+            onNativeVoiceListeningChange={composerVoice.onNativeVoiceListeningChange}
           sessionId={preSessionId}
           onSend={handleSend}
           disabled={sending}

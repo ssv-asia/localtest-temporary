@@ -16,6 +16,7 @@ import {
 import { Plus, ArrowUp, Mic, Square, FolderOpen, ChevronDown, KeyboardOff } from "lucide-react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { useQuery } from "@tanstack/react-query";
+import { useIsFocused } from "@react-navigation/native";
 
 import { Fonts, WorkspaceColors } from "@/constants/theme";
 import { formatAgentModeLabel } from "@/features/agent/mode";
@@ -35,7 +36,7 @@ import { Toolbar } from "./toolbar";
 import { MobileModelSheet } from "./mobile-model-sheet";
 import { MobileEffortSheet } from "./mobile-effort-sheet";
 import { WaveformBars } from "./waveform-bars";
-import { VoiceInputButton } from "@/components/voice-input-button";
+import { VoiceInputButton, type VoiceInputControls } from "@/components/voice-input-button";
 import { ToolbarSkeleton } from "./toolbar-skeleton";
 import { ContextUsageRing } from "./context-usage-ring";
 import { useDraftStore } from "./draft-store";
@@ -98,6 +99,8 @@ interface PromptInputProps {
   computerConnected?: boolean;
   placeholder?: string;
   draftKey?: string;
+  nativeVoiceControlsRef?: React.Ref<VoiceInputControls>;
+  onNativeVoiceListeningChange?: (listening: boolean) => void;
 }
 
 export function PromptInput({
@@ -123,8 +126,11 @@ export function PromptInput({
   computerConnected = false,
   placeholder,
   draftKey: draftKeyOverride,
+  nativeVoiceControlsRef,
+  onNativeVoiceListeningChange,
 }: PromptInputProps) {
   const theme = usePromptTheme();
+  const screenFocused = useIsFocused();
   const { isWideScreen } = useResponsiveLayout();
   const inputRef = useRef<TextInput>(null);
   const shouldAnimateEntry = !sessionId;
@@ -655,9 +661,11 @@ export function PromptInput({
             <FolderOpen size={17} color={theme.textMuted} strokeWidth={1.8} />
           </Pressable>}
           {Platform.OS !== "web" ? (
-            <VoiceInputButton
+            (Platform.OS !== "ios" || screenFocused) && <VoiceInputButton
               color={theme.textMuted}
               disabled={inputDisabled}
+              controlsRef={nativeVoiceControlsRef}
+              onListeningChange={onNativeVoiceListeningChange}
               onTranscript={handleNativeSpeechTranscript}
               onStart={() => { textBeforeSpeechRef.current = text; setNativeSpeechError(null); }}
               onError={setNativeSpeechError}

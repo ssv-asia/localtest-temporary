@@ -10,7 +10,7 @@ import { canContinueIosMessage, isIosUnsettledReceipt } from '@/lib/ios-pending-
 import { Archive, Check, MessageSquare, Plus, Trash2, X } from 'lucide-react-native';
 
 import { AgentKeyboardBackground } from './agent-keyboard-background';
-import { IosAgentOwl } from './ios-agent-owl';
+import { IosAgentOwl, useIosAgentOwlComposerVoice } from './ios-agent-owl';
 import { Fonts } from '@/constants/theme';
 import { agentThemeColors } from '@/features/agent/agent-colors';
 import { useThemeStore } from '@/lib/theme-store';
@@ -105,6 +105,7 @@ export default function GatewayAgentChatRuntime() {
   const themeState = useThemeStore.getState();
   const colors = agentThemeColors(themeState.getColors(), themeState.settings.preset);
   const isDark = themeState.settings.preset !== 'light';
+  const composerVoice = useIosAgentOwlComposerVoice();
   const { rootProps, keyboardPadding, keyboardDocked } = useAgentComposerLayout();
   const [composerFocused, setComposerFocused] = useState(false);
   const compactWelcome = Platform.OS === "ios" && (composerFocused || keyboardDocked);
@@ -1277,7 +1278,7 @@ export default function GatewayAgentChatRuntime() {
         style={[styles.errorBanner, { borderBottomColor: border }]}><Text style={{ color: colors.accent }}>Review AI data sharing</Text></Pressable>}
       {loading ? <View style={styles.center}><ActivityIndicator color={colors.accent} /><Text style={[styles.status, { color: muted }]}>Connecting…</Text></View> : !token ? <View style={styles.center}><Archive size={34} color={colors.accent} /><Text style={[styles.emptyTitle, { color: foreground }]}>Sign in to start your private archives</Text><Text style={[styles.status, { color: muted }]}>Sign in from Expert AI chat, then come back here. Your computer does not need to be online.</Text><Pressable style={[styles.primaryButton, { backgroundColor: colors.accent }]} onPress={() => router.replace('/simple-chat')}><Text style={{ color: colors.onTint, fontFamily: Fonts.sansSemiBold }}>Open Expert AI chat</Text></Pressable></View> : (
         <>
-          <IosAgentOwl
+          <IosAgentOwl composerVoice={composerVoice}
             surface="agent-cloud"
             blocked={historyVisible || speechSettingsVisible || archivesVisible || createArchiveVisible || !!renameTarget || agentConsentVisible}
             busy={!!currentJob || currentForegroundRun}
@@ -1311,6 +1312,8 @@ export default function GatewayAgentChatRuntime() {
             </View>
           ))}
           <PromptInput
+            nativeVoiceControlsRef={composerVoice.nativeVoiceControlsRef}
+            onNativeVoiceListeningChange={composerVoice.onNativeVoiceListeningChange}
             cloudMode
             onComposerFocusChange={Platform.OS === "ios" ? setComposerFocused : undefined}
             agentConfigOverride={cloudAgentConfig}

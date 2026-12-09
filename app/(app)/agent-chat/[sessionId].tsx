@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { AgentKeyboardBackground } from '@/features/agent/components/agent-keyboard-background';
-import { IosAgentOwl } from '@/features/agent/components/ios-agent-owl';
+import { IosAgentOwl, useIosAgentOwlComposerVoice } from '@/features/agent/components/ios-agent-owl';
 import { useAgentComposerLayout } from '@/hooks/use-agent-keyboard-padding';
 
 import { MessageList } from '@/features/agent/components/message-list';
@@ -48,6 +48,7 @@ export default function ChatSessionScreen() {
   useThemeStore((s) => s.settings);
   const colors = useThemeStore.getState().getColors();
   const isDark = useThemeStore.getState().settings.preset !== 'light';
+  const composerVoice = useIosAgentOwlComposerVoice();
   const { rootProps, keyboardPadding } = useAgentComposerLayout();
   const activeServerId = useAuthStore((s) => s.activeServerId);
 
@@ -253,7 +254,7 @@ export default function ChatSessionScreen() {
             <Pressable onPress={retryOpen} accessibilityRole="button" accessibilityLabel="Retry agent connection"><Text style={[styles.connectionText, { color: colors.accent }]}>Retry</Text></Pressable>
           </View>
         )}
-        <IosAgentOwl surface="agent-computer" busy={session.isStreaming} foregroundColor={colors.textSecondary}
+        <IosAgentOwl composerVoice={composerVoice} surface="agent-computer" busy={session.isStreaming} foregroundColor={colors.textSecondary}
           blocked={!!session.pendingExtensionUiRequest}>
         {hasMessages && sessionId ? (
           <MessageList dismissKeyboardOnBackgroundTap key={sessionId} sessionId={sessionId} messagesOverride={session.messages.length > 0 ? undefined : displayedMessages as any} onMessageAction={(action, message) => { void handleMessageAction(action, message); }} />
@@ -297,6 +298,8 @@ export default function ChatSessionScreen() {
         </IosAgentOwl>
         <ExtensionUiDialog sessionId={sessionId} request={session.pendingExtensionUiRequest as LegacyPendingUiRequest | null} />
         <PromptInput
+            nativeVoiceControlsRef={composerVoice.nativeVoiceControlsRef}
+            onNativeVoiceListeningChange={composerVoice.onNativeVoiceListeningChange}
           sessionId={sessionId}
           onSend={handleSend}
           isStreaming={session.isStreaming}
