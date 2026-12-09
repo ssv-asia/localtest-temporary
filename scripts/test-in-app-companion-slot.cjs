@@ -126,14 +126,67 @@ assert.match(slot, /if \(count === 3\) \{\s*resetTaps\(\);\s*playNextAnimation\(
 assert.match(slot, /const openSettings = \(\) => \{\s*resetTaps\(\);\s*if \(gestures && inputGate.current.visible && !inputGate.current.voiceListening\) onOpenSettings\?\.\(\);/);
 assert.match(slot, /onLongPress=\{gestures && onOpenSettings \? openSettings : undefined\}/);
 assert.match(slot, /actionName === 'settings'\) \{ openSettings\(\); return; \}/);
-assert.match(slot, /const gestures = surface === 'simple-chat' && Platform\.OS === 'ios'/);
-const runtime = read('features/agent/components/agent-chat-gateway-runtime.tsx');
-assert.equal(runtime.split('<CompanionSlot').length, 2);
-assert.match(runtime, /<\/CompanionSlot>\s*<PromptInput/);
-assert.doesNotMatch(runtime, /onVoiceShortcut|companionVoiceEnabled/);
-for (const state of ['historyVisible', 'speechSettingsVisible', 'archivesVisible', 'createArchiveVisible', 'renameTarget']) {
-  assert.ok(runtime.split('blocked={')[1].split('}')[0].includes(state), state);
+assert.match(slot, /const gestures = Platform\.OS === 'ios' && \(surface === 'simple-chat' \|\| !!onOpenSettings\)/);
+assert.equal(gesture.companionKeyboardBlocks('agent-cloud', true, true), false);
+assert.equal(gesture.companionKeyboardBlocks('agent-computer', true, true), false);
+const cloudRuntime = read('features/agent/components/agent-chat-gateway-runtime.tsx');
+const agentRoutes = [cloudRuntime, read('app/(app)/agent-chat/index.tsx'), read('app/(app)/agent-chat/[sessionId].tsx')];
+for (const [index, runtime] of agentRoutes.entries()) {
+  assert.equal(runtime.split('<IosAgentOwl').length, 2);
+  assert.ok(runtime.indexOf('</IosAgentOwl>') > 0 && runtime.indexOf('<PromptInput') > runtime.indexOf('</IosAgentOwl>'),
+    'composer must be outside the draggable Owl overlay');
+  assert.match(runtime, /useAgentComposerLayout\(\)/);
+  assert.match(runtime, /<Animated\.View\s*\{\.\.\.rootProps\}/);
+  assert.match(runtime, /<AgentKeyboardBackground>/);
+  if (index !== 1) assert.match(runtime, /<MessageList dismissKeyboardOnBackgroundTap/);
 }
+const agentComposer = read('hooks/use-agent-keyboard-padding.ts');
+assert.match(agentComposer, /useIosComposerInset\(insets.bottom, focused\)/);
+assert.match(agentComposer, /useAgentKeyboardPadding\(false\)/);
+const agentBg = read('features/agent/components/agent-keyboard-background.tsx');
+assert.match(agentBg, /onPress=\{Keyboard.dismiss\}/);
+const agentList = read('features/agent/components/message-list/index.tsx');
+assert.match(agentList, /keyboardShouldPersistTaps=\{Platform.OS === 'ios' && dismissKeyboardOnBackgroundTap \? 'never' : 'handled'\}/);
+const cloudOwlBlock = cloudRuntime.split('<IosAgentOwl')[1].split('blocked={')[1].split('}')[0];
+assert.doesNotMatch(cloudOwlBlock, /needsIosDisclosure/);
+for (const state of ['historyVisible', 'speechSettingsVisible', 'archivesVisible', 'createArchiveVisible', 'renameTarget', 'agentConsentVisible']) {
+  assert.ok(cloudOwlBlock.includes(state), state);
+}
+const native = { Platform:{OS:'ios'}, Keyboard:{ dismiss:() => { keyboardDismissed++; }} };
+let keyboardDismissed = 0;
+let settingsState = null;
+const stubs = {
+  'react': {
+    useState: () => [settingsState, next => { settingsState = next; }],
+    createElement: (name, props, ...children) => ({ name, props, children }),
+    Fragment: 'Fragment',
+  },
+  'react-native': native,
+  '@/components/simple-chat-settings': {SimpleChatSettings: 'Settings'},
+  '@/features/mascot/companion-slot': {CompanionSlot: 'Owl'},
+};
+const testSrc = read('features/agent/components/ios-agent-owl.tsx').replace(
+  "import { useState, type ReactNode }", "import React, { useState, type ReactNode }");
+const compiledOwl = ts.transpileModule(testSrc, {compilerOptions:{jsx:ts.JsxEmit.React, module:ts.ModuleKind.CommonJS, esModuleInterop:true}}).outputText;
+const owlExport = {};
+new Function('exports', 'require', compiledOwl)(owlExport, n => stubs[n]);
+const renderAgentOwl = (surface='agent-cloud') => owlExport.IosAgentOwl({ surface, busy:false, foregroundColor:'black', children:'content' });
+const [owlClosed, noSettings] = renderAgentOwl().children;
+assert.equal(noSettings, null);
+assert.equal(owlClosed.props.blocked, false);
+owlClosed.props.onOpenSettings();
+assert.equal(keyboardDismissed, 1);
+const [owlHidden, owlSettings] = renderAgentOwl().children;
+assert.equal(owlHidden.props.blocked, true);
+assert.equal(owlSettings.props.startAtCompanion, true);
+owlSettings.props.onOpenGeneral();
+assert.equal(renderAgentOwl().children[1].props.startAtCompanion, false);
+renderAgentOwl().children[1].props.onClose();
+assert.equal(renderAgentOwl('agent-computer').children[1], null);
+native.Platform.OS = 'android';
+assert.equal(renderAgentOwl().name, 'Owl'); // Keep Android's existing Cloud Owl.
+assert.deepEqual(renderAgentOwl('agent-computer').children, ['content']);
+
 if (!read('app/simple-chat.tsx').includes('<FloatingOwl')) {
   const simple = read('app/simple-chat.tsx');
   assert.equal(simple.split('<CompanionSlot').length, 2);

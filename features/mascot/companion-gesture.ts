@@ -21,6 +21,6 @@ export function nextCompanionReaction(index: number) {
   return COMPANION_REACTIONS[index % COMPANION_REACTIONS.length];
 }
 
-export function companionKeyboardBlocks(surface: 'simple-chat' | 'agent-cloud', visible: boolean) {
-  return surface !== 'simple-chat' && visible;
+export function companionKeyboardBlocks(surface: 'simple-chat' | 'agent-cloud' | 'agent-computer', visible: boolean, ios = false) {
+  return !ios && surface !== 'simple-chat' && visible;
 }

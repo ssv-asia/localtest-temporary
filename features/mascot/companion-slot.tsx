@@ -55,12 +55,12 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
   const pendingPositionWrite = useRef(Promise.resolve());
   const spriteSize = companionSpriteSize(surface, bounds.width, bounds.height, Platform.OS === 'ios' ? iosSize : undefined);
   const travel = useMemo(() => companionTravel(bounds.width, bounds.height, spriteSize), [bounds.width, bounds.height, spriteSize]);
-  const keyboardBlocks = companionKeyboardBlocks(surface, keyboard);
+  const keyboardBlocks = companionKeyboardBlocks(surface, keyboard, Platform.OS === 'ios');
   const visible = shouldShowCompanionSlot({ native, focused, active, blocked, keyboard: keyboardBlocks, hidden });
   const latest = useRef({ visible, travel, anchor, positionKey });
   latest.current = { visible, travel, anchor, positionKey };
   const dragStart = useRef<{ travel: CompanionAnchor; anchor: CompanionAnchor } | null>(null);
-  const gestures = surface === 'simple-chat' && Platform.OS === 'ios';
+  const gestures = Platform.OS === 'ios' && (surface === 'simple-chat' || !!onOpenSettings);
   const canPreview = gestures && visible && !busy && !voiceListening;
   const inputGate = useRef({ visible, canPreview, busy, voiceListening, onVoiceShortcut });
   inputGate.current = { visible, canPreview, busy, voiceListening, onVoiceShortcut };

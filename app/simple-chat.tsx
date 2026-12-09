@@ -28,6 +28,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused } from '@react-navigation/native';
+import { canContinueIosMessage, isIosUnsettledReceipt } from '@/lib/ios-pending-message';
 import { readUnreadTaskResults, shouldRecordUnreadTaskResult, updateUnreadTaskResults } from '@/features/scheduled-tasks/unread-results';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -4244,7 +4245,7 @@ export default function SimpleChatScreen() {
     return true;
   }, [conversationId]);
 
-  const sendText = useCallback(async (raw: string) => {
+  const sendText = useCallback(async (raw: string, preserveComposer = false) => {
     flushArchiveEditor();
     const text = raw.trim();
     const imageToSend = pendingImage;
@@ -4278,12 +4279,13 @@ export default function SimpleChatScreen() {
       setScheduleNewOpen(true);
       return;
     }
-    setEditingMessageId(null);
-    setPendingImage(null);
-
     setError(null);
-    setInput('');
-    setDraft(conversationId, '').catch(() => {});
+    if (!preserveComposer) {
+      setEditingMessageId(null);
+      setPendingImage(null);
+      setInput('');
+      setDraft(conversationId, '').catch(() => {});
+    }
     buzz(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light));
 
     const userMsg: DisplayMessage = {
@@ -6281,12 +6283,71 @@ export default function SimpleChatScreen() {
     const owner = durableJobIdsRef.current.get(assistantId)?.conversationId ?? queued?.conversationId;
     return owner === conversationId;
   });
+  type WaitingMessage = { id: string; anchor: string; chat: string; credential: string; text: string; held?: boolean };
+  const [iosWaitingMessages, setIosWaitingMessages] = useState<WaitingMessage[]>([]);
+  const iosWaitingRef = useRef<WaitingMessage[]>([]);
+  const iosReviewedMessage = useRef<{ chat: string; credential: string } | null>(null);
+  const setIosWaiting = useCallback((next: WaitingMessage[]) => {
+    iosWaitingRef.current = next;
+    setIosWaitingMessages(next);
+  }, []);
+  const iosWaitingForChat = iosWaitingMessages.filter(item => item.chat === conversationId && item.credential === token);
+  const iosWaitingVisible = iosWaitingForChat[0];
   const currentConversationHasActiveWork = currentConversationBusy
     || currentConversationStreaming
     || currentConversationDurableJobActive
     || currentDurableJobs.length > 0
     || currentConversationHasQueuedWork
     || currentConversationHasRetryTimer;
+  const iosWaitingAnchor = [...messages].reverse().find(message => message.role === 'assistant');
+  const iosWaitingOriginal = iosWaitingVisible && messages.some(message => message.id === iosWaitingVisible.anchor);
+  const iosWaitingHeld = !!iosWaitingVisible && !currentConversationHasActiveWork &&
+    (iosWaitingVisible.held || !iosWaitingOriginal || !iosWaitingAnchor || !!iosWaitingAnchor.failed || !!iosWaitingAnchor.queued ||
+      isIosUnsettledReceipt(iosWaitingAnchor.text) || !canContinueIosMessage(iosWaitingVisible.text));
+
+  useEffect(() => {
+    if (iosWaitingVisible && iosWaitingHeld && !iosWaitingVisible.held) {
+      setIosWaiting(iosWaitingRef.current.map(item => item.chat === conversationId && item.credential === token ? { ...item, held: true } : item));
+      return;
+    }
+    if (!iosWaitingVisible || !iosWaitingRef.current.includes(iosWaitingVisible) || iosWaitingHeld ||
+        currentConversationHasActiveWork || sendingConversationRef.current === conversationId ||
+        (iosReviewedMessage.current?.chat === conversationId && iosReviewedMessage.current.credential === token) ||
+        !taskViewFocused || !appLockChecked || isLocked || showAiDisclaimer || !aiDisclosureAccepted ||
+        AppState.currentState !== 'active' || pendingImage || editingMessageId) return;
+    setIosWaiting(iosWaitingRef.current.filter(item => item !== iosWaitingVisible));
+    void sendText(iosWaitingVisible.text, true);
+  }, [iosWaitingVisible, iosWaitingHeld, currentConversationHasActiveWork, conversationId, taskViewFocused,
+    appLockChecked, isLocked, showAiDisclaimer, aiDisclosureAccepted, pendingImage, editingMessageId, sendText, setIosWaiting, token]);
+
+  const handleIosComposerSend = () => {
+    if (!currentConversationHasActiveWork) {
+      const reviewed = iosReviewedMessage.current?.chat === conversationId && iosReviewedMessage.current.credential === token;
+      if (!iosWaitingVisible || reviewed) {
+        iosReviewedMessage.current = null;
+        handleSend();
+      } else {
+        setError({ message: 'Send or edit the earlier message first. Your draft is still here.', notCharged: true });
+      }
+      return;
+    }
+    if (!input.trim() && !pendingImage) {
+      setIosWaiting(iosWaitingRef.current.map(item => item.chat === conversationId && item.credential === token ? { ...item, held: true } : item));
+      handleStop();
+      return;
+    }
+    if (iosWaitingRef.current.filter(item => item.credential === token).length >= 4 || !token || !aiDisclosureAccepted || pendingImage || editingMessageId || isIncognito) {
+      setError({ message: 'Your draft is still here. Send it after the current message.', notCharged: true });
+      return;
+    }
+    const anchor = [...messagesRef.current].reverse().find(message => message.role === 'assistant');
+    if (!anchor) return;
+    const next = { id: makeId(), anchor: anchor.id, chat: conversationId, credential: token, text: input.trim() };
+    setIosWaiting([...iosWaitingRef.current.filter(item => item.credential === token), next]);
+    setInput('');
+    void setDraft(conversationId, '').catch(() => {});
+  };
+  const showComposerStop = currentConversationHasActiveWork && (Platform.OS !== 'ios' || (!input.trim() && !pendingImage));
 
   return (
     <Animated.View
@@ -6770,6 +6831,23 @@ export default function SimpleChatScreen() {
         ) : (
           <>
             {messages.map((item, index) => renderBubble(item, index))}
+            {iosWaitingForChat.map((waiting) => (
+              <View key={waiting.id} style={{ alignItems: 'flex-end', gap: 4 }}>
+                <View style={[styles.bubble, { maxWidth: '82%', backgroundColor: colors.accent }]}>
+                  <Text selectable style={{ color: colors.onTint }}>{waiting.text}</Text>
+                </View>
+                <Text accessibilityLiveRegion="polite" style={{ color: colors.textTertiary }}>{waiting === iosWaitingVisible && iosWaitingHeld ? 'Not sent' : 'Waiting to send'}</Text>
+                <Pressable accessibilityRole="button" disabled={waiting !== iosWaitingVisible || !!input.trim() || !!pendingImage} onPress={() => {
+                  if (!iosWaitingRef.current.includes(waiting)) return;
+                  iosReviewedMessage.current = waiting;
+                  setIosWaiting(iosWaitingRef.current.filter(item => item !== waiting));
+                  setInput(waiting.text);
+                  void setDraft(conversationId, waiting.text).catch(() => {});
+                }}>
+                  <Text style={{ color: colors.accent }}>{input.trim() ? 'Clear your draft to edit this message' : 'Edit message'}</Text>
+                </Pressable>
+              </View>
+            ))}
             {!sending &&
             messages.length > 0 &&
             messages[messages.length - 1].role === 'assistant' &&
@@ -7090,7 +7168,7 @@ export default function SimpleChatScreen() {
           placeholderTextColor={colors.textTertiary}
           style={[styles.textInput, { color: colors.text, backgroundColor: colors.buttonBackground }]}
           multiline
-          onSubmitEditing={imageSearchActive ? submitImageSearch : handleSend}
+          onSubmitEditing={imageSearchActive ? submitImageSearch : Platform.OS === 'ios' ? handleIosComposerSend : handleSend}
         />
         {imageSearchActive ? (
           <>
@@ -7147,7 +7225,7 @@ export default function SimpleChatScreen() {
             onListeningChange={setVoiceListening}
           />
         <Pressable
-          onPress={currentConversationHasActiveWork ? handleStop : handleSend}
+          onPress={Platform.OS === 'ios' ? handleIosComposerSend : showComposerStop ? handleStop : handleSend}
           disabled={!currentConversationHasActiveWork && !input.trim() && !pendingImage}
           style={({ pressed }) => [
             styles.sendButton,
@@ -7158,7 +7236,7 @@ export default function SimpleChatScreen() {
           ]}
         >
           <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.onTint }}>
-            {currentConversationHasActiveWork ? 'Stop' : 'Send'}
+            {showComposerStop ? 'Stop' : 'Send'}
           </Text>
         </Pressable>
         </>)}
@@ -8785,7 +8863,7 @@ export default function SimpleChatScreen() {
                 AI Model & Data Policy
               </Text>
               <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary, marginTop: 2 }}>
-                Powered by OpenRouter — how your data is used
+                {Platform.OS === 'ios' ? 'Review where your AI requests go and manage permission' : 'Powered by OpenRouter: how your data is used'}
               </Text>
             </Pressable>
             <Pressable

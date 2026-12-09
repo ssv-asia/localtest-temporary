@@ -1,12 +1,16 @@
 import { iosCloudCheckInEnabled, planIosCloudEntry, reserveIosCloudCheckIn } from '@/features/agent/ios-cloud-check-in';
 import { useDraftStore } from '@/features/workspace/components/prompt-input/draft-store';
-import { requireVerifiedIosAgentConsent } from '@/features/auth/use-verified-ios-consent';
+import { IosAgentConsentRequired, requireVerifiedIosAgentConsent, useVerifiedIosConsent } from '@/features/auth/use-verified-ios-consent';
+import { IosAiConsentModal } from '@/features/auth/ios-ai-consent-modal';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, ActivityIndicator, Alert, Animated, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
+import { canContinueIosMessage, isIosUnsettledReceipt } from '@/lib/ios-pending-message';
 import { Archive, Check, MessageSquare, Plus, Trash2, X } from 'lucide-react-native';
 
-import { CompanionSlot } from '@/features/mascot/companion-slot';
+import { AgentKeyboardBackground } from './agent-keyboard-background';
+import { IosAgentOwl } from './ios-agent-owl';
 import { Fonts } from '@/constants/theme';
 import { agentThemeColors } from '@/features/agent/agent-colors';
 import { useThemeStore } from '@/lib/theme-store';
@@ -22,7 +26,7 @@ import { emitCloudArchivesChanged, subscribeCloudAgentActions, subscribeCloudArc
 import { writeManagedArchiveCache } from '@/lib/managed-archive-cache';
 import { MessageList } from '@/features/agent/components/message-list';
 import type { AgentMessageAction, ChatMessage as RenderedChatMessage, ToolCallInfo } from '@/features/agent/types';
-import { useAgentKeyboardPadding } from '@/hooks/use-agent-keyboard-padding';
+import { useAgentComposerLayout } from '@/hooks/use-agent-keyboard-padding';
 import { useConnection, usePiClient } from '@expertai/client';
 import { reportMessage, streamChatCompletion, type ChatMessage as GatewayMessage, type StreamedToolCall } from '@/lib/gateway-client';
 import { useCloudAgentConfig } from '@/features/agent/cloud-agent-config';
@@ -101,7 +105,7 @@ export default function GatewayAgentChatRuntime() {
   const themeState = useThemeStore.getState();
   const colors = agentThemeColors(themeState.getColors(), themeState.settings.preset);
   const isDark = themeState.settings.preset !== 'light';
-  const keyboardPadding = useAgentKeyboardPadding();
+  const { rootProps, keyboardPadding } = useAgentComposerLayout();
   const piClient = usePiClient();
   const connection = useConnection();
   const [account, setAccount] = useState('');
@@ -121,6 +125,11 @@ export default function GatewayAgentChatRuntime() {
   const [foregroundRuns, setForegroundRunsState] = useState<Record<string, boolean>>({});
   const [executionTarget, setExecutionTarget] = useState<AgentExecutionTarget>('auto');
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [agentConsentVisible, setAgentConsentVisible] = useState(false);
+  const [agentConsentNeeded, setAgentConsentNeeded] = useState(false);
+  const closeAgentConsent = useCallback(() => setAgentConsentVisible(false), []);
+  const agentConsent = useVerifiedIosConsent(token || undefined, agentConsentVisible, closeAgentConsent);
+  useEffect(() => { if (agentConsent.accepted) setAgentConsentNeeded(false); }, [agentConsent.accepted]);
   const [historyVisible, setHistoryVisible] = useState(false);
   const [speechSettingsVisible, setSpeechSettingsVisible] = useState(false);
   const [archivesVisible, setArchivesVisible] = useState(false);
@@ -164,14 +173,14 @@ export default function GatewayAgentChatRuntime() {
   // that should turn the whole Agent screen into an error page.
   const ready = !!token && !loading;
   const homeConnectionLabel = Platform.OS === 'ios' && ready && !isIosAiScopedToken(token)
-    ? 'Review AI data sharing in Simple Chat to start'
+    ? 'Review AI data sharing before sending'
     : ready
     ? archiveCapabilitiesLoading
       ? connection.status === 'connected' ? 'Gateway ready · computer ready · checking archives…' : 'Gateway ready · checking archives…'
       : connection.status === 'connected' ? 'Gateway ready · computer ready' : connection.status === 'connecting' || connection.status === 'reconnecting' ? 'Gateway ready · computer connecting' : 'Gateway ready · computer optional'
     : 'Connecting to Gateway…';
   const needsIosDisclosure = Platform.OS === 'ios' && !!token &&
-    (!isIosAiScopedToken(token) || bannerError?.startsWith('Review AI data sharing in Simple Chat'));
+    (!isIosAiScopedToken(token) || agentConsentNeeded);
   const foreground = colors.text;
   const muted = colors.textSecondary;
   const border = colors.border;
@@ -789,7 +798,16 @@ export default function GatewayAgentChatRuntime() {
       if (Platform.OS === 'ios' && executionTarget !== 'computer') expectedModel = modelIdForToken(token);
       await requireVerifiedIosAgentConsent(executionTarget === 'computer' || (connection.status === 'connected' && executionTarget === 'auto' && requiresPairedComputer(text) && !prefersArchiveJob(text)));
     }
-    catch (error) { setBannerError(error instanceof Error ? error.message : 'Nothing was sent.'); throw error; }
+    catch (error) {
+      if (error instanceof IosAgentConsentRequired && !error.paired) {
+        setAgentConsentNeeded(true);
+        setAgentConsentVisible(true);
+        setBannerError(null);
+      } else {
+        setBannerError(error instanceof Error ? error.message : 'Nothing was sent.');
+      }
+      throw error;
+    }
     if (archiveCapabilitiesLoadingRef.current && /\b(archive|vault|obsidian|note|folder|file|onboard|organize|knowledge base)\b/i.test(text)) {
       setBannerError('Checking private archive access. Your message is still in the composer; retry in a moment. [CLOUD-103]');
       throw new Error('Archive capabilities are still being checked.');
@@ -1139,6 +1157,68 @@ export default function GatewayAgentChatRuntime() {
     }
   }, [executionTarget, connection.status, runJob, runPairedAwareTurn, runLocalComputerTurn, updateMessage, router, token, speakingMessageId]);
 
+  const agentFocused = useIsFocused();
+  type PendingMessage = { id: string; chat: string; token: string; account: string; anchor: string; text: string; archive?: string; selectedArchive: typeof activeArchiveId; model: string; target: AgentExecutionTarget };
+  const [waitingAgents, setWaitingAgents] = useState<PendingMessage[]>([]);
+  const waitingAgentRef = useRef<PendingMessage[]>([]);
+  const agentDispatchRef = useRef<string | null>(null);
+  const reviewedAgentMessage = useRef<{ chat: string; account: string } | null>(null);
+  const setWaitingAgent = useCallback((next: PendingMessage[]) => {
+    waitingAgentRef.current = next;
+    setWaitingAgents(next);
+  }, []);
+  const waitingAgentForChat = waitingAgents.filter(item => item.chat === current?.id && item.account === account);
+  const waitingAgentHere = waitingAgentForChat[0];
+  const agentBusy = !!currentJob || currentForegroundRun || !!current?.messages.some(message => message.status === 'running');
+  const agentDraftKey = Platform.OS === 'ios' ? 'ios-agent:' + account + ':' + (current?.id ?? 'new') : current?.id ?? 'cloud-agent-new';
+  const waitingAgentAnchor = [...(current?.messages ?? [])].reverse().find(message => message.role === 'assistant');
+  const waitingAgentOriginal = current?.messages.some(message => message.id === waitingAgentHere?.anchor);
+  const waitingAgentHeld = !!waitingAgentHere && !agentBusy &&
+    (!waitingAgentOriginal || !waitingAgentAnchor || waitingAgentAnchor.status !== 'completed' || isIosUnsettledReceipt(waitingAgentAnchor.text) ||
+      !canContinueIosMessage(waitingAgentHere.text) || waitingAgentHere.token !== token || waitingAgentHere.target !== executionTarget ||
+      waitingAgentHere.archive !== current?.archiveId || waitingAgentHere.selectedArchive !== activeArchiveId ||
+      waitingAgentHere.model !== modelIdForToken(token) || (executionTarget === 'auto' && requiresPairedComputer(waitingAgentHere.text)));
+
+  useEffect(() => {
+    if (waitingAgentHere && waitingAgentHeld && waitingAgentHere.token !== '') {
+      setWaitingAgent(waitingAgentRef.current.map(item => item.chat === current?.id && item.account === account ? { ...item, token: '' } : item));
+      return;
+    }
+    if (!waitingAgentHere || !waitingAgentRef.current.includes(waitingAgentHere) || !!agentDispatchRef.current || waitingAgentHeld || agentBusy ||
+        (reviewedAgentMessage.current?.chat === current?.id && reviewedAgentMessage.current?.account === account) ||
+        !agentFocused || !ready || needsIosDisclosure || AppState.currentState !== 'active') return;
+    // Clear the dispatch claim synchronously but retain the visible bubble until send accepts.
+    agentDispatchRef.current = waitingAgentHere.id;
+    const finish = (keep: boolean) => {
+      if (agentDispatchRef.current !== waitingAgentHere.id) return;
+      agentDispatchRef.current = null;
+      setWaitingAgent(waitingAgentRef.current.flatMap(item => item !== waitingAgentHere ? [item] : keep ? [{ ...item, token: '' }] : []));
+    };
+    void send(waitingAgentHere.text).then(() => finish(false), () => finish(true));
+  }, [waitingAgentHere, waitingAgentHeld, agentBusy, agentFocused, ready, needsIosDisclosure, send, account, current?.id, setWaitingAgent]);
+
+  const sendAgentComposer = async (text: string) => {
+    if (Platform.OS !== 'ios') return send(text);
+    const chat = currentRef.current;
+    if (!chat || !ready) throw new Error('Cloud Agent is connecting. Your draft is still here.');
+    if (!agentBusy && !agentDispatchRef.current) {
+      const reviewed = reviewedAgentMessage.current?.chat === chat.id && reviewedAgentMessage.current.account === account;
+      if (!waitingAgentHere || reviewed) {
+        reviewedAgentMessage.current = null;
+        return send(text);
+      }
+      setBannerError('Send or edit the earlier message first. Your draft is still here.');
+      throw new Error('Nothing sent.');
+    }
+    const anchor = [...chat.messages].reverse().find(message => message.role === 'assistant' && message.status === 'running');
+    if (!anchor || waitingAgentRef.current.filter(item => item.account === account).length >= 4 || needsIosDisclosure || executionTarget === 'computer') {
+      setBannerError('Your draft is still here. Send it after the current message.');
+      throw new Error('Nothing sent.');
+    }
+    const next = { id: makeId(), chat: chat.id, token, account, anchor: anchor.id, text, archive: chat.archiveId, selectedArchive: activeArchiveId, model: modelIdForToken(token), target: executionTarget };
+    setWaitingAgent([...waitingAgentRef.current.filter(item => item.account === account), next]);
+  };
+
   const sortedMessages = useMemo(() => current?.messages ?? [], [current?.messages]);
   const agentMessages = useMemo(() => sortedMessages.map((item): RenderedChatMessage => {
     const toolCalls: ToolCallInfo[] = (item.events ?? [])
@@ -1172,27 +1252,63 @@ export default function GatewayAgentChatRuntime() {
     };
   }), [sortedMessages]);
   return (
-    <Animated.View style={[styles.root, { backgroundColor: colors.background, paddingBottom: keyboardPadding }]}>
+    <Animated.View {...rootProps} style={[styles.root, { backgroundColor: colors.background, paddingBottom: keyboardPadding }]}>
       {!!bannerError && <Pressable onPress={retryInitialize} accessibilityRole="button" accessibilityLabel="Retry Cloud Agent connection" style={[styles.errorBanner, { borderBottomColor: border }]}><Text accessibilityLiveRegion="polite" style={{ color: colors.errorColor }}>{bannerError} · Tap to retry</Text></Pressable>}
-      {needsIosDisclosure && <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/simple-chat', params: { openIosAiConsent: '1' } })}
+      {Platform.OS === 'ios' && <IosAiConsentModal
+        visible={agentConsentVisible && !!token}
+        isDark={isDark}
+        receipt={agentConsent.state?.receipt ?? null}
+        busy={agentConsent.state?.busy ?? true}
+        error={agentConsent.state?.error ?? null}
+        cloudCheckIn={agentConsent.cloudCheckIn}
+        onCloudCheckIn={(enabled) => { void agentConsent.toggleCloudCheckIn(enabled); }}
+        onAccept={() => { void agentConsent.decide('accept'); }}
+        onWithdraw={() => { void agentConsent.decide('withdraw'); }}
+        onRetry={agentConsent.state?.recovery === 'retry' ? () => { void agentConsent.load(); } : undefined}
+        onReauthenticate={agentConsent.state?.recovery === 'sign_in' ? () => {
+          closeAgentConsent();
+          router.push({pathname: '/simple-chat', params: {openIosAiConsent: '1'}});
+        } : undefined}
+        onClose={closeAgentConsent}
+      />}
+      {needsIosDisclosure && <Pressable accessibilityRole="button" onPress={() => setAgentConsentVisible(true)}
         style={[styles.errorBanner, { borderBottomColor: border }]}><Text style={{ color: colors.accent }}>Review AI data sharing</Text></Pressable>}
       {loading ? <View style={styles.center}><ActivityIndicator color={colors.accent} /><Text style={[styles.status, { color: muted }]}>Connecting…</Text></View> : !token ? <View style={styles.center}><Archive size={34} color={colors.accent} /><Text style={[styles.emptyTitle, { color: foreground }]}>Sign in to start your private archives</Text><Text style={[styles.status, { color: muted }]}>Sign in from Expert AI chat, then come back here. Your computer does not need to be online.</Text><Pressable style={[styles.primaryButton, { backgroundColor: colors.accent }]} onPress={() => router.replace('/simple-chat')}><Text style={{ color: colors.onTint, fontFamily: Fonts.sansSemiBold }}>Open Expert AI chat</Text></Pressable></View> : (
         <>
-          <CompanionSlot
+          <IosAgentOwl
             surface="agent-cloud"
-            blocked={historyVisible || speechSettingsVisible || archivesVisible || createArchiveVisible || !!renameTarget || !!needsIosDisclosure}
+            blocked={historyVisible || speechSettingsVisible || archivesVisible || createArchiveVisible || !!renameTarget || agentConsentVisible}
             busy={!!currentJob || currentForegroundRun}
             foregroundColor={muted}
           >
           {current?.messages.length
-            ? <MessageList sessionId={null} messagesOverride={agentMessages} isStreamingOverride={!!currentJob || currentForegroundRun} onRetryMessage={retryMessage} onMessageAction={(action, message) => { void handleMessageAction(action, message); }} />
-            : <AgentChatHome runtime="cloud" connectionLabel={homeConnectionLabel} />}
-          </CompanionSlot>
+            ? <MessageList dismissKeyboardOnBackgroundTap sessionId={null} messagesOverride={agentMessages} isStreamingOverride={!!currentJob || currentForegroundRun} onRetryMessage={retryMessage} onMessageAction={(action, message) => { void handleMessageAction(action, message); }} />
+            : <AgentKeyboardBackground><AgentChatHome runtime="cloud" connectionLabel={homeConnectionLabel} /></AgentKeyboardBackground>}
+          </IosAgentOwl>
+          {waitingAgentForChat.map(waiting => (
+            <View key={waiting.id} style={{ alignItems: 'flex-end', paddingHorizontal: 16, paddingVertical: 4, gap: 3 }}>
+              <View style={{ maxWidth: '82%', borderRadius: 14, padding: 10, backgroundColor: colors.accent }}>
+                <Text selectable numberOfLines={4} style={{ color: colors.onTint }}>{waiting.text}</Text>
+              </View>
+              <Text accessibilityLiveRegion="polite" style={{ color: muted }}>{waiting === waitingAgentHere && waitingAgentHeld ? 'Not sent' : 'Waiting to send'}</Text>
+              <Pressable accessibilityRole="button" disabled={waiting !== waitingAgentHere} onPress={() => {
+                if (!waitingAgentRef.current.includes(waiting) || agentDispatchRef.current === waiting.id) return;
+                const draft = useDraftStore.getState();
+                if (draft.getText(agentDraftKey) || draft.getAttachments(agentDraftKey).length) {
+                  setBannerError('Clear your draft first to edit this message.');
+                  return;
+                }
+                reviewedAgentMessage.current = waiting;
+                setWaitingAgent(waitingAgentRef.current.filter(item => item !== waiting));
+                draft.setText(agentDraftKey, waiting.text);
+              }}><Text style={{ color: colors.accent }}>Edit message</Text></Pressable>
+            </View>
+          ))}
           <PromptInput
             cloudMode
             agentConfigOverride={cloudAgentConfig}
             sessionId={null}
-            draftKey={current?.id ?? 'cloud-agent-new'}
+            draftKey={agentDraftKey}
             onSend={async (text, attachments) => {
               if (attachments.length) {
                 const detail = 'Cloud Agent accepts text prompts; open a paired computer to attach local files. [CLOUD-206]';
@@ -1200,17 +1316,20 @@ export default function GatewayAgentChatRuntime() {
                 if (Platform.OS === 'ios') throw new Error(detail);
                 return;
               }
-              await send(text);
+              await sendAgentComposer(text);
             }}
-            isStreaming={!!currentJob || currentForegroundRun}
-            onAbort={() => { void stop(); }}
+            isStreaming={Platform.OS === 'ios' ? agentBusy : !!currentJob || currentForegroundRun}
+            onAbort={() => {
+              if (Platform.OS === 'ios') setWaitingAgent(waitingAgentRef.current.map(item => item.chat === current?.id && item.account === account ? { ...item, token: '' } : item));
+              void stop();
+            }}
             onCloudCreateArchive={() => setCreateArchiveVisible(true)}
             onCloudOpenArchives={() => setArchivesVisible(true)}
             runtimeTarget={executionTarget}
             onRuntimeTargetChange={setExecutionTarget}
             computerConnected={connection.status === 'connected'}
             disabled={!ready}
-            readyToSend={ready && !!current && !currentJob && !currentForegroundRun}
+            readyToSend={ready && !!current && (Platform.OS === 'ios' || (!currentJob && !currentForegroundRun))}
             sessionReady={ready}
             placeholder={ready ? 'Ask anything...' : 'Connecting…'}
             errorMessage={bannerError}

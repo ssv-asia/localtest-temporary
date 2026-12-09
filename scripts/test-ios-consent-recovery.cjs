@@ -45,7 +45,33 @@ function check(error, actions) {
   });
   assert.deepEqual(buttons(rendered), actions);
 }
+function renderedText(node) {
+  if (typeof node === 'string') return node;
+  if (!node || typeof node !== 'object') return '';
+  if (Array.isArray(node)) return Array.from(node).map(renderedText).join(' ');
+  return renderedText(node.props?.children);
+}
+function checkDisclosure() {
+  const props = {visible:true,busy:false,error:null,onClose(){},onAccept(){},onWithdraw(){}};
+  const render = receipt => modal.IosAiConsentModal({...props,receipt});
+  const notice = {accepted:false,categories:['Chat messages and conversation context'],
+    recipients:[{name:'OpenRouter',purpose:'Routes your messages'}, {name:'Named Model Host',purpose:'Generates replies'}],
+    policyUrl:'https://ssv.asia/privacy-policy/'};
+  const disclosure = render(notice);
+  const text = renderedText(disclosure);
+  assert.match(text,/Expert AI uses OpenRouter/);
+  assert.match(text,/Named Model Host/);
+  assert.match(text,/Chat messages and conversation context/);
+  assert.match(text,/Local notes are available without sharing/);
+  assert.deepEqual(buttons(disclosure), ['Allow AI data sharing','Not now']);
+  assert.doesNotMatch(renderedText(render(null)),/OpenRouter/);
+  assert.doesNotMatch(renderedText(render({...notice,recipients:notice.recipients.slice(1)})),/OpenRouter/);
+  const agentSource = fs.readFileSync('features/agent/components/agent-chat-gateway-runtime.tsx','utf8');
+  assert.match(agentSource,/IosAgentConsentRequired && !error.paired/);
+  assert.match(agentSource,/<IosAiConsentModal/);
+}
 (async () => {
+  checkDisclosure();
   // Production-style missing route or explicit false capability must stop before
   // token rotation, consent write, or any prompt dispatch.
   let status = 404;

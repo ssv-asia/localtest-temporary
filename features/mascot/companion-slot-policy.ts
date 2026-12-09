@@ -14,7 +14,7 @@ export function companionSlotPose(busy: boolean, voiceListening = false): 'idle'
   return voiceListening ? 'loading' : busy ? 'working' : 'idle';
 }
 
-export type CompanionSurface = 'simple-chat' | 'agent-cloud';
+export type CompanionSurface = 'simple-chat' | 'agent-cloud' | 'agent-computer';
 export type CompanionAnchor = { x: number; y: number };
 export const DEFAULT_COMPANION_ANCHOR: CompanionAnchor = { x: .5, y: .1 };
 export const COMPANION_HITBOX = 48;

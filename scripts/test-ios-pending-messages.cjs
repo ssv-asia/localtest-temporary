@@ -1,0 +1,25 @@
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const ts = require('typescript');
+const mod = { exports: {} };
+new Function('module','exports',ts.transpileModule(readFileSync('lib/ios-pending-message.ts', 'utf8'),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)(mod, mod.exports);
+const { canContinueIosMessage: allowed, isIosUnsettledReceipt: blocked } = mod.exports;
+assert.equal(allowed('What does that term mean?'), true);
+assert.equal(allowed('Explain in plain English.'), false);
+for (const value of ['Yes', 'Confirm archive action e8c7', '/task clean up', 'Could you explain and save to notes?', 'Can you explain; go ahead and delete it?']) assert.equal(allowed(value), false, value);
+for (const value of ['Quote ID: Q-8271817F13', 'Nothing has changed yet. Reply **Confirm** to apply this exact change.', 'I couldn’t verify whether this landed', 'The archive write was not verified', '']) assert.equal(blocked(value), true, value);
+assert.equal(blocked('Three folders contain your project notes.'), false);
+const simple = readFileSync('app/simple-chat.tsx','utf8');
+const agent = readFileSync('features/agent/components/agent-chat-gateway-runtime.tsx','utf8');
+const prompt = readFileSync('features/workspace/components/prompt-input/index.tsx','utf8');
+assert.match(simple, /iosWaitingForChat\[0\]/);
+assert.match(agent, /waitingAgentForChat\[0\]/);
+assert.match(simple, /credential === token\)\.length >= 4/);
+assert.match(agent, /account === account\)\.length >= 4/);
+assert.match(simple, /sendText\(iosWaitingVisible\.text, true\)/);
+assert.match(agent, /agentDispatchRef\.current = waitingAgentHere\.id/);
+assert.match(agent, /waitingAgentAnchor\.status !== 'completed'/);
+assert.match(prompt, /hasDraft && !ordinaryCloudSend/);
+assert.match(prompt, /if \(!\(Platform\.OS === 'ios' && cloudMode\)\) useDraftStore\.getState\(\)\.migrateDraft/);
+console.log('PASS iOS pending messages: side effects and unseen approvals held, bounded FIFO wiring and per-chat drafts');

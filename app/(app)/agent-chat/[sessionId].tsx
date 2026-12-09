@@ -11,7 +11,9 @@ import {
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useAgentKeyboardPadding } from '@/hooks/use-agent-keyboard-padding';
+import { AgentKeyboardBackground } from '@/features/agent/components/agent-keyboard-background';
+import { IosAgentOwl } from '@/features/agent/components/ios-agent-owl';
+import { useAgentComposerLayout } from '@/hooks/use-agent-keyboard-padding';
 
 import { MessageList } from '@/features/agent/components/message-list';
 import { ChatShimmer } from '@/features/agent/components/message-list/chat-shimmer';
@@ -46,7 +48,7 @@ export default function ChatSessionScreen() {
   useThemeStore((s) => s.settings);
   const colors = useThemeStore.getState().getColors();
   const isDark = useThemeStore.getState().settings.preset !== 'light';
-  const keyboardPadding = useAgentKeyboardPadding();
+  const { rootProps, keyboardPadding } = useAgentComposerLayout();
   const activeServerId = useAuthStore((s) => s.activeServerId);
 
   const selectSession = useChatStore((s) => s.selectSession);
@@ -241,6 +243,7 @@ export default function ChatSessionScreen() {
     <DiffPanelProvider messages={session.messages as any[]}>
     <MobileDiffSheetProvider>
     <Animated.View
+      {...rootProps}
       style={[styles.container, { backgroundColor: colors.background, paddingBottom: keyboardPadding }]}
     >
       <View style={[styles.editorColumn, { backgroundColor: editorBg }]}>
@@ -250,8 +253,10 @@ export default function ChatSessionScreen() {
             <Pressable onPress={retryOpen} accessibilityRole="button" accessibilityLabel="Retry agent connection"><Text style={[styles.connectionText, { color: colors.accent }]}>Retry</Text></Pressable>
           </View>
         )}
+        <IosAgentOwl surface="agent-computer" busy={session.isStreaming} foregroundColor={colors.textSecondary}
+          blocked={!!session.pendingExtensionUiRequest}>
         {hasMessages && sessionId ? (
-          <MessageList key={sessionId} sessionId={sessionId} messagesOverride={session.messages.length > 0 ? undefined : displayedMessages as any} onMessageAction={(action, message) => { void handleMessageAction(action, message); }} />
+          <MessageList dismissKeyboardOnBackgroundTap key={sessionId} sessionId={sessionId} messagesOverride={session.messages.length > 0 ? undefined : displayedMessages as any} onMessageAction={(action, message) => { void handleMessageAction(action, message); }} />
         ) : slowLoad ? (
           <View style={styles.emptyCenter}>
             <Text style={[styles.slowTitle, { color: isDark ? '#fefdfd' : colors.text }]}>
@@ -283,12 +288,13 @@ export default function ChatSessionScreen() {
             <ChatShimmer />
           )
         ) : (
-          <View style={styles.emptyCenter}>
+          <AgentKeyboardBackground><View style={styles.emptyCenter}>
             <Text style={[styles.slowBody, { color: isDark ? '#8a8a8a' : colors.textTertiary }]}>
               Type a message below to start.
             </Text>
-          </View>
+          </View></AgentKeyboardBackground>
         )}
+        </IosAgentOwl>
         <ExtensionUiDialog sessionId={sessionId} request={session.pendingExtensionUiRequest as LegacyPendingUiRequest | null} />
         <PromptInput
           sessionId={sessionId}

@@ -242,10 +242,10 @@ export function PromptInput({
   useEffect(() => {
     const prev = prevDraftKeyRef.current;
     if (prev !== draftKey) {
-      useDraftStore.getState().migrateDraft(prev, draftKey);
+      if (!(Platform.OS === 'ios' && cloudMode)) useDraftStore.getState().migrateDraft(prev, draftKey);
       prevDraftKeyRef.current = draftKey;
     }
-  }, [draftKey]);
+  }, [cloudMode, draftKey]);
   const text = useDraftStore((s) => s.getText(draftKey));
   const attachments = useDraftStore((s) => s.getAttachments(draftKey));
   const setText = useCallback((v: string) => useDraftStore.getState().setText(draftKey, v), [draftKey]);
@@ -282,7 +282,8 @@ export function PromptInput({
   const trimmedText = text.trim();
   const hasDraft = trimmedText.length > 0 || attachments.length > 0;
   const showAbortButton = !!isStreaming && !hasDraft;
-  const showQueueActions = !!isStreaming && hasDraft;
+  const ordinaryCloudSend = Platform.OS === 'ios' && !!cloudMode;
+  const showQueueActions = !!isStreaming && hasDraft && !ordinaryCloudSend;
 
   const textBeforeSpeechRef = useRef("");
   const handleSpeechInterim = useCallback((interim: string) => {
@@ -377,16 +378,17 @@ export function PromptInput({
     try {
       await onSend?.(savedText, savedAttachments, { queueBehavior });
     } catch {
-      setText(savedText);
-      setAttachments(savedAttachments);
+      const store = useDraftStore.getState();
+      if (!store.getText(draftKey)) setText(savedText);
+      if (!store.getAttachments(draftKey).length) setAttachments(savedAttachments);
     }
   }, [attachments, clearDraft, draftKey, hasDraft, onClearError, onSend, setText, setAttachments, trimmedText]);
 
   const handleSubmit = useCallback(() => {
     if (sendDisabled) return;
     if (showAbortButton) { onAbort?.(); return; }
-    sendDraft(isStreaming ? "steer" : undefined);
-  }, [isStreaming, onAbort, sendDraft, sendDisabled, showAbortButton]);
+    void sendDraft(isStreaming && !ordinaryCloudSend ? "steer" : undefined);
+  }, [isStreaming, ordinaryCloudSend, onAbort, sendDraft, sendDisabled, showAbortButton]);
 
   // --- Slash commands ---
   const handleTextChange = useCallback((value: string) => {

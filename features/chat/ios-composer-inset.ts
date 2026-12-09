@@ -22,7 +22,7 @@ export function iosComposerInset(view: Rect | null, keyboard: KeyboardMetrics | 
   return { bottom: Math.max(safe, overlap), docked: overlap > safe };
 }
 
-export function useIosComposerInset(safeBottom: number) {
+export function useIosComposerInset(safeBottom: number, enabled = true) {
   const rootRef = useRef<View>(null);
   const viewport = useRef<Rect | null>(null);
   const frame = useRef<KeyboardMetrics | null>(null);
@@ -36,7 +36,7 @@ export function useIosComposerInset(safeBottom: number) {
     setLayout((previous) => previous.bottom === next.bottom && previous.docked === next.docked ? previous : next);
   }, [safeBottom]);
   const measure = useCallback(() => {
-    if (Platform.OS !== 'ios') return;
+    if (Platform.OS !== 'ios' || !enabled) return;
     const epoch = ++measurement.current;
     rootRef.current?.measureInWindow((x, y, width, height) => {
       if (measurement.current !== epoch) return;
@@ -44,14 +44,15 @@ export function useIosComposerInset(safeBottom: number) {
       // Read the latest frame, not the frame that initiated the async measurement.
       apply();
     });
-  }, [apply]);
+  }, [apply, enabled]);
   useEffect(() => {
-    if (Platform.OS !== 'ios') return;
+    if (Platform.OS !== 'ios' || !enabled) return;
     measure();
     apply();
-  }, [width, height, measure, apply]);
+  }, [width, height, measure, apply, enabled]);
   useEffect(() => {
     if (Platform.OS !== 'ios') return;
+    if (!enabled) { frame.current = null; viewport.current = null; apply(); return; }
     active.current = !AppState.currentState || AppState.currentState === 'active';
     const change = (event: KeyboardEvent) => {
       if (!active.current || event.isEventFromThisApp === false) return;
@@ -85,6 +86,6 @@ export function useIosComposerInset(safeBottom: number) {
       ++measurement.current;
       subscriptions.forEach((subscription) => subscription.remove());
     };
-  }, [apply, measure]);
+  }, [apply, measure, enabled]);
   return { rootRef, measure, ...layout };
 }

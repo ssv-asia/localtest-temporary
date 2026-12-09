@@ -22,7 +22,10 @@ export function IosAiConsentModal({ visible, isDark, receipt, busy, error, cloud
           <ScrollView contentContainerStyle={styles.content}>
             <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>AI data sharing</Text>
             <Text style={{ color: colors.text }}>
-              {receipt ? 'Expert AI asks before sharing data with the services below. ' : ''}Your draft won’t be sent from this screen. You can continue using local notes without sharing.
+              {receipt?.recipients.some(({ name }) => name === 'OpenRouter')
+                ? 'Expert AI uses OpenRouter to route AI requests to the providers listed below. '
+                : receipt ? 'Expert AI uses the services listed below to process AI requests. ' : ''}
+              Your draft stays here until you send it. Local notes are available without sharing.
             </Text>
             {busy ? <ActivityIndicator accessibilityLabel="Checking AI data settings" /> : null}
             {error ? <Text accessibilityRole="alert" style={{ color: colors.text }}>{error}</Text> : null}

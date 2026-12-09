@@ -9,7 +9,9 @@ import {
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useAgentKeyboardPadding } from '@/hooks/use-agent-keyboard-padding';
+import { AgentKeyboardBackground } from '@/features/agent/components/agent-keyboard-background';
+import { IosAgentOwl } from '@/features/agent/components/ios-agent-owl';
+import { useAgentComposerLayout } from '@/hooks/use-agent-keyboard-padding';
 
 import { Fonts } from '@/constants/theme';
 import { PromptInput } from '@/features/workspace/components/prompt-input';
@@ -39,7 +41,7 @@ function ComputerAgentChatScreen() {
   useThemeStore((s) => s.settings);
   const themeState = useThemeStore.getState();
   const colors = agentThemeColors(themeState.getColors(), themeState.settings.preset);
-  const keyboardPadding = useAgentKeyboardPadding();
+  const { rootProps, keyboardPadding } = useAgentComposerLayout();
   const router = useRouter();
   const { draft } = useLocalSearchParams<{ draft?: string }>();
   const client = usePiClient();
@@ -184,8 +186,10 @@ function ComputerAgentChatScreen() {
   // real height ourselves. See simple-chat.tsx for the full explanation.
 
   return (
-    <Animated.View style={[styles.container, { backgroundColor: colors.background, paddingBottom: keyboardPadding }]}>
+    <Animated.View {...rootProps} style={[styles.container, { backgroundColor: colors.background, paddingBottom: keyboardPadding }]}>
       <View style={[styles.editorColumn, { backgroundColor: editorBg }]}>
+        <IosAgentOwl surface="agent-computer" busy={sending} foregroundColor={colors.textSecondary}>
+        <AgentKeyboardBackground>
         {sending ? (
           <View style={styles.sendingContainer}>
             <View style={[styles.pendingBubble, { backgroundColor: colors.surfaceRaised, borderColor: colors.border }]}>
@@ -209,6 +213,8 @@ function ComputerAgentChatScreen() {
             <Text accessibilityLiveRegion="polite" style={[styles.connectionStatus, { color: runtimeReady ? colors.successColor : colors.textSecondary }]}>{connectionLabel}</Text>
           </View>
         )}
+        </AgentKeyboardBackground>
+        </IosAgentOwl>
         <PromptInput
           sessionId={preSessionId}
           onSend={handleSend}

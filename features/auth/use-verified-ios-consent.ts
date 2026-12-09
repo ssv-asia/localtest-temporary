@@ -11,17 +11,21 @@ const gateway = createStagedIosReviewClient(GATEWAY_BASE_URL, (url, options) => 
 // Check actual Agent dispatches, including retry/continue, without sending
 // prompts or attachments to the consent endpoints. Paired destinations must
 // be explicitly attested as well; general Cloud permission is not enough.
+export class IosAgentConsentRequired extends Error {
+  constructor(public readonly paired: boolean) {
+    super(paired ? 'Paired AI data sharing could not be verified. Nothing was sent.'
+      : 'Review AI data sharing before sending. Nothing was sent.');
+  }
+}
 export async function requireVerifiedIosAgentConsent(paired = false, cloudCheckIn = false) {
   if (Platform.OS !== 'ios') return;
   const op = new AbortController();
   const timer = setTimeout(() => op.abort(), 9000);
-  const message = paired ? 'Paired AI data sharing could not be verified. Nothing was sent.'
-    : 'Review AI data sharing in Simple Chat before sending. Nothing was sent.';
   try {
     const token = getActiveToken(await getSession());
     if (!isIosAiScopedToken(token) || !(await gateway.readConsent(token, op.signal, paired, cloudCheckIn)).accepted ||
-      getActiveToken(await getSession()) !== token) throw new Error(message);
-  } catch { throw new Error(message); }
+      getActiveToken(await getSession()) !== token) throw new IosAgentConsentRequired(paired);
+  } catch { throw new IosAgentConsentRequired(paired); }
   finally { clearTimeout(timer); }
 }
 type ViewState = { token: string; receipt: ProposedConsentReceipt | null; busy: boolean; error: string | null; recovery?: 'retry' | 'sign_in' | 'close' };

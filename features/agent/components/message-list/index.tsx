@@ -6,6 +6,7 @@ import {
   StyleSheet,
   Text,
   View,
+  Platform,
   type ListRenderItemInfo,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -24,6 +25,7 @@ import { AssistantMessage } from "./assistant-message";
 import { SystemMessage } from "./system-message";
 
 interface MessageListProps {
+  dismissKeyboardOnBackgroundTap?: boolean;
   sessionId: string | null;
   /** Optional Gateway messages rendered with the same Agent Chat surface. */
   messagesOverride?: ChatMessage[];
@@ -96,6 +98,7 @@ export const MessageList = memo(function MessageList({
   isStreamingOverride,
   onRetryMessage,
   onMessageAction,
+  dismissKeyboardOnBackgroundTap = false,
 }: MessageListProps) {
   const colorScheme = useColorScheme() ?? "light";
   const pathname = usePathname();
@@ -227,7 +230,7 @@ export const MessageList = memo(function MessageList({
         updateCellsBatchingPeriod={50}
         windowSize={WINDOW_SIZE}
         removeClippedSubviews={false}
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps={Platform.OS === 'ios' && dismissKeyboardOnBackgroundTap ? 'never' : 'handled'}
         keyboardDismissMode="interactive"
         showsVerticalScrollIndicator={false}
         maintainVisibleContentPosition={{
