@@ -106,3 +106,40 @@ for separating administrators from sensitive action permissions; [Apple APNs
 provider requirements](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns)
 and [Firebase message delivery reporting](https://firebase.google.com/docs/cloud-messaging/understand-delivery)
 for separating acceptance from a signed-device delivery check.
+
+## Submission-only decision
+
+The owner withdrew the interim signing build: build 15 run 48291428781 was
+cancelled and was never uploaded. Create only the intended submission build,
+then test that exact build on iPhone and iPad before submitting. A signed
+artifact alone is not approval. Use a fresh higher build number for the next
+attempt. Do not submit until all live, review, and device evidence below is proven.
+
+| Apple issue | Corrected in source or metadata | Remaining evidence |
+| --- | --- | --- |
+| 3.1.2(c), subscriptions | StoreKit localized price and period, explicit renewal/cancellation wording, Restore, Apple standard EULA and Privacy Policy links; English listing EULA and dedicated Privacy Policy URL verified | Approved/available products in reviewer storefront, sandbox purchase and Restore, tap each link, check every active listing locale |
+| 5.1.1(i) and 5.1.2(i), third-party AI | First-use consent, versioned recipients, decline and withdrawal paths, fail-closed staging tests | Production reviewed provider settings, real acceptance and revocation, and a normal test account that can send in each supported mode |
+| 5.1.1(ii), protected-resource explanation | iOS system photo picker and specific photo, camera and speech purpose strings | Test picked photos and denial paths in the signed binary; ensure current privacy answers and manifest match actual transmitted data |
+| 5.1.1(v), account deletion | Visible under Sign Out, typed confirmation, recent-auth proof, scoped receipt, isolated re-signup and newsletter provenance tests | Implement and wire real cleanup, Sign in with Apple token revocation, same-email fresh signup and consent separation; record the full flow on a physical device |
+| 2.3.6, Age Assurance metadata | Owner reported Age Assurance set to None and adult rating override | Re-open and confirm the saved questionnaire and listing metadata before submission |
+
+Additional review gates:
+
+- [2.1 / minimum review evidence](https://developer.apple.com/help/app-review/before-submitting-for-review/complete-review):
+  provide a working disposable reviewer account (not founder, no customer
+  data), keep the exact production Gateway reachable, supply pairing resources
+  if needed, and replace build-13 directions with current navigation, test
+  instructions and recordings. Confirm reviewer can use and delete an account.
+- [3.1.1 / payment flows](https://developer.apple.com/app-store/review/guidelines/#payments):
+  verify a non-founder iOS user buys in StoreKit, never enters the Android/web
+  checkout, and restores on a fresh install. The Account dashboard checkout
+  link found in source is Android-only. Do not grant/test a real customer's plan.
+- [4.5.4 / push](https://developer.apple.com/app-store/review/guidelines/#apple-sites-and-services):
+  normal signed-in use without notification permission, no sensitive preview
+  text, and an opt-out separate from promotional alerts. Local notification
+  diagnostics are not evidence of APNs or remote delivery.
+- [4.8 / Login Services](https://developer.apple.com/app-store/review/guidelines/#login-services):
+  verify real Sign in with Apple and Hide My Email alongside Google/email,
+  without a second OTP demand or a duplicate account.
+- Report completion only after testing the reviewed binary and its live
+  dependencies. Apple, not this checklist, decides approval.
