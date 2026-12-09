@@ -103,7 +103,7 @@ function requestsOpenDailyNote(text: string) {
 }
 
 function prefersArchiveJob(text: string) {
-  return /\b(archive|vault|obsidian|knowledge base|knowledge library|daily note|inbox file|private repo|github repo|create (?:a )?note|save (?:this|that|it)|add (?:this|that|it) to (?:my )?(?:notes|archive|vault)|organize my notes|update my notes)\b/i.test(text);
+  return /\b(archives?|vaults?|obsidian|knowledge base|knowledge library|daily notes?|inbox file|private repos?|github|create (?:a )?note|save (?:this|that|it)|add (?:this|that|it) to (?:my )?(?:notes|archive|vault)|organize my notes|update my notes)\b/i.test(text);
 }
 
 // Automatic mode stays on the fast Gateway path for greetings, planning, and
@@ -307,9 +307,9 @@ export default function GatewayAgentChatRuntime() {
     }
     await requireVerifiedIosAgentConsent(false, iosArchiveCheckIn);
     if (inlineAec) {
-      validateInlineAecQuery(inlineAec.query);
+      if (!validateInlineAecQuery(inlineAec.query)) throw new Error('Enter a single-line question of 3 to 500 characters after /aec.');
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 30_000);
+      const timeout = setTimeout(() => controller.abort(), 25_000);
       streamAbortRef.current.set(conversation.id, controller);
       setForegroundRun(conversation.id, true);
       try {
@@ -326,6 +326,11 @@ export default function GatewayAgentChatRuntime() {
         // back on auth, rate-limiting, malformed evidence or network errors.
         cloudMessages = cloudMessages.map((item, index) => index === cloudMessages.length - 1
           ? { ...item, text: inlineAec.query } : item);
+      } catch (error) {
+        if (!controller.signal.aborted) throw error;
+        // Keep AEC failures in this message, and never retry them on a model.
+        await updateMessage(conversation.id, assistantId, { status: 'cancelled', phase: 'cancelled', error: 'AEC search ended before an answer was verified.' });
+        return null;
       } finally {
         clearTimeout(timeout);
         streamAbortRef.current.delete(conversation.id);
@@ -840,7 +845,17 @@ export default function GatewayAgentChatRuntime() {
           const missingJob = error instanceof ChatJobRequestError
             ? error.status === 404 || error.type === 'job_not_found'
             : /job[_ ]not[_ ]found|not found/i.test(error instanceof Error ? error.message : String(error));
-          if (missingJob) {
+          const unsupportedIosJob = Platform.OS === 'ios' && error instanceof ChatJobRequestError
+            && error.status === 403 && /ios_(?:scheduled_ai|consent_scope)_unavailable/.test(error.type ?? error.message);
+          if (unsupportedIosJob) {
+            // Keep the old message and job reference for an honest summary,
+            // but do not repeatedly poll a route that the Gateway has disabled.
+            await updateMessage(conversationId, entry.assistantId, {
+              status: 'failed', phase: 'failed',
+              error: 'This chat was restored, but the Gateway could not verify whether the earlier task finished. Its original request is still in this chat.',
+            });
+            setConversationJob(conversationId, null);
+          } else if (missingJob) {
             // A 404 is terminal for this job. Release the composer and expose a
             // Retry action; never leave a ghost spinner or Stop button polling.
             await updateMessage(conversationId, entry.assistantId, {

@@ -30,5 +30,8 @@ assert.match(cloud,/explicitList \? availableTools\.filter\(tool => tool\.functi
 assert.match(cloud,/if \(message\.localOnly\) return \[\]/);
 assert.match(cloud,/if \(deviceCatalogFallback\) \{[\s\S]+listManagedArchives\(activeToken\)[\s\S]+localOnly: true[\s\S]+return null;[\s\S]+await requireVerifiedIosAgentConsent\(false, iosArchiveCheckIn\);/);
 assert.match(cloud,/router\.navigate\(\{ pathname: '\/simple-chat', params: \{ openDailyNoteCheckIn: '1' \} \}\)/);
+assert.match(cloud,/listCloudAgentConversations\(session\.email\)[\s\S]*?const recoveredJobs[\s\S]*?pending\.jobId[\s\S]*?setActiveJobsState\(recoveredJobs\)[\s\S]*?currentRef\.current = latest/);
+assert.match(cloud,/if \(unsupportedIosJob\) \{[\s\S]*?could not verify whether the earlier task finished[\s\S]*?setConversationJob\(conversationId, null\)/);
+assert.match(cloud,/jobId: job\.firstPartyOnly === true && terminal \? undefined : job\.jobId,\s*localOnly: job\.firstPartyOnly === true && terminal/);
 assert.doesNotMatch(cloud,/console\.(log|debug|info)\(/);
 console.log('PASS iOS Cloud: verified entry check-ins, verified scope, guarded retry/sending, exact model forwarding, truthful account-local notification targets and no debug logging.');
