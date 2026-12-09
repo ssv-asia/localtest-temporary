@@ -2,7 +2,7 @@ import {pathToFileURL} from 'node:url';
 
 const url = 'https://api.ssv.asia/account/capabilities';
 
-export async function checkProductionIosCapabilities({token, fetcher = fetch}) {
+export async function checkProductionIosCapabilities({token, fetcher = fetch, requireFullAgent = false}) {
   if (typeof token !== 'string' || !token || token.length > 8192 || /\s/.test(token))
     throw new Error('A dedicated iOS release-test session is required.');
   const response = await fetcher(url, {
@@ -22,12 +22,23 @@ export async function checkProductionIosCapabilities({token, fetcher = fetch}) {
     throw new Error('AI consent is not enabled for the release-test account.');
   if (cap.supportsVerifiedDeletion !== true || cap.supportsDeletionSessionGrant !== true)
     throw new Error('Verified account deletion is not enabled for the release-test account.');
+  if (!requireFullAgent) return;
+  if (cap.supportsIosCloudDurableJobs !== true || cap.supportsPairedIosAiConsent !== true)
+    throw new Error('Signed-in Cloud jobs and paired Agent consent are not both enabled.');
+  const vault = await fetcher('https://api.ssv.asia/v1/vault/access', {
+    headers: {Authorization: 'Bearer ' + token}, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(15000),
+  });
+  if (vault.status !== 200 || !/\bno-store\b/i.test(vault.headers.get('cache-control') ?? ''))
+    throw new Error('Private vault status is not available for the release-test account.');
+  const access = await vault.json();
+  if (access?.ok !== true || access.aec !== true || access.aiSynthesis !== false)
+    throw new Error('Scoped first-party AEC search is not ready.');
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try {
-    await checkProductionIosCapabilities({token: process.env.IOS_RELEASE_TEST_SESSION});
-    console.log('The production Gateway reports consent and deletion available for the release-test account.');
+    await checkProductionIosCapabilities({token: process.env.IOS_RELEASE_TEST_SESSION, requireFullAgent: process.argv.includes('--require-full-agent')});
+    console.log('The production Gateway passed the requested capability checks for the release-test account.');
   } catch (error) {
     console.error('iOS release check failed:', error.message);
     process.exitCode = 1;

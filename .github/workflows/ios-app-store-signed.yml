@@ -26,6 +26,11 @@ jobs:
           node-version: 22
           cache: yarn
 
+      - name: Verify live release dependencies before signing
+        env:
+          IOS_RELEASE_TEST_SESSION: ${{ secrets.IOS_RELEASE_TEST_SESSION }}
+        run: node scripts/verify-ios-release-capabilities.mjs --require-full-agent
+
       - name: Check required App Store Connect credentials
         run: |
           set -euo pipefail
