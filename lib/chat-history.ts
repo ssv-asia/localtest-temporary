@@ -28,6 +28,8 @@ export interface StoredMessage {
 export interface Conversation {
   id: string;
   title: string;
+  /** Explicit history label carried forward for a branched chat. */
+  branchTitle?: string;
   messages: StoredMessage[];
   modelId: string;
   updatedAt: number;
@@ -213,6 +215,7 @@ export async function saveConversation(
   id: string,
   messages: StoredMessage[],
   modelId: string,
+  newBranch?: { title: string; projectId?: string },
 ): Promise<void> {
   if (messages.length === 0) return;
   await mutateAll((all) => {
@@ -227,9 +230,11 @@ export async function saveConversation(
       && messages.every((message) => incomingIds.has(message.id))
       && previous.messages.some((message) => !incomingIds.has(message.id));
     const safeMessages = isStrictStaleSubset ? previous.messages : messages;
+    const branchTitle = previous?.branchTitle ?? (previous ? undefined : newBranch?.title);
     const conversation: Conversation = {
       id,
-      title: makeTitle(safeMessages),
+      title: branchTitle ?? makeTitle(safeMessages),
+      ...(branchTitle ? { branchTitle } : {}),
       messages: safeMessages,
       modelId,
       updatedAt: Date.now(),
@@ -238,7 +243,7 @@ export async function saveConversation(
       // its project assignment) would silently reset the next time a message
       // was sent in it.
       pinned: existingIndex >= 0 ? all[existingIndex].pinned : undefined,
-      projectId: existingIndex >= 0 ? all[existingIndex].projectId : undefined,
+      projectId: previous ? previous.projectId : newBranch?.projectId,
     };
     if (existingIndex >= 0) all[existingIndex] = conversation;
     else all.push(conversation);

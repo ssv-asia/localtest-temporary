@@ -2604,9 +2604,15 @@ export default function SimpleChatScreen() {
       pinned: undefined,
       projectId: conversation.projectId,
     };
-    await saveConversation(branch.id, branch.messages, branch.modelId);
-    await refreshHistory();
-    handleOpenConversation(branch);
+    try {
+      await saveConversation(branch.id, branch.messages, branch.modelId, { title: branch.title, projectId: branch.projectId });
+      const saved = (await listConversations()).find((item) => item.id === branch.id);
+      if (!saved || saved.title !== branch.title || saved.projectId !== branch.projectId) throw new Error('Branch was not saved');
+      await refreshHistory();
+      handleOpenConversation(saved);
+    } catch {
+      Alert.alert('Branch not verified', 'Your original chat was not changed. Check Chat History before trying again.');
+    }
   }, [handleOpenConversation, refreshHistory]);
 
   const handleDeleteConversation = useCallback(async (id: string) => {
