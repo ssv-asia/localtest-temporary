@@ -17,6 +17,21 @@ const pretty = (access, permission = 'accepted') => describeIosAecSettings({kind
 assert.deepEqual(decodeVaultAccessStatus(ready), {aec:'ready',ssv:'not_entitled',inlineAec:true});
 const old = {...ready, aiSynthesisReady:undefined};
 assert.equal(decodeVaultAccessStatus(old).inlineAec, false);
+const quota = {freeRemaining:7,freeDaily:10,prepaidEnabled:false};
+const withQuota = decodeVaultAccessStatus({...ready,...quota});
+assert.deepEqual(withQuota.quota,{remaining:7,daily:10});
+assert.deepEqual(pretty(withQuota).quota,{remaining:7,daily:10});
+assert.equal(pretty(withQuota,'review').quota,undefined);
+assert.equal(pretty(withQuota,'unavailable').quota,undefined);
+assert.deepEqual(pretty(decodeVaultAccessStatus({...old,...quota,ssv:true,availability:{aec:'ready',ssv:'ready'}}),'review').quota,{remaining:7,daily:10});
+assert.equal(decodeVaultAccessStatus({...old,...quota}).quota,undefined);
+assert.equal(pretty(decodeVaultAccessStatus({...ready,...quota,freeRemaining:0})).headline,'Daily vault searches used');
+assert.match(pretty({aec:'ready',ssv:'unavailable',inlineAec:true}).privateHint,/could not check the private/);
+for (const invalid of [{freeRemaining:'7'}, {freeRemaining:11}, {freeRemaining:-1}, {freeRemaining:0.5},
+  {freeDaily:0}, {freeDaily:Infinity}, {freeDaily:10.5}, {prepaidEnabled:true}, {prepaidEnabled:null}]) {
+  assert.equal(decodeVaultAccessStatus({...ready,...quota,...invalid}).quota, undefined);
+}
+
 assert.match(pretty(decodeVaultAccessStatus(old)).headline, /not enabled/);
 assert.throws(() => decodeVaultAccessStatus({...ready, aec:false}), /Unverified/);
 assert.throws(() => decodeVaultAccessStatus({...ready, aiSynthesis:true}), /Unverified/);
@@ -92,6 +107,8 @@ async function check({
   assert.match(ios,/currentToken: async \(\) => getActiveToken\(await getSession\(\)\)/);
   assert.match(ios,/disposed = true; clearTimeout\(timeout\); controller\.abort\(\)/);
   assert.match(ios,/result\?\.token === token/);
+  assert.match(ios,/Included vault searches left today/);
+  assert.doesNotMatch(ios,/<Switch|Prepaid queries/);
   assert.doesNotMatch(ios,/AECKnowledgeService\.|setInterval\(|\/mcp\/me|POST/);
   assert.match(fs.readFileSync('components/simple-chat-settings.tsx','utf8'),/<AECKnowledgeSection session=\{session\} visible=\{visible\}/);
   console.log('PASS iOS AEC Settings: scoped and read-only, current account, no-store and stale session checks, separates entitlement, AEC index, inline readiness, consent, and private vault');

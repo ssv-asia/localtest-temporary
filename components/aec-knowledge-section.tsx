@@ -72,12 +72,16 @@ const IosAECKnowledgeSection: React.FC<AECKnowledgeSectionProps> = ({ session, v
 
   const status = !token ? { kind: 'signed-out' as const } : !scoped ? { kind: 'review-session' as const }
     : result?.token === token ? result.status : { kind: 'checking' as const };
-  const { headline, description, privateHint } = describeIosAecSettings(status);
+  const { headline, description, privateHint, quota } = describeIosAecSettings(status);
   return <View style={styles.section}>
     <Text style={[styles.sectionTitle, { color: colors.text }]}>Architecture &amp; Construction Knowledge</Text>
     <Text accessibilityLiveRegion="polite" style={[styles.settingLabel, { color: colors.text }]}>{headline}</Text>
     <Text style={[styles.hint, { color: colors.textSecondary }]}>{description}</Text>
     {privateHint ? <Text style={[styles.hint, { color: colors.textSecondary }]}>{privateHint}</Text> : null}
+    {quota ? <View testID="ios-vault-search-quota" style={[styles.balanceCard, { backgroundColor: colors.surfaceRaised, borderColor: colors.border }]}>
+      <Text style={[styles.balanceNumber, { color: colors.text }]}>{quota.remaining} of {quota.daily}</Text>
+      <Text style={[styles.balanceLabel, { color: colors.textSecondary }]}>Included vault searches left today</Text>
+    </View> : null}
     {token && scoped ? <Pressable testID="ios-aec-refresh" accessibilityRole="button"
       accessibilityState={{ disabled: status.kind === 'checking', busy: status.kind === 'checking' }}
       onPress={reload} disabled={status.kind === 'checking'} style={{ minHeight: 44, justifyContent: 'center' }}>
