@@ -1363,7 +1363,7 @@ export default function GatewayAgentChatRuntime() {
       {!!bannerError && <Pressable onPress={retryInitialize} accessibilityRole="button" accessibilityLabel="Retry Cloud Agent connection" style={[styles.errorBanner, { borderBottomColor: border }]}><Text accessibilityLiveRegion="polite" style={{ color: colors.errorColor }}>{bannerError} · Tap to retry</Text></Pressable>}
       {Platform.OS === 'ios' && <IosAiConsentModal
         visible={agentConsentVisible && !!token}
-        isDark={isDark}
+        isDark={isDark} primaryColors={colors}
         receipt={agentConsent.state?.receipt ?? null}
         busy={agentConsent.state?.busy ?? true}
         error={agentConsent.state?.error ?? null}

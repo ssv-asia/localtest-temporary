@@ -61,7 +61,7 @@ function findBy(node, predicate) {
   return predicate(node.props) ? node : findBy(node.props?.children, predicate);
 }
 function checkDisclosure() {
-  const props = {visible:true,busy:false,error:null,onClose(){},onAccept(){},onWithdraw(){}};
+  const props = {visible:true,busy:false,error:null,primaryColors:{accent:"#2563EB",onTint:"#FFFFFF"},onClose(){},onAccept(){},onWithdraw(){}};
   const render = receipt => modal.IosAiConsentModal({...props,receipt});
   const notice = {policyVersion:'ios-ai-test',accepted:false,categories:['Chat messages and conversation context', 'Photos you attach'],
     recipients:[{name:'OpenRouter',purpose:'Routes your messages'}, {name:'Groq',purpose:'Generates replies'},
@@ -74,6 +74,13 @@ function checkDisclosure() {
   assert.match(text,/local notes either way[\s\S]+without sending your draft/);
   assert.doesNotMatch(text,/Groq|Google/);
   assert.deepEqual(buttons(disclosure), ['Who processes my data?', 'Allow AI data sharing and start using AI', 'Not now, continue with notes only']);
+  const primary = findBy(disclosure, props => props.testID === 'ios-consent-primary-action');
+  assert.equal(primary.props.style.at(-1).backgroundColor, '#2563EB');
+  assert.equal(primary.props.children[0].props.style[0].color, '#FFFFFF');
+  const secondary = findBy(disclosure, props => props.accessibilityRole === 'button' &&
+    props.children?.[0]?.props?.children === 'Not now, continue with notes only');
+  assert.equal(secondary.props.style.at(-1).backgroundColor, 'transparent');
+  assert.equal(secondary.props.accessibilityState.disabled, false);
   const busy = modal.IosAiConsentModal({...props,receipt:notice,busy:true});
   assert.equal(buttons(busy)[1],buttons(disclosure)[1]);
   assert.ok(findBy(busy, props => props?.testID === 'ios-consent-action-spinner'));

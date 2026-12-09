@@ -4,21 +4,23 @@ import { Colors, Fonts } from '@/constants/theme';
 import type { ProposedConsentReceipt } from './ios-review-contract-proposal';
 import { openExternalUrl } from '@/lib/open-external-url';
 
-type Props = { visible: boolean; isDark: boolean; receipt: ProposedConsentReceipt | null; busy: boolean;
+type Props = { visible: boolean; isDark: boolean; primaryColors?: { accent: string; onTint: string }; receipt: ProposedConsentReceipt | null; busy: boolean;
   error: string | null; offline?: boolean; pending?: boolean; information?: string; cloudCheckIn: boolean; onCloudCheckIn: (enabled: boolean) => void; onAccept: () => void; onWithdraw: () => void; onRetry?: () => void; onClose: () => void; onReauthenticate?: () => void; onDismiss?: () => void };
 
-export function IosAiConsentModal({ visible, isDark, receipt, busy, error, offline, pending, information, cloudCheckIn, onCloudCheckIn,
+export function IosAiConsentModal({ visible, isDark, primaryColors, receipt, busy, error, offline, pending, information, cloudCheckIn, onCloudCheckIn,
   onAccept, onWithdraw, onRetry, onClose, onReauthenticate, onDismiss }: Props) {
   const colors = Colors[isDark ? 'dark' : 'light'];
   const [expandedVersion, setExpandedVersion] = useState<string | null>(null);
   const detailsOpen = !!receipt && expandedVersion === receipt.policyVersion;
   const usesOpenRouter = receipt?.recipients.some(({ name }) => name === 'OpenRouter') === true;
   useEffect(() => { if (!visible) setExpandedVersion(null); }, [visible]);
-  const action = (label: string, handler: () => void, disabled = busy, showProgress = false) => (
-    <Pressable accessibilityRole="button" accessibilityState={{ disabled, busy: showProgress && busy }} disabled={disabled}
-      onPress={handler} style={[styles.action, showProgress && styles.loading, { borderColor: colors.border, opacity: disabled ? 0.5 : 1 }]}>
-      <Text style={[{ color: colors.text, fontFamily: Fonts.sansSemiBold }, showProgress && styles.actionLabel]}>{label}</Text>
-      {showProgress ? <View style={styles.spinnerSlot}>{busy ? <ActivityIndicator color={colors.text} testID="ios-consent-action-spinner" /> : null}</View> : null}
+  const primaryFill = primaryColors?.accent ?? colors.tint;
+  const primaryLabel = primaryColors?.onTint ?? colors.background;
+  const action = (label: string, handler: () => void, disabled = busy, showProgress = false, primary = false) => (
+    <Pressable testID={primary ? "ios-consent-primary-action" : undefined} accessibilityRole="button" accessibilityState={{ disabled, busy: showProgress && busy }} disabled={disabled}
+      onPress={handler} style={[styles.action, showProgress && styles.loading, { borderColor: primary ? primaryFill : colors.borderStrong, backgroundColor: primary ? primaryFill : "transparent", opacity: disabled ? (showProgress && busy ? 0.8 : 0.5) : 1 }]}>
+      <Text style={[{ color: primary ? primaryLabel : colors.text, fontFamily: primary ? Fonts.sansSemiBold : Fonts.sans }, showProgress && styles.actionLabel]}>{label}</Text>
+      {showProgress ? <View style={styles.spinnerSlot}>{busy ? <ActivityIndicator color={primary ? primaryLabel : colors.text} testID="ios-consent-action-spinner" /> : null}</View> : null}
     </Pressable>
   );
   return (
@@ -71,8 +73,8 @@ export function IosAiConsentModal({ visible, isDark, receipt, busy, error, offli
                 </Text>)}
               </View> : null}
               {offline ? (pending ? action('Cancel saved choice', onWithdraw, busy, true)
-                : !receipt.accepted ? action('Allow when online', onAccept, busy, true) : null)
-                : receipt.accepted ? action('Withdraw permission', onWithdraw, busy, true) : action('Allow AI data sharing and start using AI', onAccept, busy, true)}
+                : !receipt.accepted ? action('Allow when online', onAccept, busy, true, true) : null)
+                : receipt.accepted ? action('Withdraw permission', onWithdraw, busy, true) : action('Allow AI data sharing and start using AI', onAccept, busy, true, true)}
             </> : error || information ? (onReauthenticate ? action('Sign in again', onReauthenticate) : onRetry ? action('Try again', onRetry) : null) : null}
             {action(receipt?.accepted ? 'Done'
               : pending || (error && !onRetry && !onReauthenticate) ? 'Close' : receipt ? 'Not now, continue with notes only' : 'Keep AI off', onClose)}

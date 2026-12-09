@@ -9234,7 +9234,7 @@ export default function SimpleChatScreen() {
 
       {Platform.OS === 'ios' ? <IosAiConsentModal
         visible={showAiDisclaimer && !isLocked && appLockChecked && !onboardingOpen && !helpCenterOpen}
-        isDark={isDark} receipt={verifiedIosConsent.state?.receipt ?? null}
+        isDark={isDark} primaryColors={colors} receipt={verifiedIosConsent.state?.receipt ?? null}
         busy={verifiedIosConsent.state?.busy ?? Boolean(token)}
         error={!token ? 'Sign in first to manage AI data sharing.' : verifiedIosConsent.state?.error ?? null}
         offline={verifiedIosConsent.state?.offline} pending={verifiedIosConsent.state?.pending}
