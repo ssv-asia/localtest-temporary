@@ -12,7 +12,7 @@ Build 17 has not been signed or uploaded. Keep the App Store listing, screenshot
 | Agent modes | Test cloud and paired actions with ordinary account capabilities and the reviewed session. A mode that is not available cannot be advertised as working or left as a dead send button. |
 | UI regressions | On iPhone and iPad: search (Google from landing, in-chat search in a conversation), onboarding including cold start, keyboard/composer, Owl settings dismissal and local equation previews. Source tests are not a device recording. |
 
-Personal GitHub indexing, private ssv ingestion, /logs sync status and optional architect vault entitlements are backend administration. They are not release gates and need not be advertised in App Store metadata. Existing first-party data handling and user-facing account deletion remain mandatory.
+Personal GitHub indexing, private ssv ingestion, and /logs sync status remain backend administration, not release gates. Test actual consented, source-grounded AEC answers on an eligible ordinary account; test private ssv answering separately on an entitled founder account without giving App Review private access. In both, decline the separate vault data notice and verify there is no model request. Do not claim an unindexed corpus can answer. Existing first-party data handling and user-facing account deletion remain mandatory.
 
 References:
 - https://developer.apple.com/app-store/review/guidelines/

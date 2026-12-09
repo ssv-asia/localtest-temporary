@@ -21,4 +21,18 @@ assert.match(sheet,/getSession\(\)[\s\S]*?\/v1\/vault\/search[\s\S]*?getSession\
 const status=fs.readFileSync('components/aec-knowledge-section.tsx','utf8');
 assert.match(status,/\/v1\/vault\/access/);
 assert.doesNotMatch(status.slice(status.indexOf('const IosAECKnowledgeSection'),status.indexOf('const ConnectedAECKnowledgeSection')), /setInterval|\/mcp\/me/);
+
+const now=Date.now();
+const approval={ok:true,vault:'ssv',policyVersion:'vault-v1',approvalToken:'opaque-one-use',
+  expiresAt:new Date(now+120000).toISOString(),recipients:[{name:'OpenRouter',purpose:'Answer the requested question'}],
+  dataCategories:['Question and matching excerpts']};
+assert.equal(c.decodeVaultApproval(approval,'ssv',now).approvalToken,'opaque-one-use');
+assert.throws(()=>c.decodeVaultApproval(approval,'aec',now));
+assert.throws(()=>c.decodeVaultApproval({...approval,expiresAt:now},'ssv',now));
+assert.throws(()=>c.decodeVaultApproval({...approval,recipients:[{name:'Other',purpose:'Unknown'}]},'ssv',now));
+assert.deepEqual(c.decodeVaultAnswer({ok:true,vault:'aec',aiSynthesis:true,answer:'Grounded result',sources:[{source:'Standard',excerpt:'not retained'}]},'aec'),{answer:'Grounded result',sources:[{source:'Standard'}]});
+assert.throws(()=>c.decodeVaultAnswer({ok:true,vault:'ssv',aiSynthesis:true,answer:'Unnamed source',sources:[]},'ssv'));
+assert.match(sheet,/body:JSON\.stringify\(mode === 'prepare' \? base\.intent : \{approvalToken:approval!\.approvalToken,decision:'accept'\}\)/);
+assert.match(sheet,/onPress=\{\(\)=>\{void synthesize\('accept'\);\}\}/);
+assert.match(sheet,/onPress=\{dismissApproval\}/);
 console.log('PASS scoped iOS vault lookup: explicit command, bounded excerpts, session changes, and no model/history fallthrough.');

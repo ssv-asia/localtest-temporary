@@ -6452,7 +6452,7 @@ export default function SimpleChatScreen() {
         },
       ]}
     >
-      <IosVaultLookupSheet state={vaultLookup.state} close={vaultLookup.close} isDark={isDark} />
+      <IosVaultLookupSheet state={vaultLookup.state} close={vaultLookup.close} synthesize={vaultLookup.synthesize} dismissApproval={vaultLookup.dismissApproval} isDark={isDark} />
       <View onLayout={(event) => registerOnboardingContainer('topBar', event.nativeEvent.layout)} style={[styles.topBar, { justifyContent: 'flex-end', paddingTop: insets.top + 8, borderBottomColor: colors.border }]}>
         <Pressable
           onLayout={(event) => registerOnboardingChild('account', 'topBar', event.nativeEvent.layout)}

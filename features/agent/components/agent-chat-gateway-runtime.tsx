@@ -1262,7 +1262,7 @@ export default function GatewayAgentChatRuntime() {
   const vaultLookup = useIosVaultLookup(token, current?.id);
   return (
     <Animated.View {...rootProps} style={[styles.root, { backgroundColor: colors.background, paddingBottom: keyboardPadding }]}>
-      <IosVaultLookupSheet state={vaultLookup.state} close={vaultLookup.close} isDark={isDark} />
+      <IosVaultLookupSheet state={vaultLookup.state} close={vaultLookup.close} synthesize={vaultLookup.synthesize} dismissApproval={vaultLookup.dismissApproval} isDark={isDark} />
       {!!bannerError && <Pressable onPress={retryInitialize} accessibilityRole="button" accessibilityLabel="Retry Cloud Agent connection" style={[styles.errorBanner, { borderBottomColor: border }]}><Text accessibilityLiveRegion="polite" style={{ color: colors.errorColor }}>{bannerError} · Tap to retry</Text></Pressable>}
       {Platform.OS === 'ios' && <IosAiConsentModal
         visible={agentConsentVisible && !!token}

@@ -25,8 +25,16 @@ export async function checkProductionIosCapabilities({token, fetcher = fetch, re
   if (!requireFullAgent) return;
   if (cap.supportsIosCloudDurableJobs !== true || cap.supportsPairedIosAiConsent !== true)
     throw new Error('Signed-in Cloud jobs and paired Agent consent are not both enabled.');
-  // Personal GitHub indexing and optional, entitled vault access are backend administration.
-  // Neither is a prerequisite for the native distribution build.
+  const vault = await fetcher('https://api.ssv.asia/v1/vault/access', {
+    headers: {Authorization: 'Bearer ' + token}, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(15000),
+  });
+  if (vault.status !== 200 || !/\bno-store\b/i.test(vault.headers.get('cache-control') ?? ''))
+    throw new Error('Entitled AEC availability could not be verified.');
+  const access = await vault.json();
+  if (access?.ok !== true || access.aec !== true || access.aiSynthesisReady?.aec !== true)
+    throw new Error('AEC grounded answering is not enabled for the release-test account.');
+  // Never query a founder-only vault or wait for the personal GitHub scheduler in this workflow.
+
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

@@ -34,3 +34,29 @@ export function vaultError(code: unknown) {
     default: return 'Vault search is not available right now. Your query was not sent to cloud AI.';
   }
 }
+
+export type VaultApproval = { approvalToken: string; expiresAt: number; policyVersion: string;
+  recipients: Array<{name:string;purpose:string}>; dataCategories: string[] };
+export type VaultAnswer = { answer: string; sources: Array<{source:string}> };
+const bounded = (x: unknown, n: number): x is string => typeof x === 'string' && !!x.trim() && x.length <= n;
+
+export function decodeVaultApproval(json: unknown, vault: VaultKind, now = Date.now()): VaultApproval {
+  const v = json as Partial<Omit<VaultApproval,'expiresAt'> & {ok:boolean;vault:VaultKind;expiresAt:number|string}> | null;
+  const expiresAt = typeof v?.expiresAt === 'string' ? Date.parse(v.expiresAt) : v?.expiresAt;
+  if (v?.ok !== true || v.vault !== vault || !bounded(v.approvalToken,8192) || !bounded(v.policyVersion,100) ||
+      typeof expiresAt !== 'number' || !Number.isFinite(expiresAt) || expiresAt <= now || expiresAt - now > 15 * 60_000 ||
+      !Array.isArray(v.recipients) || v.recipients.length < 1 || v.recipients.length > 16 ||
+      !v.recipients.every(x=>x && bounded(x.name,120) && bounded(x.purpose,350)) ||
+      !v.recipients.some(x=>x.name === 'OpenRouter') ||
+      !Array.isArray(v.dataCategories) || v.dataCategories.length < 1 || v.dataCategories.length > 12 ||
+      !v.dataCategories.every(x=>bounded(x,200))) throw Error('Could not verify what this vault answer will share.');
+  return {approvalToken:v.approvalToken,expiresAt,policyVersion:v.policyVersion,recipients:v.recipients,dataCategories:v.dataCategories};
+}
+
+export function decodeVaultAnswer(json: unknown, vault: VaultKind): VaultAnswer {
+  const v = json as (Partial<VaultAnswer> & {ok?:boolean;vault?:VaultKind;aiSynthesis?:boolean}) | null;
+  if (v?.ok !== true || v.vault !== vault || v.aiSynthesis !== true || !bounded(v.answer,12000) ||
+      !Array.isArray(v.sources) || v.sources.length < 1 || v.sources.length > 6 ||
+      !v.sources.every(x=>x && bounded(x.source,180))) throw Error('Could not verify the answer and its sources.');
+  return {answer:v.answer,sources:v.sources.map(x=>({source:x.source}))};
+}

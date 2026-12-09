@@ -27,13 +27,19 @@ test('missing test session makes no network request', async () => {
   await assert.rejects(checkProductionIosCapabilities({fetcher: () => assert.fail('no fetch')}));
 });
 
-test('distribution checks Agent but is independent of personal vault indexing', async () => {
-  const full = {...baseline, supportsIosCloudDurableJobs:true, supportsPairedIosAiConsent:true};
-  let requested=0;
-  await checkProductionIosCapabilities({token:'synthetic',requireFullAgent:true,fetcher:async(url,opts)=>{
-    requested++;
-    return fixture(full)(url,opts);
-  }});
-  assert.equal(requested,1,'a non-founder reviewer session must never fetch vault or ingestion status');
+test('distribution checks customer Agent and entitled AEC answering, not personal indexing', async () => {
+  const full = {...baseline,supportsIosCloudDurableJobs:true,supportsPairedIosAiConsent:true};
+  let paths=[];
+  const route=(on)=>async(url,opts)=>{
+    paths.push(url);
+    if (url.endsWith('/account/capabilities')) return fixture(full)(url,opts);
+    assert.equal(url,'https://api.ssv.asia/v1/vault/access');
+    return Response.json({ok:true,aec:true,ssv:false,aiSynthesisReady:{aec:on,ssv:false}},
+      {headers:{'cache-control':'private, no-store'}});
+  };
+  await checkProductionIosCapabilities({token:'synthetic',requireFullAgent:true,fetcher:route(true)});
+  assert.equal(paths.length,2);
+  assert.ok(paths.every(x=>!x.includes('/logs') && !x.includes('/answer')));
+  await assert.rejects(checkProductionIosCapabilities({token:'synthetic',requireFullAgent:true,fetcher:route(false)}),/grounded answering/);
   await assert.rejects(checkProductionIosCapabilities({token:'synthetic',requireFullAgent:true,fetcher:fixture(baseline)}),/Cloud jobs/);
 });
