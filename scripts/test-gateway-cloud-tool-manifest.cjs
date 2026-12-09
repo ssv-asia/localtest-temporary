@@ -15,6 +15,36 @@ assert.deepEqual(names(mod.parseGatewayCloudTools({tools}, true)), []);
 assert.deepEqual(names(mod.parseGatewayCloudTools({tools,executionAvailable:true}, true)), ['archive_list','knowledge_cite_sources']);
 assert.deepEqual(names(mod.parseGatewayCloudTools({tools,executionAvailable:true,available:false}, true)), []);
 assert.equal(mod.parseGatewayCloudTools({tools:[{...future,inputSchema:{type:'object',description:'x'.repeat(12001)}}],executionAvailable:true},true).length, 0);
-const client = fs.readFileSync('lib/cloud-agent.ts','utf8');
-assert.match(client,/return parseGatewayCloudTools\(body, requireExecution\)/);
-console.log('PASS Gateway controls server knowledge tools; rejects unverified, invalid, oversized and local tool schemas.');
+const actualClient = {};
+const clientJs = ts.transpileModule(fs.readFileSync('lib/cloud-agent.ts','utf8'), {
+  compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022}
+}).outputText;
+let body = {};
+const discovered = { list: true };
+const requests = [];
+const dependencies = {
+  '@/features/agent/gateway-cloud-tool-manifest': mod,
+  '@/features/agent/ios-archive-action': { parseIosArchiveDiscovery: value => {
+    assert.equal(value, body);
+    return discovered;
+  }},
+  '@/lib/gateway-client': { resilientFetch: async (path, options) => {
+    requests.push([path, options.headers.Authorization]);
+    return { ok: true, json: async () => body };
+  }},
+  '@/lib/chat-jobs': {},
+};
+new Function('exports', 'require', clientJs)(actualClient, name => {
+  assert.ok(Object.hasOwn(dependencies, name), name);
+  return dependencies[name];
+});
+(async () => {
+  body = {tools};
+  assert.deepEqual(await actualClient.loadCloudAgentCatalog('fixture', true), { tools: [], archiveActions: discovered });
+  body = {tools, executionAvailable:true};
+  const verified = await actualClient.loadCloudAgentCatalog('fixture', true);
+  assert.deepEqual(names(verified.tools), ['archive_list','knowledge_cite_sources']);
+  assert.equal(verified.archiveActions, discovered);
+  assert.deepEqual(requests, Array(2).fill(['/v1/agent/cloud/tools','Bearer fixture']));
+  console.log('PASS Gateway controls server knowledge tools; rejects unverified, invalid, oversized and local tool schemas.');
+})().catch(error => { console.error(error); process.exitCode = 1; });
