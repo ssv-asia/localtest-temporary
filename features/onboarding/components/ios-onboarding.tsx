@@ -44,6 +44,7 @@ const composerControls: Control[] = [
 const nextHints = ['See what you can ask', 'See other devices', 'Continue to account', 'Open starter setup'];
 
 const downloads = [
+  { glyph: 'phone-portrait-outline' as const, label: 'Expert AI for Android', note: 'Get the Android app on Google Play.', url: 'https://play.google.com/store/apps/details?id=com.ssvasia.expertai' },
   { glyph: 'desktop-outline' as const, label: 'Mac Agent beta', note: 'Optional desktop companion. Open the invite after installing TestFlight.', url: 'https://testflight.apple.com/join/Ncjh7FSs' },
   { glyph: 'desktop-outline' as const, label: 'Windows Agent', note: 'Optional desktop companion in Microsoft Store.', url: 'https://apps.microsoft.com/detail/9mtsrsf6slqb' },
   { glyph: 'globe-outline' as const, label: 'Use Expert AI on the web', note: 'No install needed.', url: 'https://app.ssv.asia/' },

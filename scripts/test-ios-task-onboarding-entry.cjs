@@ -20,6 +20,8 @@ assert.match(tour,/Nothing is sent or created here/);
 assert.match(tour,/onSignIn\('signin'\)/);
 assert.match(tour,/onboarding-navigation/);
 assert.match(tour,/Practice: /);
+assert.match(tour, /label: 'Expert AI for Android'[^\n]*url: 'https:\/\/play\.google\.com\/store\/apps\/details\?id=com\.ssvasia\.expertai'/);
+assert.match(tour, /downloads\.map\(device =>[\s\S]*?accessibilityRole="link"[\s\S]*?onPress=\{\(\) => open\(device\.url\)\}/);
 assert.doesNotMatch(tour,/createManagedArchive|fetch\(|sendText|runScheduledTask|requestPermissions|acceptAiDisclosure|startFreeTrial/);
 assert.match(chat,/onTrial=\{\(\) => \{ void dismissOnboarding\(\); setTrialGateOpen\(true\); \}\}/);
 assert.match(chat,/onDraft=\{\(prompt\) => \{ void dismissOnboarding\(\); setInput\(prompt\); \}\}/);
