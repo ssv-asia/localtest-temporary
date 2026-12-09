@@ -55,7 +55,7 @@ const terminal={operationId:uuid,statusToken:scoped,state:'completed',appleRevoc
   assert.equal(calls[1].opts.method,'GET');assert.equal(calls[1].opts.headers.Authorization,'Bearer '+scoped);
   const ui=read('features/auth/ios-account-deletion-form.tsx');
   assert.match(ui,/if \(prior.attempt\) \{ setAttempt\(prior.attempt\); return; \}[\s\S]+api.beginDeletion\(/);
-  assert.match(ui,/JSON.stringify\(marker\)[\s\S]+setGrant\(null\)[\s\S]+api.beginDeletion\(/);
+  assert.match(ui,/authorizeDeletionFromRecentSession[\s\S]+JSON.stringify\(marker\)[\s\S]+setConfirmation\(''\)[\s\S]+api.beginDeletion\(/);
   assert.match(ui,/const marker = \{ owner, requestId \};/);
   assert.match(ui,/setVerification\(next\)/);
   assert.doesNotMatch(ui,/setVerification\(accepted\)|setVerification\(replay\)|setStatus\('completed'\)/);

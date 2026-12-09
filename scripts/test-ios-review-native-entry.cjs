@@ -15,7 +15,7 @@ assert.match(chat,/if \(Platform.OS === 'ios'\) return;[\s\S]*?const checkDiscla
 assert.match(chat,/const aiDisclosureAccepted = verifiedIosConsent\.accepted/);
 assert.match(chat,/onWithdraw=\{\(\) => \{ void verifiedIosConsent\.decide\('withdraw'\)/);
 assert.match(modal,/receipt\.recipients\.map/);
-assert.match(modal,/action\(receipt\?\.accepted \? 'Done' : 'Not now', onClose\)/);
+assert.match(modal,/action\(receipt\?\.accepted \? 'Done' : error && !onRetry && !onReauthenticate \? 'Close' : 'Not now', onClose\)/);
 assert.match(hook,/operation\.current !== op \|\| currentToken\.current !== accountToken/);
 assert.match(hook,/ack\?\.token === token && ack\.accepted/);
 assert.match(agent,/requireVerifiedIosAgentConsent[\s\S]*?startCloudAgentJob/);
@@ -25,11 +25,11 @@ assert.match(freshPair,/await requireVerifiedIosAgentConsent\(true\);\n        c
 assert.match(chat,/onPress=\{handleSignOut\}[\s\S]*?testID="ios-account-delete"[\s\S]*?onPress=\{handleSignOutEverywhere\}/);
 assert.match(chat,/handleDeleteAccountFromHelp = useCallback\(\(\) => \{\n    if \(Platform.OS === 'ios'\) \{ setHelpCenterOpen\(false\); setAccountDeletionOpen\(true\); return; \}/);
 assert.match(settings,/handleDeleteAccount = useCallback\(\(\) => \{\n    if \(Platform.OS === 'ios'\) \{[\s\S]*?iosAccountDeletion: '1'[\s\S]*?return;[\s\S]*?\/account\/delete/);
-assert.match(deletion,/verifyDeletionCode[\s\S]*?text: 'Delete Account', style: 'destructive'/);
+assert.match(deletion,/confirmation\.trim\(\) !== 'DELETE'[\s\S]*?text: 'Delete Account', style: 'destructive'[\s\S]*?authorizeDeletionFromRecentSession/);
+assert.doesNotMatch(deletion,/verification code|Manage Apple Subscription/i);
 assert.match(deletion,/uuid\.v4\(\)[\s\S]*?SecureStore\.setItemAsync\(ATTEMPT_KEY[\s\S]*?api\.beginDeletion/);
 assert.match(deletion,/setReceipt\(scoped\)[\s\S]*?onAccepted\(\)/);
 assert.match(deletion,/readDeletionStatus\(receipt.statusToken, receipt.operationId, signal\)/);
 assert.match(deletion,/status === 'completed' \? 'Expert AI confirmed/);
-assert.match(deletion,/Manage Apple Subscription/);
 assert.doesNotMatch(deletion,/\/account\/delete['"/`]/);
-console.log('PASS iOS native entry plumbing: drafts, Cloud/paired preflight, deletion reachability, OTP+confirm and scoped status; no legacy iOS delete.');
+console.log('PASS iOS native entry plumbing: drafts, Cloud/paired preflight, deletion reachability, typed confirm + fresh sign-in and scoped status; no legacy iOS delete.');

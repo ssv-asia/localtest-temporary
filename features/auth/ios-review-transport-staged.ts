@@ -85,22 +85,19 @@ export function createStagedIosReviewClient(gatewayBase: string, transport: Tran
       if (receipt.accepted !== (decision === 'accept')) return fail('invalid_receipt');
       return {...receipt, cloudArchiveCheckIn: cap.cloudArchiveCheckIn};
     },
-    async beginDeletionVerification(accountToken: string, signal?: AbortSignal) {
-      const cap = await capabilities(accountToken, signal);
-      if (!cap.verifiedDeletion) return fail('unsupported');
-      const { httpStatus, json } = await request('/account/deletion/reauth/start', accountToken, 'POST', signal, {});
-      const value = json as { challengeId?: unknown } | null;
-      if (httpStatus !== 200 || !value || typeof value.challengeId !== 'string' ||
-        !/^[A-Za-z0-9_-]{8,160}$/.test(value.challengeId)) return fail('invalid_receipt');
-      return value.challengeId;
-    },
-    async verifyDeletionCode(accountToken: string, challengeId: string, code: string, signal?: AbortSignal) {
-      if (!/^[0-9]{6}$/.test(code) || !/^[A-Za-z0-9_-]{8,160}$/.test(challengeId)) return fail('unauthorized');
-      const { httpStatus, json } = await request('/account/deletion/reauth/verify', accountToken, 'POST', signal, {challengeId, code});
-      const value = json as { deletionGrant?: unknown } | null;
-      if (httpStatus !== 200 || !value || typeof value.deletionGrant !== 'string') return fail('invalid_receipt');
-      bearer(value.deletionGrant); // Validate before it can become a header.
-      return value.deletionGrant;
+    async authorizeDeletionFromRecentSession(accountToken: string, signal?: AbortSignal) {
+      try {
+        const cap = await capabilities(accountToken, signal);
+        if (!cap.verifiedDeletion || !cap.deletionSessionGrant) return fail('unsupported');
+        const { httpStatus, json } = await request('/account/deletion/reauth/session', accountToken, 'POST', signal, {confirmation: 'DELETE'});
+        const value = json as { deletionGrant?: unknown } | null;
+        if (httpStatus !== 200 || !value || typeof value.deletionGrant !== 'string') return fail('invalid_receipt');
+        bearer(value.deletionGrant);
+        return value.deletionGrant;
+      } catch (error) {
+        if (error instanceof IosReviewContractError && error.code === 'unauthorized') return fail('reauthenticate');
+        throw error;
+      }
     },
     async beginDeletion(accountToken: string, grant: string, requestId: string, userConfirmed: boolean, signal?: AbortSignal) {
       // Fresh authentication has to be checked by Gateway; no stored-session

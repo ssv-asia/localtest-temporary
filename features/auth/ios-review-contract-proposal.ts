@@ -22,6 +22,7 @@ export function decodeReviewCapabilities(json: unknown) {
   return {
     consentVersion: opaque(value.aiConsentVersion, 1, 80) ? value.aiConsentVersion : null,
     verifiedDeletion: value.supportsVerifiedDeletion === true,
+    deletionSessionGrant: value.supportsDeletionSessionGrant === true,
     fullIosConsent: value.supportsFullIosAiConsent === true,
     pairedIosConsent: value.supportsPairedIosAiConsent === true,
     iosSessionUpgrade: value.supportsIosAiSessionUpgrade === true,
