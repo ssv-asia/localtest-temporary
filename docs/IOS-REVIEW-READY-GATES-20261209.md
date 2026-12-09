@@ -22,6 +22,14 @@ Before building again, use a disposable first-use account and an existing signed
 - Withdrawal, changed recipient policy, expired sessions, a lost upgrade response, and an unlisted paired route all fail safely. Reauthentication, when required, must preserve the draft. Do not substitute a legacy AI path for a failed consent check.
 - On iPhone, check Agent home and existing Cloud and paired conversations: suggested-keyboard clearance, tap outside to dismiss, restored bottom gap, Owl visible outside sheets, size persists and long press opens Owl Settings. Verify Simple Chat remains unchanged during keyboard open/close.
 
+### Device feedback to carry forward
+
+- iPhone TestFlight 14: the local test alert fired twice as requested. Daily Note check-in fired at the selected time and opened Daily Notes from the notification. These are local delivery passes only, not a remote task-result push pass. The registration button sent no push.
+- The same iPhone could not create a real AI task because consent discovery failed. Verify with an authorized Gateway before the next build; do not bypass consent to test notifications.
+- Android Play internal: the Daily Note check-in toggle still reverted on the installed build. Verify scheduling and reopening settings, then check notification delivery separately.
+- Both platforms: custom time wheels lose vertical swipes to the parent scroller. Verify swipe, arrows, TalkBack/VoiceOver, one-minute selection, and switching focus between the form keyboard and the time picker.
+- Owl: verify Simple Chat, Cloud Agent, and paired-agent surfaces independently on iPhone/iPad. Dictation and submitting an AI prompt are separate from directly controlling the app. Do not mark general voice app control as shipped.
+
 ## Android release blockers
 
 - Verify the correct production Firebase package and approved private sender/poller and identity, authenticated Gateway notification capability, global installation ownership and revocation, and a signed Play-internal device result alert after background/swipe-away. Local reminder/channel permission is its own test, not FCM proof. Check ordinary sign-out/rebind and a revoked old account with generic lock-screen copy, durable result preserved, and deep link to the current account's chat.

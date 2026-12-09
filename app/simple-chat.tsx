@@ -8193,7 +8193,7 @@ export default function SimpleChatScreen() {
           actually opens it — every other user's render tree never includes it at all,
           not even hidden. `hasOpenedAdmin` latches true and stays true so toggling the
           modal closed/open again doesn't tear down and reinitialize its state each time. */}
-      {hasOpenedAdmin ? (
+      {hasOpenedAdmin && session?.email && FOUNDER_EMAILS.includes(session.email.toLowerCase()) ? (
       <Modal visible={adminOpen} transparent animationType="fade" onRequestClose={() => setAdminOpen(false)}>
         <Pressable style={styles.overlay} onPress={() => setAdminOpen(false)}>
           {/* Edge-to-edge: the Modal window is NOT resized for the keyboard, so this
@@ -8220,6 +8220,13 @@ export default function SimpleChatScreen() {
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{ paddingBottom: 48 }}
             >
+            <Pressable testID="admin-open-gateway-logs" accessibilityRole="link"
+              accessibilityLabel="Open Gateway logs and controls in your browser"
+              onPress={() => void openExternalUrl('https://api.ssv.asia/logs', 'Gateway logs')}
+              style={[styles.modelRow, { minHeight: 44, marginBottom: 10 }]}>
+              <Text style={{ color: colors.accent, fontFamily: Fonts.sansSemiBold, fontSize: 14 }}>Gateway logs &amp; controls</Text>
+              <Ionicons name="open-outline" size={16} color={colors.accent} />
+            </Pressable>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <TextInput
                 value={adminEmail}
