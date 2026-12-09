@@ -43,3 +43,21 @@ test('distribution checks customer Agent and entitled AEC answering, not persona
   await assert.rejects(checkProductionIosCapabilities({token:'synthetic',requireFullAgent:true,fetcher:route(false)}),/grounded answering/);
   await assert.rejects(checkProductionIosCapabilities({token:'synthetic',requireFullAgent:true,fetcher:fixture(baseline)}),/Cloud jobs/);
 });
+
+
+test('Build 18 signing checks a real inline answer with cited sources, not an old readiness flag', async () => {
+  const full = {...baseline,supportsIosCloudDurableJobs:true,supportsPairedIosAiConsent:true};
+  const good = {answer:'See the building reference [1].',sources:[{index:1,source:'Fixture standard'}]};
+  const route = payload => async (url, opts) => {
+    if (url.endsWith('/account/capabilities')) return fixture(full)(url,opts);
+    if (url.endsWith('/v1/vault/access')) return Response.json({ok:true,aec:true}, {headers:{'cache-control':'private, no-store'}});
+    assert.equal(url, 'https://api.ssv.asia/v1/vault/aec/answer');
+    assert.equal(opts.method, 'POST');
+    assert.match(JSON.parse(opts.body).query, /fire doors/);
+    return Response.json(payload, {headers:{'cache-control':'private, no-store'}});
+  };
+  const run = payload => checkProductionIosCapabilities({token:'synthetic',requireFullAgent:true,verifyInlineAec:true,fetcher:route(payload)});
+  await run(good);
+  await assert.rejects(run({answer:null,sources:[]}),/corresponding citations/);
+  await assert.rejects(run({...good,sources:[{index:2,source:'Wrong fixture'}]}),/corresponding citations/);
+});

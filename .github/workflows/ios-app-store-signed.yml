@@ -36,7 +36,7 @@ jobs:
         if: ${{ !inputs.build_17_internal_only }}
         env:
           IOS_RELEASE_TEST_SESSION: ${{ secrets.IOS_RELEASE_TEST_SESSION }}
-        run: node scripts/verify-ios-release-capabilities.mjs --require-full-agent
+        run: node scripts/verify-ios-release-capabilities.mjs --require-full-agent --verify-inline-aec
 
       - name: Guard internal-only version and current Gateway access
         if: ${{ inputs.build_17_internal_only }}
