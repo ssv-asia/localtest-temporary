@@ -233,7 +233,18 @@ export async function saveDailyNoteBody(id: string, body: string): Promise<void>
 /** Append a block of text under a "## From chat" heading in the given note
  *  (defaults to today). Used by "Save reply to note" in the chat. */
 export async function appendToDailyNote(id: string, block: string): Promise<void> {
-  const backupAuthor = captureArchiveBackupAuthor(id);
+  await appendDailyNoteBlock(id, block, { backup: true });
+}
+
+/** Explicit Agent note writes use the same local editor store, but never
+ * forward notes to a model or schedule an archive backup as a side effect. */
+export async function appendAgentDailyNote(id: string, block: string, isCurrent: () => Promise<boolean>): Promise<void> {
+  if (id !== localDayKey() || !block.trim() || block.length > 8_000) throw new Error('Only a bounded append to today is supported here.');
+  await appendDailyNoteBlock(id, block, { backup: false, isCurrent });
+}
+
+async function appendDailyNoteBlock(id: string, block: string, options: { backup: boolean; isCurrent?: () => Promise<boolean> }): Promise<void> {
+  const backupAuthor = options.backup ? captureArchiveBackupAuthor(id) : null;
   // Read and append inside the serialized mutation. This prevents a pending
   // editor debounce from overwriting a newly saved chat response.
   const operation = writeChain.then(async () => {
@@ -249,7 +260,17 @@ export async function appendToDailyNote(id: string, block: string): Promise<void
       : { id, title: dailyNoteTitle(id), body: next, touched: true, createdAt: now, updatedAt: now };
     const bounded = [updated, ...all.filter((n) => n.id !== id)]
       .sort((a, b) => (a.id < b.id ? 1 : -1)).slice(0, MAX_NOTES);
+    if (options.isCurrent && (!await options.isCurrent() || id !== localDayKey())) {
+      throw new Error('Your session or local date changed before the note was saved.');
+    }
     await writeRaw(JSON.stringify(bounded));
+    if (options.isCurrent) {
+      const raw = Platform.OS === 'web' ? localStorage.getItem(STORAGE_KEY) : await FileSystem.readAsStringAsync(notesPath);
+      const verified: unknown = raw == null ? null : JSON.parse(raw);
+      if (!Array.isArray(verified) || !verified.some(note => note?.id === id && note.body === next)) {
+        throw new Error('Could not verify the saved note.');
+      }
+    }
     cache = bounded;
     return bounded.find(note => note.id === id);
   });

@@ -39,7 +39,8 @@ import { AgentChatSidebar } from '@/features/agent/components/agent-chat-sidebar
 import type { SessionListItem } from '@expertai/client';
 import { executePairedComputerTask, PAIRED_COMPUTER_TOOL } from '@/lib/paired-computer-handoff';
 import { useWorkspaceStore } from '@/features/workspace/store';
-import { appendToDailyNote, localDayKey } from '@/lib/daily-notes';
+import { appendAgentDailyNote, appendToDailyNote, localDayKey } from '@/lib/daily-notes';
+import { parseAgentDailyNoteIntent } from '@/features/agent/daily-note-intent';
 import { makeDocumentId, saveDocument } from '@/lib/documents-store';
 import { speakText, stopSpeaking } from '@/lib/tts';
 
@@ -96,10 +97,6 @@ function plainAecRequest(platform: typeof Platform.OS, archiveCheckIn: boolean, 
 
 function requestsArchiveList(text: string) {
   return /^(?:please\s+)?(?:list|show)\s+(?:me\s+)?(?:(?:all|my|the|your)\s+)*(?:(?:managed|private|git(?:hub)?|connected)\s+)*archives[.!?]?$/i.test(text.trim());
-}
-
-function requestsOpenDailyNote(text: string) {
-  return /^(?:please\s+)?open\s+(?:(?:my|the)\s+)?(?:today[’']s\s+)?daily note[.!?]?$/i.test(text.trim());
 }
 
 function prefersArchiveJob(text: string) {
@@ -881,11 +878,12 @@ export default function GatewayAgentChatRuntime() {
       return;
     }
     const inlineAec = plainAecRequest(Platform.OS, false, text);
-    const isDeviceAction = Platform.OS === 'ios' && executionTarget !== 'computer' &&
-      (requestsOpenDailyNote(text) || (requestsArchiveList(text) && !tools.some(tool => tool.function.name === 'archive_list')));
+    const dailyNote = Platform.OS === 'ios' ? parseAgentDailyNoteIntent(text) : null;
+    const isDeviceAction = !!dailyNote || (Platform.OS === 'ios' && executionTarget !== 'computer' &&
+      requestsArchiveList(text) && !tools.some(tool => tool.function.name === 'archive_list'));
     let expectedModel: string | undefined;
     try {
-      if (Platform.OS === 'ios' && (executionTarget !== 'computer' || inlineAec)) expectedModel = modelIdForToken(token);
+      if (!isDeviceAction && Platform.OS === 'ios' && (executionTarget !== 'computer' || inlineAec)) expectedModel = modelIdForToken(token);
       if (!isDeviceAction) await requireVerifiedIosAgentConsent(!inlineAec && (executionTarget === 'computer' || (connection.status === 'connected' && executionTarget === 'auto' && requiresPairedComputer(text) && !prefersArchiveJob(text))));
     }
     catch (error) {
@@ -907,19 +905,39 @@ export default function GatewayAgentChatRuntime() {
       throw new Error('Your session, chat, or model selection changed. Your draft is still here.');
     }
     setBannerError(null);
-    const userMessage: CloudAgentMessage = { id: makeId(), role: 'user', text, createdAt: Date.now(), localOnly: isDeviceAction };
+    // The note body stays in Daily Notes, not another persistent chat copy.
+    const storedText = dailyNote?.kind === 'append' ? 'Add text to today’s Daily Note'
+      : dailyNote?.kind === 'help' ? 'Daily Note action' : text;
+    const userMessage: CloudAgentMessage = { id: makeId(), role: 'user', text: storedText, createdAt: Date.now(), localOnly: isDeviceAction };
     const assistant: CloudAgentMessage = { id: makeId(), attemptId: makeId(), role: 'assistant', text: '', createdAt: Date.now(), status: 'running', phase: 'thinking', localOnly: isDeviceAction };
-    const next = { ...conversation, title: conversation.messages.length ? conversation.title : firstTitle(text), updatedAt: Date.now(), messages: [...conversation.messages, userMessage, assistant] };
+    const next = { ...conversation, title: conversation.messages.length ? conversation.title : firstTitle(storedText), updatedAt: Date.now(), messages: [...conversation.messages, userMessage, assistant] };
     await persist(next);
     const usePairedAwareForeground = connection.status === 'connected' && executionTarget === 'auto' && requiresPairedComputer(text) && !prefersArchiveJob(text);
     try {
       if (inlineAec) {
         await runJob(next, [...conversation.messages, userMessage], assistant.id, undefined, undefined, assistant.attemptId ?? makeId(), expectedModel);
+      } else if (dailyNote) {
+        const isCurrent = async () => AppState.currentState === 'active' && currentRef.current?.id === next.id &&
+          (await getSession())?.token === token;
+        if (!await isCurrent()) throw new Error('Your chat or sign-in changed before the local note action.');
+        if (dailyNote.kind === 'append') {
+          try {
+            await appendAgentDailyNote(localDayKey(), dailyNote.content, isCurrent);
+          } catch {
+            // A storage interruption can occur after commit. Do not retry the
+            // write or claim it failed to commit; show the editor to verify.
+            await updateMessage(next.id, assistant.id, { text: 'Could not confirm the save. Check today’s Daily Note before trying again.', localOnly: true, status: 'completed', phase: 'complete' });
+            return;
+          }
+          await updateMessage(next.id, assistant.id, { text: 'Added to today’s Daily Note on this device.', localOnly: true, status: 'completed', phase: 'complete' });
+          return;
+        }
+        const noteReply = dailyNote.kind === 'open' ? 'Opening Daily Notes on this device.'
+          : 'To add text, use “Add to today’s daily note: your text”. To replace or delete anything, use the editor.';
+        await updateMessage(next.id, assistant.id, { text: noteReply, localOnly: true, status: 'completed', phase: 'complete' });
+        if (dailyNote.kind === 'open') router.navigate({ pathname: '/simple-chat', params: { openDailyNoteCheckIn: '1' } });
       } else if (executionTarget === 'computer') {
         await runLocalComputerTurn(next, assistant.id, text);
-      } else if (Platform.OS === 'ios' && requestsOpenDailyNote(text)) {
-        await updateMessage(next.id, assistant.id, { text: 'Opening Daily Notes on this device.', localOnly: true, status: 'completed', phase: 'complete' });
-        router.navigate({ pathname: '/simple-chat', params: { openDailyNoteCheckIn: '1' } });
       } else if (executionTarget === 'cloud') {
         await runJob(next, [...conversation.messages, userMessage], assistant.id, undefined, undefined, assistant.attemptId ?? makeId(), expectedModel);
       } else if (usePairedAwareForeground) {
@@ -1314,6 +1332,10 @@ export default function GatewayAgentChatRuntime() {
       }
       setBannerError('Send or edit the earlier message first. Your draft is still here.');
       throw new Error('Nothing sent.');
+    }
+    if (parseAgentDailyNoteIntent(text)) {
+      setBannerError('Your note draft is still here. Send it after the current reply.');
+      throw new Error('No note action was queued.');
     }
     const anchor = [...chat.messages].reverse().find(message => message.role === 'assistant' && message.status === 'running');
     if (!anchor || waitingAgentRef.current.filter(item => item.account === account).length >= 4 || needsIosDisclosure || executionTarget === 'computer') {
