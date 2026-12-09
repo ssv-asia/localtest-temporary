@@ -6941,7 +6941,9 @@ export default function SimpleChatScreen() {
           onPress={() => setSidePanelOpen((v) => !v)}
           hitSlop={8}
           accessibilityRole="button"
-          accessibilityLabel={sidePanelOpen ? 'Close workspace panel' : 'Open workspace panel (documents & canvas)'}
+          accessibilityLabel={Platform.OS === 'ios'
+            ? (sidePanelOpen ? 'Close Your Knowledge' : 'Open Your Knowledge')
+            : (sidePanelOpen ? 'Close workspace panel' : 'Open workspace panel (documents & canvas)')}
           style={({ pressed }) => [styles.iconButton, { opacity: pressed ? 0.6 : 1 }]}
         >
           <Ionicons name={sidePanelOpen ? 'archive' : 'archive-outline'} size={22} color={colors.text} />

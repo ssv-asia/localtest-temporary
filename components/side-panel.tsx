@@ -322,7 +322,7 @@ export function SidePanel({
           <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: colors.border }} />
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 10 }}>
-          <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 17, color: colors.text }}>Workspace</Text>
+          <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 17, color: colors.text }}>{Platform.OS === 'ios' ? 'Your Knowledge' : 'Workspace'}</Text>
           <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close panel">
             <Ionicons name="close" size={24} color={colors.textSecondary} />
           </Pressable>

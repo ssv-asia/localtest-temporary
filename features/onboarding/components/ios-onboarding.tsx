@@ -33,7 +33,7 @@ const toolbar: Control[] = [
   { icon: 'time-outline', label: 'History', detail: 'Find and reopen saved conversations, or group them in a project.' },
   { icon: 'calendar-outline', label: 'Planner', detail: 'Open Daily Notes and Scheduled Tasks.' },
   { icon: 'search-outline', label: 'Search chat', detail: 'Find a phrase or detail inside your current conversation.' },
-  { icon: 'archive-outline', label: 'Workspace', detail: 'Open Archive, Projects and Documents.' },
+  { icon: 'archive-outline', label: 'Your Knowledge', detail: 'Open Archive, Projects and Documents.' },
   { icon: 'qr-code-outline', label: 'Pair computer', detail: 'Connect Expert AI Agent and choose which computer workspace it can use.' },
 ];
 const composerControls: Control[] = [
