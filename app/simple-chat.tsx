@@ -1439,7 +1439,10 @@ export default function SimpleChatScreen() {
   // Reattach durable fallback jobs after a foreground transition or cold start.
   // This is intentionally additive: jobs created by newer builds can be
   // reconciled by this screen, while ordinary legacy streams remain unchanged.
-  const reconcileDurableJobs = useCallback(async () => {
+  const scheduledRecoverySession = useRef(session);
+  scheduledRecoverySession.current = session;
+  const recentScheduledIntent = useRef(new Map<string, { session: typeof session; conversationId: string }>());
+  const reconcileDurableJobs = useCallback(async (requested?: { assistantMessageId: string; conversationId: string }) => {
     if (!session || !hydratedLastConversation) return;
     const activeToken = getActiveToken(session);
     if (!activeToken) return;
@@ -1447,7 +1450,12 @@ export default function SimpleChatScreen() {
     const generationIsCurrent = (assistantId: string) =>
       (turnGenerationRef.current.get(assistantId) ?? 0) === (generationsAtStart.get(assistantId) ?? 0);
     if (taskResultAccount && !useScheduledTasksStore.getState().loaded) await useScheduledTasksStore.getState().load();
-    const pending = await reconcilePendingChatJobs(activeToken);
+    const origin = requested && recentScheduledIntent.current.get(requested.assistantMessageId);
+    const recovery = requested && origin && origin.session === session && origin.conversationId === requested.conversationId
+      ? { ...requested, stillCurrent: () => scheduledRecoverySession.current === session }
+      : undefined;
+    const pending = await reconcilePendingChatJobs(activeToken, recovery);
+    if (scheduledRecoverySession.current !== session) return;
     if (taskResultAccount && taskViewRef.current.account !== taskResultAccount) return;
     let savedConversations: Conversation[] | null = null;
     const observedJobs: { jobId: string; assistantMessageId: string; status: string; updatedAt: number; error: string | null; retryable?: boolean; phase?: string; nextRetryAt?: number | null; servedModel?: string | null }[] = [];
@@ -4956,8 +4964,13 @@ export default function SimpleChatScreen() {
         return;
       }
       if (task.submissionPending) {
-        void reconcileDurableJobs();
-        Alert.alert('Task not confirmed', 'The saved task may already be scheduled. You can refresh its status, but don’t create it again while acceptance is unknown.');
+        const requested = task.assistantMessageId && task.conversationId
+          ? { assistantMessageId: task.assistantMessageId, conversationId: task.conversationId } : undefined;
+        const result = await reconcileDurableJobs(requested).catch(() => undefined);
+        if (scheduledRecoverySession.current !== session) return;
+        if (!result?.some((job) => job.assistantMessageId === task.assistantMessageId)) {
+          Alert.alert('Task not confirmed', 'This task may already be scheduled. Don’t create it again while acceptance is unknown.');
+        }
         return;
       }
       // A local-only reminder is the explicit fallback when Gateway rejected
@@ -7460,6 +7473,14 @@ export default function SimpleChatScreen() {
               createdAt: Date.now(),
             });
             intentSaved = true;
+            if (Platform.OS === 'ios' && localTask && scheduledRecoverySession.current === session) {
+              const intents = recentScheduledIntent.current;
+              if (intents.size >= 32) {
+                const oldest = intents.keys().next().value;
+                if (oldest !== undefined) intents.delete(oldest);
+              }
+              intents.set(assistantId, { session, conversationId: taskConversationId });
+            }
             let durable;
             try {
               gatewaySubmissionStarted = true;

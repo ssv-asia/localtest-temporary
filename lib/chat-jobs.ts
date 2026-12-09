@@ -103,6 +103,24 @@ export async function createChatJob(input: CreateChatJobInput): Promise<ChatJob>
   return readJson(response);
 }
 
+/** Look up an existing scheduled submission without creating or running it. */
+export async function lookupScheduledChatJob(token: string, input: {
+  idempotencyKey: string; conversationId: string; scheduledFor: number;
+}): Promise<string | null> {
+  const response = await resilientFetch('/v1/chat/jobs/lookup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify(input),
+  });
+  if (response.status === 404) return null;
+  const body = await readJson(response);
+  // A queued record alone is not proof that the workflow started.
+  return body?.v === 1 && body.dispatch === 'unverified'
+    && (body.recordStatus === 'running' || body.recordStatus === 'completed')
+    && typeof body.jobId === 'string' && /^[a-f0-9]{64}$/.test(body.jobId)
+    && body.scheduledFor === input.scheduledFor ? body.jobId : null;
+}
+
 /** Reconcile a job after a reconnect, foreground event, or app restart. */
 export async function getChatJob(token: string, jobId: string): Promise<ChatJob> {
   const response = await resilientFetch(`/v1/chat/jobs?jobId=${encodeURIComponent(jobId)}`, {

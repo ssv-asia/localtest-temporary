@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
-import { getChatJob, retryChatJob, type ChatJob } from './chat-jobs';
+import { getChatJob, lookupScheduledChatJob, retryChatJob, type ChatJob } from './chat-jobs';
 import type { ChatMessage } from './gateway-client';
 
 const STORAGE_KEY = '@expert-ai/pending-chat-jobs-v1';
@@ -141,7 +141,9 @@ export type ReconciledPendingChatJob = PendingChatJob & (
   | { state: null; rejected: true; rejectionMessage: string }
 );
 
-export async function reconcilePendingChatJobs(token: string): Promise<ReconciledPendingChatJob[]> {
+export async function reconcilePendingChatJobs(token: string, recovery?: {
+  assistantMessageId: string; conversationId: string; stillCurrent: () => boolean;
+}): Promise<ReconciledPendingChatJob[]> {
   const operation = writeChain.then(async () => {
     const now = Date.now();
     const pending = await readAll();
@@ -158,7 +160,22 @@ export async function reconcilePendingChatJobs(token: string): Promise<Reconcile
           // A persisted idempotency key is scoped under the current account
           // on the Gateway, so a replay could create a fresh cross-account
           // task. Retain the intact record but never repost it automatically.
-          if (!item.jobId) return { item, state: null };
+          if (!item.jobId) {
+            if (Platform.OS !== 'ios' || !recovery?.stillCurrent() || !item.scheduledTaskId
+              || item.assistantMessageId !== recovery.assistantMessageId || !item.conversationId
+              || item.conversationId !== recovery.conversationId || !item.idempotencyKey || !item.scheduledFor)
+              return { item, state: null };
+            const id = await lookupScheduledChatJob(token, {
+              idempotencyKey: item.idempotencyKey, conversationId: item.conversationId, scheduledFor: item.scheduledFor,
+            });
+            if (!id || !recovery.stillCurrent()) return { item, state: null };
+            const state = await getChatJob(token, id);
+            if (!recovery.stillCurrent() || state.jobId !== id || state.conversationId !== item.conversationId
+              || state.scheduledFor !== item.scheduledFor || !state.startedAt
+              || (state.status !== 'running' && state.status !== 'completed'))
+              return { item, state: null };
+            return { item: { ...item, jobId: state.jobId }, state };
+          }
           let state = await getChatJob(token, item.jobId);
           // Mirror the gateway's stale-running threshold so a cold start can
           // recover a job whose Worker invocation died without a final state.

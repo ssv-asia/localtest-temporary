@@ -62,3 +62,42 @@ test('uncertain iOS submissions are retained without showing an active check or 
  assert.match(chat,/text: unconfirmedText, streaming: false, queued: false, failed: false/);
  assert.match(chat,/await forgetChatJobIntent\(assistantId\)/);
 });
+
+test('scheduled lookup uses read-only endpoint and ignores queued or mismatched receipts',async()=>{
+ const id='a'.repeat(64), input={idempotencyKey:'key',conversationId:'chat',scheduledFor:1000}, calls=[];
+ let response={v:1,dispatch:'unverified',recordStatus:'queued',jobId:id,scheduledFor:1000};
+ const api=moduleAt('lib/chat-jobs.ts',{'./gateway-client':{resilientFetch:async(path,opts)=>{
+  calls.push([path,opts.method,JSON.parse(opts.body)]);
+  return {ok:true,json:async()=>response};
+ }}});
+ assert.equal(await api.lookupScheduledChatJob('fixture',input),null);
+ response={...response,recordStatus:'running',scheduledFor:1001};
+ assert.equal(await api.lookupScheduledChatJob('fixture',input),null);
+ response={...response,scheduledFor:1000};
+ assert.equal(await api.lookupScheduledChatJob('fixture',input),id);
+ assert.deepEqual(calls,Array.from({length:3},()=>['/v1/chat/jobs/lookup','POST',input]));
+});
+test('iOS refresh attaches only the exact started job, and does not act after a session change',async()=>{
+ const item={jobId:'',assistantMessageId:'a',conversationId:'c',scheduledTaskId:'t',scheduledFor:1111,idempotencyKey:'key'};
+ let raw=JSON.stringify([item]), alive=true, switchDuringLookup=true, calls=[];
+ const fs={documentDirectory:'mock/',getInfoAsync:async()=>({exists:true}),readAsStringAsync:async()=>raw,
+  writeAsStringAsync:async(_,value)=>{raw=value}};
+ const repo=moduleAt('lib/chat-job-store.ts',{
+  'react-native':{Platform:{OS:'ios'}},'expo-file-system/legacy':fs,
+  './chat-jobs':{
+   lookupScheduledChatJob:async(_,input)=>{calls.push(input);if(switchDuringLookup) alive=false; return 'existing';},
+   getChatJob:async()=>({jobId:'existing',status:'running',startedAt:100,scheduledFor:1111,conversationId:'c',updatedAt:Date.now(),expiresAt:Date.now()+60000}),
+   retryChatJob:()=>assert.fail('a lookup must not restart a job'),
+  },
+ });
+ const scope={assistantMessageId:'a',conversationId:'c',stillCurrent:()=>alive};
+ assert.deepEqual(await repo.reconcilePendingChatJobs('fixture'),[]);
+ assert.deepEqual(calls,[]);
+ assert.deepEqual(await repo.reconcilePendingChatJobs('fixture',scope),[]);
+ assert.deepEqual(JSON.parse(raw),[item]);
+ switchDuringLookup=false; alive=true;
+ const rows=await repo.reconcilePendingChatJobs('fixture',scope);
+ assert.equal(rows[0].jobId,'existing');
+ assert.equal(JSON.parse(raw)[0].jobId,'existing');
+ assert.deepEqual(calls,[{idempotencyKey:'key',conversationId:'c',scheduledFor:1111},{idempotencyKey:'key',conversationId:'c',scheduledFor:1111}]);
+});
