@@ -13,6 +13,8 @@ Source validation is not a release approval, a signed build, nor proof that a no
 
 Build 14 reached TestFlight before its production Gateway implemented authenticated capability discovery. The live `/account/capabilities` response was HTTP 404. A signed binary and passing fixture tests did not validate this dependency. The local Gateway repair is account-limited and disabled by default; it is not a production rollout.
 
+Device feedback: On iPad, accepting the terms revealed Sign in with Apple. The user reached AI Data Sharing, where the flow stopped. In the next verification pass, include a fresh Apple sign-in as well as an existing session.
+
 Before building again, use a disposable first-use account and an existing signed-in session against the exact Gateway configured in the candidate. Verify:
 
 - Capability discovery is available and uses the same policy version as the disclosure. OpenRouter is named when in the verified recipient set; list actual downstream recipients and the data/purpose. Do not claim that no other provider receives data if routing allows it. Keep unreviewed routes outside consent-scoped iOS dispatch.

@@ -7786,9 +7786,18 @@ export default function SimpleChatScreen() {
               </Pressable>
             </View>
             {Platform.OS === 'ios' && session?.email ? (
-              <Text testID="ios-account-scroll-hint" style={{ fontFamily: Fonts.sans, fontSize: 13, lineHeight: 18, color: colors.textSecondary, marginTop: 6 }}>
-                Scroll down for Help Center, support, sign out, and account deletion.
-              </Text>
+              <Pressable
+                testID="ios-account-scroll-shortcut"
+                accessibilityRole="button"
+                accessibilityHint="Scrolls to support, sign out, and account deletion."
+                onPress={() => accountScrollRef.current?.scrollToEnd({ animated: true })}
+                style={({ pressed }) => ({ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, maxWidth: '100%', opacity: pressed ? 0.65 : 1 })}
+              >
+                <Text style={{ fontFamily: Fonts.sans, fontSize: 13, lineHeight: 18, color: colors.textSecondary, flexShrink: 1 }}>
+                  Jump to help, support &amp; sign out
+                </Text>
+                <Ionicons name="chevron-down" size={14} color={colors.textSecondary} accessible={false} />
+              </Pressable>
             ) : null}
             {Platform.OS === 'web' ? (
               <View style={{ flexDirection: 'row', gap: 6, marginTop: 16 }}>
