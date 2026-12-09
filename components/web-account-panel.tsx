@@ -5,6 +5,7 @@ import type { AccountInfo, BalanceInfo } from '@/lib/gateway-client';
 import { formatTokenCount } from '@/lib/gateway-client';
 import { cancelTierSubscription, requestTierPaymentLink, requestTierSubscription } from '@/lib/web-payments';
 import { TIER_STORE_PLANS } from '@/lib/plan-catalog';
+import { SupportContact } from '@/components/support-contact';
 
 export function WebAccountPanel({ visible, session, accountInfo, balance, onClose, onRefresh, onSignOut, onSignOutEverywhere, onDeleteAccount, onOpenConsole }: { visible: boolean; session: Session | null; accountInfo: AccountInfo | null; balance: BalanceInfo | null; onClose: () => void; onRefresh: () => Promise<void>; onSignOut: () => void; onSignOutEverywhere: () => void; onDeleteAccount: () => void; onOpenConsole: () => void }) {
   const [tier, setTier] = useState(13);
@@ -42,7 +43,7 @@ export function WebAccountPanel({ visible, session, accountInfo, balance, onClos
         <Pressable onPress={onRefresh} style={styles.link}><Text style={styles.linkText}>Restore purchases / refresh balance</Text></Pressable>
         <Text style={styles.title}>Application access</Text><Text style={styles.muted}>{plan.apps.join(' · ')}</Text><Text style={styles.muted}>Your plan unlocks the applications associated with this tier.</Text>
         {session?.email?.toLowerCase().includes('@ssv.asia') ? <Pressable onPress={onOpenConsole} style={styles.link}><Text style={styles.linkText}>Console</Text></Pressable> : null}
-        <Pressable onPress={() => Linking.openURL('https://wa.me/919914499477')} style={styles.link}><Text style={styles.linkText}>Contact support</Text></Pressable>
+        <SupportContact testID="web-account-support" textColor="#aaa6ff" mutedColor="#a8a8a8" rowStyle={styles.link} />
         <Pressable onPress={onDeleteAccount} style={styles.link}><Text style={styles.danger}>Delete account</Text></Pressable>
         <Pressable onPress={onSignOut} style={styles.link}><Text style={styles.danger}>Sign out</Text></Pressable>
         <Pressable onPress={onSignOutEverywhere} style={styles.link}><Text style={styles.danger}>Sign out of all devices</Text></Pressable>

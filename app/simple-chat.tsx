@@ -33,6 +33,7 @@ import { readUnreadTaskResults, shouldRecordUnreadTaskResult, updateUnreadTaskRe
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
+import { SupportContact } from '@/components/support-contact';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Linking from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
@@ -7745,10 +7746,8 @@ export default function SimpleChatScreen() {
                   <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.text }}>Terms & Conditions</Text>
                   <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary, marginTop: 2 }}>Terms for using Expert AI</Text>
                 </Pressable>
-                <Pressable accessibilityRole="link" accessibilityLabel="Contact Expert AI Support" onPress={() => void openExternalUrl('mailto:mail@ssv.asia?subject=Expert%20AI%20Support', 'Support email')} style={[styles.modelRow, { marginTop: 8, flexDirection: 'column', alignItems: 'flex-start' }]}>
-                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.text }}>Contact Support</Text>
-                  <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary, marginTop: 2 }}>mail@ssv.asia</Text>
-                </Pressable>
+                <SupportContact testID="ios-help-support" textColor={colors.text} mutedColor={colors.textSecondary}
+                  fontFamily={Fonts.sans} rowStyle={[styles.modelRow, { justifyContent: 'center' }]} />
                 <Pressable accessibilityRole="button" onPress={handleAiModelDataPolicy} style={[styles.modelRow, { marginTop: 8, flexDirection: 'column', alignItems: 'flex-start' }]}>
                   <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.text }}>AI Model & Data Policy</Text>
                   <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary, marginTop: 2 }}>How prompts are sent to AI services</Text>
@@ -8066,20 +8065,8 @@ export default function SimpleChatScreen() {
                 </Text>
               )}
             </Pressable> : null}
-            <Pressable
-              onPress={() =>
-                Linking.openURL(
-                  `https://wa.me/919914499477?text=${encodeURIComponent(
-                    `Hi, I need help with Expert AI Chat (${session?.email ?? 'not signed in'}).`,
-                  )}`,
-                )
-              }
-              style={[styles.modelRow, { justifyContent: 'center', marginTop: 16 }]}
-            >
-              <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.text }}>
-                Contact support
-              </Text>
-            </Pressable>
+            <SupportContact testID="account-support" textColor={colors.text} mutedColor={colors.textSecondary}
+              fontFamily={Fonts.sans} rowStyle={[styles.modelRow, { justifyContent: 'center' }]} />
             <Text
               style={{
                 fontFamily: Fonts.sans,
@@ -8869,6 +8856,8 @@ export default function SimpleChatScreen() {
                 Privacy Policy, Terms & Conditions, and support
               </Text>
             </Pressable>
+            <SupportContact testID="help-support" textColor={colors.text} mutedColor={colors.textSecondary}
+              fontFamily={Fonts.sans} rowStyle={[styles.modelRow, { justifyContent: 'center' }]} />
             <Pressable
               onPress={handleAiModelDataPolicy}
               style={[styles.modelRow, { marginTop: 8, flexDirection: 'column', alignItems: 'flex-start' }]}
