@@ -43,3 +43,13 @@ const file = fs.readFileSync(path, 'utf8');
 assert.doesNotMatch(file, /fetch\(|SecureStore|AsyncStorage/);
 assert.doesNotMatch(fs.readFileSync('app/simple-chat.tsx','utf8'), /ios-review-contract-proposal/);
 console.log('PASS unmounted iOS review contract fixtures: versioning and explicit scoped completion only.');
+
+const deadlineAt = Date.UTC(2026, 11, 30, 12);
+assert.equal(decodeDeletionStart(202, {...op, deadlineAt}, true)?.deadlineAt, deadlineAt);
+assert.equal(decodeDeletionStart(202, {...op, deadlineAt: 'someday'}, true), null);
+assert.equal(decodeDeletionStatus(200, {...op, state:'pending', deadlineAt}, op.operationId)?.deadlineAt, deadlineAt);
+assert.equal(decodeDeletionStatus(200, {...op, state:'pending', deadlineAt: 9e15}, op.operationId), null);
+const chatForDeletion = fs.readFileSync('app/simple-chat.tsx','utf8');
+assert.match(chatForDeletion,/onAccepted=\{async \(\{ deadlineAt, receiptSaved \}\)[\s\S]+await signOut\(\)[\s\S]+if \(!receiptSaved\) return;[\s\S]+setAccountOpen\(false\)/);
+assert.match(chatForDeletion,/ios-signed-out-deletion-status/);
+assert.match(chatForDeletion,/Alert\.alert\('Deletion requested'/);

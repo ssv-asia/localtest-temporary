@@ -74,9 +74,13 @@ export function decodeDeletionStatus(httpStatus: number, json: unknown, operatio
   if (httpStatus !== 200 || !value || !opaque(operationId, 1, 100) || value.operationId !== operationId) return null;
   if (value.state !== 'pending' && value.state !== 'completed' && value.state !== 'needs_attention') return null;
   const state = value.state as 'pending' | 'completed' | 'needs_attention';
+  const deadlineAt = value.deadlineAt;
+  if (deadlineAt !== undefined && (typeof deadlineAt !== 'number' || !Number.isSafeInteger(deadlineAt) ||
+      deadlineAt < Date.UTC(2020,0,1) || deadlineAt > Date.UTC(2100,0,1))) return null;
+  const status = { operationId, state, ...(deadlineAt !== undefined ? { deadlineAt } : {}) };
   // Only the verified completion receipt can request this optional next step.
   if (state === 'completed' && value.appleRevocation === 'manual_required') {
-    return { operationId, state, appleRevocation: 'manual_required' as const };
+    return { ...status, appleRevocation: 'manual_required' as const };
   }
-  return { operationId, state };
+  return status;
 }

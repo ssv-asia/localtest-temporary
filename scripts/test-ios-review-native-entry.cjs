@@ -25,11 +25,11 @@ assert.match(freshPair,/await requireVerifiedIosAgentConsent\(true\);\n        c
 assert.match(chat,/onPress=\{handleSignOut\}[\s\S]*?testID="ios-account-delete"[\s\S]*?onPress=\{handleSignOutEverywhere\}/);
 assert.match(chat,/handleDeleteAccountFromHelp = useCallback\(\(\) => \{\n    if \(Platform.OS === 'ios'\) \{ setHelpCenterOpen\(false\); setAccountDeletionOpen\(true\); return; \}/);
 assert.match(settings,/handleDeleteAccount = useCallback\(\(\) => \{\n    if \(Platform.OS === 'ios'\) \{[\s\S]*?iosAccountDeletion: '1'[\s\S]*?return;[\s\S]*?\/account\/delete/);
-assert.match(deletion,/confirmation\.trim\(\) !== 'DELETE'[\s\S]*?text: 'Delete Account', style: 'destructive'[\s\S]*?authorizeDeletionFromRecentSession/);
-assert.doesNotMatch(deletion,/verification code|Manage Apple Subscription/i);
+assert.match(deletion,/Alert\.alert\('Delete Expert AI account\?'[\s\S]*?text: 'Delete Account', style: 'destructive'[\s\S]*?authorizeDeletionFromRecentSession/);
+assert.doesNotMatch(deletion,/verification code|Type DELETE|Manage Apple Subscription/i);
 assert.match(deletion,/uuid\.v4\(\)[\s\S]*?SecureStore\.setItemAsync\(ATTEMPT_KEY[\s\S]*?api\.beginDeletion/);
-assert.match(deletion,/setReceipt\(scoped\)[\s\S]*?onAccepted\(\)/);
+assert.match(deletion,/setReceipt\(scoped\)[\s\S]*?onAccepted\(\{ deadlineAt: accepted.deadlineAt, receiptSaved \}\)/);
 assert.match(deletion,/readDeletionStatus\(receipt.statusToken, receipt.operationId, signal\)/);
-assert.match(deletion,/status === 'completed' \? 'Expert AI confirmed/);
+assert.match(deletion,/status === 'completed' \? 'Your Expert AI account has been deleted/);
 assert.doesNotMatch(deletion,/\/account\/delete['"/`]/);
-console.log('PASS iOS native entry plumbing: drafts, Cloud/paired preflight, deletion reachability, typed confirm + fresh sign-in and scoped status; no legacy iOS delete.');
+console.log('PASS iOS native entry plumbing: drafts, Cloud/paired preflight, deletion reachability, single confirmation + fresh sign-in and scoped status; no legacy iOS delete.');

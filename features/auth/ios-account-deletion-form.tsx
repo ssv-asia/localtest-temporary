@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { uuid } from 'expo-modules-core';
 import { createStagedIosReviewClient, IosReviewContractError } from './ios-review-transport-staged';
@@ -11,20 +11,20 @@ import { openExternalUrl } from '@/lib/open-external-url';
 const APPLE_REVOKE_ACCESS_HELP_URL = 'https://support.apple.com/en-us/102571';
 const api = createStagedIosReviewClient(GATEWAY_BASE_URL, (url, options) => fetch(url, options));
 type Props = { token: string | undefined; account: string | undefined; onClose: () => void;
-  onAccepted: () => Promise<void>; colors: { text: string; textSecondary: string; border: string; errorColor: string } };
+  onAccepted: (result: { deadlineAt?: number; receiptSaved: boolean }) => Promise<void>; colors: { text: string; textSecondary: string; border: string; errorColor: string } };
 
 export function IosAccountDeletionForm({ token, account, onClose, onAccepted, colors }: Props) {
-  const [confirmation, setConfirmation] = useState('');
   const [storedReceipt, setReceipt] = useState<DeletionReceipt | null>(null);
   const [attempt, setAttempt] = useState<DeletionAttempt | null>(null);
   const [checked, setChecked] = useState<{ account: string | undefined; token: string | undefined; failed: boolean } | null>(null);
-  const [verification, setVerification] = useState<{ operationId: string; state: 'pending' | 'completed' | 'needs_attention'; appleRevocation?: 'manual_required' } | null>(null);
+  const [verification, setVerification] = useState<{ operationId: string; state: 'pending' | 'completed' | 'needs_attention'; deadlineAt?: number; appleRevocation?: 'manual_required' } | null>(null);
   const receipt = canShowDeletionReceipt(storedReceipt, account) ? storedReceipt : null;
   const matched = receipt && verification?.operationId === receipt.operationId ? verification : null;
   const status = matched?.state ?? null;
   const appleRevocationRequired = matched?.appleRevocation === 'manual_required';
   const storageReady = !!checked && checked.account === account && checked.token === token;
   const canStart = storageReady && !checked.failed && !receipt && !attempt;
+  const confirmationOpen = useRef(false);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const operation = useRef<AbortController | null>(null);
@@ -33,7 +33,6 @@ export function IosAccountDeletionForm({ token, account, onClose, onAccepted, co
   useEffect(() => () => { operation.current?.abort(); operation.current = null; }, []);
   useEffect(() => {
     let active = true;
-    setConfirmation('');
     setMessage('');
     setBusy(false);
     setChecked(null);
@@ -60,7 +59,7 @@ export function IosAccountDeletionForm({ token, account, onClose, onAccepted, co
       if (operation.current === op) setMessage(error instanceof IosReviewContractError && error.code === 'unsupported'
         ? 'Secure deletion is not available from this Gateway yet. No deletion request was sent.'
         : error instanceof IosReviewContractError && error.code === 'reauthenticate'
-          ? 'Sign in again using your usual sign-in method, then return here. No deletion request was sent.'
+          ? 'Sign in again, then return here. If you used Sign in with Apple, use it again. No deletion request was sent.'
           : typeof errorMessage === 'function' ? errorMessage() : errorMessage);
     } finally {
       clearTimeout(timer);
@@ -68,10 +67,12 @@ export function IosAccountDeletionForm({ token, account, onClose, onAccepted, co
     }
   };
   const submit = () => {
-    if (!token || !account || !canStart || confirmation.trim() !== 'DELETE') return;
-    Alert.alert('Delete Expert AI account?', 'This starts a permanent request to remove account data. It does not cancel your Apple subscription or delete notes stored only on this iPhone or files in your personal GitHub repositories.', [
-      { text: 'Cancel', style: 'cancel' },
+    if (!token || !account || !canStart || operation.current || confirmationOpen.current) return;
+    confirmationOpen.current = true;
+    Alert.alert('Delete Expert AI account?', 'This permanently closes your Expert AI account and requests removal of its data. Cleanup may take up to 30 days. This does not cancel an Apple subscription or remove device-only notes or files in your personal GitHub repositories.', [
+      { text: 'Cancel', style: 'cancel', onPress: () => { confirmationOpen.current = false; } },
       { text: 'Delete Account', style: 'destructive', onPress: () => {
+        confirmationOpen.current = false;
         if (sessionRef.current.token !== token) return;
         let dispatched = false;
         void perform(async (signal) => {
@@ -89,7 +90,6 @@ export function IosAccountDeletionForm({ token, account, onClose, onAccepted, co
           await SecureStore.setItemAsync(ATTEMPT_KEY, JSON.stringify(marker));
           if (signal.aborted || sessionRef.current.token !== token || (await getSession())?.token !== token) return;
           setAttempt(marker);
-          setConfirmation('');
           dispatched = true;
           const accepted = await api.beginDeletion(token, grant, requestId, true, signal);
           const scoped = {owner, operationId: accepted.operationId, statusToken: accepted.statusToken};
@@ -97,14 +97,16 @@ export function IosAccountDeletionForm({ token, account, onClose, onAccepted, co
             setReceipt(scoped);
             setVerification(null);
           }
+          let receiptSaved = false;
           try {
             await SecureStore.setItemAsync(RECEIPT_KEY, JSON.stringify(scoped));
+            receiptSaved = true;
             await SecureStore.deleteItemAsync(ATTEMPT_KEY);
           } catch {
             if (sessionRef.current.token === token) setMessage('This iPhone could not save the status receipt. Keep this screen open to check status.');
           }
           if (sessionRef.current.token !== token || (await getSession())?.token !== token) return;
-          await onAccepted().catch(() => { setMessage('This iPhone could not clear the current sign-in after receiving the deletion receipt. Close Expert AI before continuing.'); });
+          await onAccepted({ deadlineAt: accepted.deadlineAt, receiptSaved }).catch(() => { setMessage('This iPhone could not clear the current sign-in after receiving the deletion receipt. Close Expert AI before continuing.'); });
         }, () => dispatched
           ? 'Could not verify whether the request was received. No additional request was sent. Use the support reference below if you do not have a status receipt.'
           : 'Could not verify your sign-in. No deletion request was sent.');
@@ -128,9 +130,11 @@ export function IosAccountDeletionForm({ token, account, onClose, onAccepted, co
     <Text accessibilityRole="header" style={[styles.title,{color:colors.text}]}>Delete Account</Text>
     {receipt ? <>
       <Text accessibilityRole="alert" style={{color:colors.text}}>
-        {status === 'completed' ? 'Expert AI confirmed that your account deletion is complete.'
+        {status === 'completed' ? 'Your Expert AI account has been deleted.'
           : status === 'needs_attention' ? 'Your deletion needs attention and is not complete. Contact Expert AI support.'
-          : status === 'pending' ? 'Expert AI received your deletion request. It is pending, not complete.'
+          : status === 'pending' ? matched?.deadlineAt
+            ? 'Deletion is underway. Expected completion by ' + new Date(matched.deadlineAt).toLocaleDateString() + '.'
+            : 'Expert AI received your deletion request. It is pending, not complete.'
           : 'A deletion receipt is available. Check its status to see what Expert AI has confirmed.'}
       </Text>
       {status === 'completed' && appleRevocationRequired ? <>
@@ -150,11 +154,8 @@ export function IosAccountDeletionForm({ token, account, onClose, onAccepted, co
         : <Text style={{color:colors.textSecondary}}>The unresolved request belongs to a different sign-in on this iPhone.</Text>}
       <Text style={{color:colors.textSecondary}}>Contact Expert AI support if you cannot check a saved receipt.</Text>
     </> : token && account ? <>
-      <Text style={{color:colors.textSecondary}}>Type DELETE and confirm to request permanent deletion of your Expert AI account.</Text>
-      <TextInput accessibilityLabel="Type DELETE to confirm" value={confirmation} onChangeText={setConfirmation}
-        autoCapitalize="characters" autoCorrect={false} editable={!busy} maxLength={12} placeholder="DELETE"
-        placeholderTextColor={colors.textSecondary} style={[styles.action,{color:colors.text,borderColor:colors.border}]} />
-      {button('Review and confirm deletion',submit,busy || confirmation.trim() !== 'DELETE',true)}
+      <Text style={{color:colors.textSecondary}}>Permanently remove your Expert AI account and its associated data.</Text>
+      {button('Delete Account…',submit,busy,true)}
     </> : <Text style={{color:colors.text}}>Sign in to request account deletion.</Text>}
     {busy ? <ActivityIndicator accessibilityLabel="Checking account deletion" /> : null}
     {message ? <Text accessibilityRole="alert" style={{color:colors.text}}>{message}</Text> : null}

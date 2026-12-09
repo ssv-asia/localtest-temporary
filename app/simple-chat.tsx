@@ -3,6 +3,7 @@ import { AdminMemberUsagePanel } from '@/features/admin/admin-member-usage-panel
 import { IosAiConsentModal } from '@/features/auth/ios-ai-consent-modal';
 import { useVerifiedIosConsent } from '@/features/auth/use-verified-ios-consent';
 import { IosAccountDeletionForm } from '@/features/auth/ios-account-deletion-form';
+import { readIosDeletionRecovery } from '@/features/auth/ios-deletion-recovery';
 import { IosAccountTerms } from '@/features/auth/ios-account-terms';
 import { useIosComposerInset } from '@/features/chat/ios-composer-inset';
 import { Component, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -1740,6 +1741,9 @@ export default function SimpleChatScreen() {
   const [modelId, setModelId] = useState(DEFAULT_MODEL_ID);
   const [accountOpen, setAccountOpen] = useState(false);
   const [accountDeletionOpen, setAccountDeletionOpen] = useState(false);
+  const accountDeletionNoticeRef = useRef<{ deadlineAt?: number } | null>(null);
+  const openDeletionAfterSignInDismissRef = useRef(false);
+  const [hasDeletionStatus, setHasDeletionStatus] = useState(false);
   const openConsentAfterAccountDismissRef = useRef(false);
   useEffect(() => { if (!accountOpen) setAccountDeletionOpen(false); }, [accountOpen]);
   const accountScrollRef = useRef<ScrollView | null>(null);
@@ -1800,6 +1804,14 @@ export default function SimpleChatScreen() {
   const [adminCrashes, setAdminCrashes] = useState<CrashRecord[] | null>(null);
 
   const [signInOpen, setSignInOpen] = useState(false);
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || !signInOpen || session) return;
+    let active = true;
+    void readIosDeletionRecovery(SecureStore, undefined).then(saved => {
+      if (active) setHasDeletionStatus(!!(saved.receipt || saved.attempt));
+    }, () => { if (active) setHasDeletionStatus(false); });
+    return () => { active = false; setHasDeletionStatus(false); };
+  }, [signInOpen, session]);
   const [accountMode, setAccountMode] = useState<'create' | 'signin'>('create');
   const [signInEmail, setSignInEmail] = useState('');
   const [signInCode, setSignInCode] = useState('');
@@ -7756,6 +7768,17 @@ export default function SimpleChatScreen() {
 
       {/* Account sheet */}
       <Modal visible={accountOpen} transparent animationType="slide" onDismiss={() => {
+        const deletionNotice = accountDeletionNoticeRef.current;
+        if (deletionNotice) {
+          accountDeletionNoticeRef.current = null;
+          Alert.alert('Deletion requested', deletionNotice.deadlineAt
+            ? 'You’re signed out. Account cleanup is underway. Expected completion by ' + new Date(deletionNotice.deadlineAt).toLocaleDateString() + '.'
+            : 'You’re signed out. Account cleanup is underway. Check its status for updates.', [
+            { text: 'Check status', onPress: () => { setAccountDeletionOpen(true); setAccountOpen(true); } },
+            { text: 'OK', style: 'cancel' },
+          ]);
+          return;
+        }
         if (openConsentAfterAccountDismissRef.current) {
           openConsentAfterAccountDismissRef.current = false;
           setShowAiDisclaimer(true);
@@ -7771,13 +7794,27 @@ export default function SimpleChatScreen() {
             {Platform.OS === 'ios' && accountDeletionOpen ? (
               <IosAccountDeletionForm token={token || undefined} account={session?.email} colors={colors}
                 onClose={() => setAccountDeletionOpen(false)}
-                onAccepted={async () => {
-                  // A receipt is pending, not completed. Stop authenticated
-                  // UI activity without claiming local files were erased.
+                onAccepted={async ({ deadlineAt, receiptSaved }) => {
+                  // Sign out only after the Gateway returned its scoped receipt.
+                  // The old session is now fenced; do not erase device-only notes.
                   verifiedIosConsent.reset();
                   setSession(null);
                   setBalance(null);
-                  try { await signOut(); } finally { await clearGoogleAccount(); }
+                  await signOut();
+                  await clearGoogleAccount().catch(() => {});
+                  if (!receiptSaved) return; // Keep the in-memory receipt visible.
+                  openConsentAfterAccountDismissRef.current = false;
+                  accountDeletionNoticeRef.current = { deadlineAt };
+                  const id = makeConversationId();
+                  loadedConversationIdRef.current = id;
+                  setConversationId(id);
+                  setMessages([]);
+                  setInput('');
+                  setError(null);
+                  setEditingMessageId(null);
+                  setHistoryOpen(false);
+                  setAccountDeletionOpen(false);
+                  setAccountOpen(false);
                 }} />
             ) : Platform.OS === 'ios' && helpCenterOpen ? (
               <ScrollView
@@ -8754,6 +8791,12 @@ export default function SimpleChatScreen() {
         animationType="fade"
         onRequestClose={() => setSignInOpen(false)}
         onDismiss={() => {
+          if (openDeletionAfterSignInDismissRef.current) {
+            openDeletionAfterSignInDismissRef.current = false;
+            setAccountDeletionOpen(true);
+            setAccountOpen(true);
+            return;
+          }
           if (!pendingTrialGateRef.current) return;
           pendingTrialGateRef.current = false;
           setTrialGateOpen(true);
@@ -8921,6 +8964,13 @@ export default function SimpleChatScreen() {
                 <Text style={{ fontFamily: Fonts.sans, fontSize: 13, color: colors.accent, textDecorationLine: 'underline' }}>
                   {accountMode === 'create' ? 'Already have an account? Sign in' : 'New to ssv.asia? Create an account'}
                 </Text>
+              </Pressable>
+            ) : null}
+            {Platform.OS === 'ios' && !session && hasDeletionStatus ? (
+              <Pressable accessibilityRole="button" testID="ios-signed-out-deletion-status"
+                style={[styles.modelRow, { justifyContent: 'center', marginTop: 8 }]}
+                onPress={() => { openDeletionAfterSignInDismissRef.current = true; setSignInOpen(false); }}>
+                <Text style={{ color: colors.textSecondary }}>Check account deletion status</Text>
               </Pressable>
             ) : null}
             </ScrollView>
