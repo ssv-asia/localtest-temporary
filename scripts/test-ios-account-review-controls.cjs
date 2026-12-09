@@ -1,6 +1,13 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const screen = fs.readFileSync('app/simple-chat.tsx','utf8');
+const accountSheet = screen.slice(screen.indexOf('{/* Account sheet */}'));
+const accountHome = accountSheet.slice(accountSheet.indexOf('ref={accountScrollRef}'));
+const hint = accountHome.indexOf('testID="ios-account-scroll-hint"');
+assert.ok(accountHome.indexOf("{session?.email ?? ''}") >= 0 && hint > accountHome.indexOf("{session?.email ?? ''}"));
+assert.ok(/Platform\.OS === 'ios' && session\?\.email \? \(\s*<Text $/.test(accountHome.slice(0,hint)));
+assert.ok(accountHome.includes("Scroll down for Help Center, support, sign out, and account deletion."));
+assert.match(accountHome.slice(hint), /account-help-center[\s\S]*?onPress=\{handleSignOut\}[\s\S]*?testID="ios-account-delete"/);
 const terms = fs.readFileSync('features/auth/ios-account-terms.tsx','utf8');
 const actions = fs.readFileSync('features/auth/ios-account-management-actions.tsx','utf8');
 assert.match(terms,/accessibilityRole="checkbox"/);

@@ -7785,6 +7785,11 @@ export default function SimpleChatScreen() {
                 {refreshingAccount ? <ActivityIndicator size="small" color={colors.accent} /> : <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.accent }}>↻ Reload</Text>}
               </Pressable>
             </View>
+            {Platform.OS === 'ios' && session?.email ? (
+              <Text testID="ios-account-scroll-hint" style={{ fontFamily: Fonts.sans, fontSize: 13, lineHeight: 18, color: colors.textSecondary, marginTop: 6 }}>
+                Scroll down for Help Center, support, sign out, and account deletion.
+              </Text>
+            ) : null}
             {Platform.OS === 'web' ? (
               <View style={{ flexDirection: 'row', gap: 6, marginTop: 16 }}>
                 {([
