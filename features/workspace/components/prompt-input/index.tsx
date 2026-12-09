@@ -201,6 +201,7 @@ export function PromptInput({
   const toolbarHiddenKeepLayout = !isWideScreen && !!mobileSheet;
   const iosCloud = Platform.OS === "ios" && cloudMode;
   const compactCloudControls = iosCloud && !!agentConfigOverride && (isFocused || keyboardVisible);
+  const compactPairedControls = Platform.OS === "ios" && !cloudMode && (isFocused || keyboardVisible);
   const compactModelName = agentConfig.state?.model?.name || "Expert AI";
   const toolbarCollapsed = !isWideScreen && hideBottomForKeyboard;
   const toolbarOverlap = Platform.OS === "web" || isWideScreen ? -4 : -1;
@@ -767,7 +768,21 @@ export function PromptInput({
         </Animated.View>
       </View>
 
-      {(cloudMode && !agentConfigOverride) || compactCloudControls ? null : <View
+      {compactPairedControls && <View style={styles.compactPairedRow}>
+        {!!sessionId && sessionReady ? <Pressable testID="ios-paired-composer-model" accessibilityRole="button"
+          accessibilityLabel={"Choose model. Current model: " + compactModelName}
+          onPress={() => { inputRef.current?.blur(); Keyboard.dismiss(); setMobileSheet("model"); }}
+          style={styles.compactModel}>
+          <Text numberOfLines={1} style={{ color: theme.textSecondary, flexShrink: 1, fontFamily: Fonts.sansMedium, fontSize: 12 }}>{compactModelName}</Text>
+          <ChevronDown size={13} color={theme.textMuted} />
+        </Pressable> : <View style={{ flex: 1 }} />}
+        <Pressable testID="ios-paired-dismiss-keyboard" accessibilityRole="button" accessibilityLabel="Hide keyboard"
+          onPress={() => { inputRef.current?.blur(); Keyboard.dismiss(); }} style={styles.compactKeyboardButton}>
+          <KeyboardOff size={19} color={theme.textMuted} />
+        </Pressable>
+      </View>}
+
+      {(cloudMode && !agentConfigOverride) || compactPairedControls || compactCloudControls ? null : <View
         style={[
           styles.bottomControlsWrap,
           toolbarPopoverOpen && styles.bottomControlsWrapElevated,
@@ -886,6 +901,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingBottom: 10,
   },
+  compactPairedRow: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end" },
   compactModel: { flex: 1, minWidth: 44, minHeight: 44, flexDirection: "row", gap: 4, alignItems: "center", justifyContent: "center" },
   compactKeyboardButton: { width: 44, minHeight: 44, justifyContent: "center", alignItems: "center" },
   attachButton: {
