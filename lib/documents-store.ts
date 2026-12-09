@@ -100,17 +100,14 @@ async function readAll(): Promise<StoredDocument[]> {
   return cache;
 }
 
-async function writeAll(update: StoredDocument[] | ((current: StoredDocument[]) => StoredDocument[]), requirePersistence = false): Promise<void> {
+async function writeAll(update: StoredDocument[] | ((current: StoredDocument[]) => StoredDocument[])): Promise<void> {
   const operation = writeChain.then(async () => {
     const docs = typeof update === 'function' ? update([...await readAll()]) : update;
     const bounded = docs
       .slice()
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, MAX_DOCUMENTS);
-    if (requirePersistence && Platform.OS !== 'ios') {
-      await writeKey(JSON.stringify(bounded));
-      cache = bounded;
-    } else if (Platform.OS === 'ios') {
+    if (Platform.OS === 'ios') {
       try {
         await writeKey(JSON.stringify(bounded));
       } catch (error) {
@@ -138,13 +135,13 @@ export async function getDocument(id: string): Promise<StoredDocument | null> {
   return all.find((d) => d.id === id) ?? null;
 }
 
-export async function saveDocument(doc: StoredDocument, options?: { requirePersistence?: boolean }): Promise<void> {
+export async function saveDocument(doc: StoredDocument): Promise<void> {
   await writeAll((current) => {
     const idx = current.findIndex((document) => document.id === doc.id);
     if (idx >= 0) current[idx] = doc;
     else current.unshift(doc);
     return current;
-  }, options?.requirePersistence);
+  });
 }
 
 export async function deleteDocument(id: string): Promise<void> {

@@ -51,7 +51,6 @@ export function SidePanel({
   onOpenConversation,
   onNewChatInProject,
   onOpenArchiveFile,
-  onOpenStarterDemo,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -66,7 +65,6 @@ export function SidePanel({
   onNewChatInProject: (projectId: string) => void;
   /** A file was picked in the GitHub/Archives tab — parent loads it into chat. */
   onOpenArchiveFile: (archive: Archive | ManagedArchive, path: string) => void;
-  onOpenStarterDemo: () => void;
 }) {
   const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -497,7 +495,7 @@ export function SidePanel({
             )}
           </ScrollView>
         ) : tab === 'github' ? (
-          <GithubPanel colors={colors} onOpenFile={onOpenArchiveFile} onOpenStarterDemo={onOpenStarterDemo} />
+          <GithubPanel colors={colors} onOpenFile={onOpenArchiveFile} />
         ) : selectedProjectId ? (
           (() => {
             const project = projects.find((p) => p.id === selectedProjectId);
