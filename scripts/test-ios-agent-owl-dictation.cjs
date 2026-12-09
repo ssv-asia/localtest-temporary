@@ -11,6 +11,9 @@ assert.doesNotMatch(owl, /onSend|router\.|ExpoSpeechRecognitionModule/);
 const input = read('features/workspace/components/prompt-input/index.tsx');
 assert.match(input, /Platform.OS !== "ios" \|\| screenFocused/);
 assert.match(input, /controlsRef=\{nativeVoiceControlsRef\}[\s\S]*onTranscript=\{handleNativeSpeechTranscript\}/);
+assert.match(input, /!screenFocused \|\| !active \|\| active.key !== draftKey/);
+assert.match(input, /getText\(draftKey\) !== active.last[\s\S]*iosSpeechDraft.current = null;[\s\S]*setText\(active.last\)/);
+assert.doesNotMatch(input, /console\.(log|info|debug)\(/);
 for (const file of [
   'app/(app)/agent-chat/index.tsx',
   'app/(app)/agent-chat/[sessionId].tsx',

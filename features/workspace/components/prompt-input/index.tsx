@@ -299,20 +299,42 @@ export function PromptInput({
   const textBeforeSpeechRef = useRef("");
   const handleSpeechInterim = useCallback((interim: string) => {
     const result = textBeforeSpeechRef.current + (textBeforeSpeechRef.current ? " " : "") + interim;
-    console.log('[UI-STT] handleSpeechInterim:', JSON.stringify({ base: textBeforeSpeechRef.current, interim, result }));
     setText(result);
   }, [setText]);
   const handleSpeechFinal = useCallback((final: string) => {
     const base = textBeforeSpeechRef.current;
     const newText = base + (base ? " " : "") + final;
-    console.log('[UI-STT] handleSpeechFinal:', JSON.stringify({ base, final, newText }));
     setText(newText);
     textBeforeSpeechRef.current = newText;
   }, [setText]);
+  const iosSpeechDraft = useRef<{ key: string; base: string; last: string } | null>(null);
+  useEffect(() => {
+    iosSpeechDraft.current = null;
+  }, [draftKey, screenFocused]);
+  const handleNativeSpeechStart = () => {
+    const base = useDraftStore.getState().getText(draftKey);
+    textBeforeSpeechRef.current = base;
+    if (Platform.OS === 'ios') iosSpeechDraft.current = { key: draftKey, base, last: base };
+    setNativeSpeechError(null);
+  };
   const handleNativeSpeechTranscript = useCallback((transcript: string) => {
+    const phrase = transcript.trim();
+    if (!phrase) return;
+    if (Platform.OS === 'ios') {
+      const active = iosSpeechDraft.current;
+      if (!screenFocused || !active || active.key !== draftKey) return;
+      // Ignore late speech if the draft was edited or sent while the mic was active.
+      if (useDraftStore.getState().getText(draftKey) !== active.last) {
+        iosSpeechDraft.current = null;
+        return;
+      }
+      active.last = active.base + (active.base ? " " : "") + phrase;
+      setText(active.last);
+      return;
+    }
     const base = textBeforeSpeechRef.current;
-    setText(base + (base ? " " : "") + transcript.trim());
-  }, [setText]);
+    setText(base + (base ? " " : "") + phrase);
+  }, [draftKey, screenFocused, setText]);
   const {
     isListening, start: startListening, stop: stopListening,
     error: speechError, clearError: clearSpeechError, audioLevel,
@@ -667,7 +689,7 @@ export function PromptInput({
               controlsRef={nativeVoiceControlsRef}
               onListeningChange={onNativeVoiceListeningChange}
               onTranscript={handleNativeSpeechTranscript}
-              onStart={() => { textBeforeSpeechRef.current = text; setNativeSpeechError(null); }}
+              onStart={handleNativeSpeechStart}
               onError={setNativeSpeechError}
             />
           ) : isListening ? (
