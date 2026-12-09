@@ -39,6 +39,7 @@ import * as Linking from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
 import { openExternalUrl } from '@/lib/open-external-url';
 import { imageReferenceSearchUrl } from '@/features/chat/image-reference-search';
+import { GoogleWebSearchSheet } from '@/features/chat/google-web-search-sheet';
 import { ENABLE_NATIVE_OPENUI, NATIVE_OPENUI_INSTRUCTION, requestsOpenUiSource, splitOpenUiAnswer } from '@/features/openui/contract';
 import { NativeOpenUiCard } from '@/features/openui/native-card';
 
@@ -168,6 +169,7 @@ import { useScheduledTasksStore, type ScheduledTask } from '@/features/scheduled
 import { PlannerSheet, type PlannerTab } from '@/features/planner/planner-sheet';
 import { NoteWriter, type NoteWriterAction } from '@/features/daily-notes/note-writer';
 import { EditorKeyboardViewport } from '@/features/writing/editor-keyboard-viewport';
+import { AccountSheetFrame } from '@/features/auth/account-sheet-frame';
 import { iosArchiveSavePresentation } from '@/features/archives/archive-save-presentation';
 import { DocumentEditorInput, type DocumentEditorHandle } from '@/features/archives/document-editor-input';
 import { ExtractedTasksSheet } from '@/features/daily-notes/extracted-tasks-sheet';
@@ -1332,6 +1334,7 @@ export default function SimpleChatScreen() {
   // this fills the actual gap, which was "I remember something was said further
   // up in THIS chat" with no way to find it besides scrolling.
   const [inChatSearchOpen, setInChatSearchOpen] = useState(false);
+  const [webSearchConversationId, setWebSearchConversationId] = useState<string | null>(null);
   const [imageSearchActive, setImageSearchActive] = useState(false);
   const [imageSearchQuery, setImageSearchQuery] = useState('');
   const imageSearchOpening = useRef(false);
@@ -1875,6 +1878,14 @@ export default function SimpleChatScreen() {
     ? (TIER_LABELS[effectiveTier] ?? effectiveTier)
     : balanceToken === session?.token ? 'Plan unavailable' : 'Loading plan…';
   const visibleAccountInfo = accountInfoToken === session?.token ? accountInfo : null;
+  const legacyGrant = visibleAccountInfo?.legacyGrant;
+  const iosLegacyTotal = (legacyGrant?.free ?? 0) + (legacyGrant?.pro ?? 0) + (legacyGrant?.foundation ?? 0);
+  const iosLegacyUsed = (legacyGrant?.freeUsed ?? 0) + (legacyGrant?.proUsed ?? 0) + (legacyGrant?.foundationUsed ?? 0);
+  const closeAccountSheet = useCallback(() => {
+    setHelpCenterOpen(false);
+    setAccountDeletionOpen(false);
+    setAccountOpen(false);
+  }, []);
 
   useEffect(() => {
     // Warm Play Billing while the user is in chat, so opening the account sheet
@@ -5257,6 +5268,18 @@ export default function SimpleChatScreen() {
     return () => clearTimeout(timer);
   }, [notificationOpenTarget, appLockChecked, isLocked, session, onboardingOpen, router]);
   const waitingForNotificationChat = !!notificationOpenTarget && resolvedNotificationTimeout !== notificationOpenTarget;
+  const searchReady = hydratedLastConversation && !waitingForNotificationChat;
+  const canSearchGoogle = searchReady && messages.length === 0 && !currentConversationBusy
+    && !currentConversationStreaming && !currentConversationDurableJobActive;
+  const webSearchOpen = canSearchGoogle && !onboardingOpen && webSearchConversationId === conversationId;
+  const closeWebSearch = useCallback(() => setWebSearchConversationId(null), []);
+  useEffect(() => {
+    if (!webSearchOpen) closeWebSearch();
+  }, [webSearchOpen, closeWebSearch]);
+  useEffect(() => {
+    setInChatSearchOpen(false);
+    setInChatQuery('');
+  }, [conversationId]);
   useEffect(() => {
     if (Platform.OS !== 'ios' || !openScheduledTasksId || !session || !appLockChecked || isLocked || onboardingOpen || !scheduledTasksLoaded) return;
     const task = useScheduledTasksStore.getState().tasks.find(item => item.id === openScheduledTasksId);
@@ -6393,7 +6416,9 @@ export default function SimpleChatScreen() {
         </Pressable>
       </View>
 
-      {inChatSearchOpen ? (
+      {webSearchOpen ? <GoogleWebSearchSheet colors={colors} onClose={closeWebSearch} /> : null}
+
+      {inChatSearchOpen && !canSearchGoogle ? (
         <View
           style={{
             flexDirection: 'row',
@@ -6729,7 +6754,7 @@ export default function SimpleChatScreen() {
 
       <CompanionSlot surface="simple-chat"
         blocked={!taskViewFocused || !appLockChecked || isLocked || !!activeDocument || docFullView
-          || historyOpen || inChatSearchOpen || scheduleNewOpen || plannerOpen || noteWriterOpen || extractOpen
+          || historyOpen || inChatSearchOpen || webSearchOpen || scheduleNewOpen || plannerOpen || noteWriterOpen || extractOpen
           || accountOpen || accountDeletionOpen || settingsOpen || sidePanelOpen || adminOpen || signInOpen
           || onboardingOpen || assistantOpen || trialGateOpen || helpCenterOpen || showAiDisclaimer}
         busy={agentPhase !== 'idle' || currentConversationDurableJobActive || currentConversationBusy}
@@ -7107,10 +7132,17 @@ export default function SimpleChatScreen() {
         </Pressable>
         <Pressable
           onLayout={(event) => registerOnboardingChild('search', 'toolbar', event.nativeEvent.layout)}
-          onPress={() => setInChatSearchOpen((v) => !v)}
+          onPress={() => {
+            if (canSearchGoogle) {
+              Keyboard.dismiss();
+              setWebSearchConversationId(conversationId);
+            } else setInChatSearchOpen((v) => !v);
+          }}
+          disabled={!searchReady}
           hitSlop={8}
+          testID="simple-chat-search"
           accessibilityRole="button"
-          accessibilityLabel="Search this chat"
+          accessibilityLabel={canSearchGoogle ? 'Search on Google' : 'Search this chat'}
           style={({ pressed }) => [styles.iconButton, { opacity: pressed ? 0.6 : 1 }]}
         >
           <Ionicons name="search-outline" size={22} color={colors.text} />
@@ -7702,11 +7734,12 @@ export default function SimpleChatScreen() {
           openConsentAfterAccountDismissRef.current = false;
           setShowAiDisclaimer(true);
         }
-      }} onRequestClose={() => { setHelpCenterOpen(false); setAccountOpen(false); }}>
+      }} onRequestClose={closeAccountSheet}>
         <View style={styles.overlay}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close account" style={StyleSheet.absoluteFillObject} onPress={() => { setHelpCenterOpen(false); setAccountOpen(false); }} />
-          <View style={[styles.sheet, { backgroundColor: colors.sheetBackground, maxHeight: '92%' }]}>
-            <View style={[styles.sheetHandle, { backgroundColor: colors.sheetHandle }]} />
+          <Pressable accessibilityRole="button" accessibilityLabel="Close account" style={StyleSheet.absoluteFillObject} onPress={closeAccountSheet} />
+          <AccountSheetFrame visible={accountOpen} onClose={closeAccountSheet} closeColor={colors.textSecondary}
+            style={[styles.sheet, { backgroundColor: colors.sheetBackground, maxHeight: '92%' }]}
+            handleStyle={[styles.sheetHandle, { backgroundColor: colors.sheetHandle }]}>
             {/* iOS presents one native Modal at a time reliably. Keep Help Center
                 inside this account sheet instead of stacking another Modal above it. */}
             {Platform.OS === 'ios' && accountDeletionOpen ? (
@@ -7839,11 +7872,15 @@ export default function SimpleChatScreen() {
               {visibleAccountInfo?.planLabel || effectiveTierLabel}
               </Text>
               <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary, marginTop: 5 }}>
-              {visibleAccountInfo?.expires ? `Renews/expires ${new Date(visibleAccountInfo.expires).toLocaleDateString()}` : balance?.passActive ? `${formatDuration(balance.secondsLeft ?? 0)} left on ${balance.monthly ? 'monthly plan' : 'pass'}` : 'No paid plan yet'}
+              {visibleAccountInfo?.expires ? `${Platform.OS === 'ios' ? 'Plan access through' : 'Renews/expires'} ${new Date(visibleAccountInfo.expires).toLocaleDateString()}` : balance?.passActive ? `${formatDuration(balance.secondsLeft ?? 0)} left on ${balance.monthly ? 'monthly plan' : 'pass'}` : 'No paid plan yet'}
               </Text>
               {visibleAccountInfo?.expert_ai?.total ? (
                 <Text style={{ fontFamily: Fonts.sans, fontSize: 13, color: colors.textSecondary, marginTop: 10 }}>
                   {formatTokenCount(visibleAccountInfo.expert_ai.used)} / {formatTokenCount(visibleAccountInfo.expert_ai.total)} tokens used
+                </Text>
+              ) : Platform.OS === 'ios' && iosLegacyTotal > 0 ? (
+                <Text style={{ fontFamily: Fonts.sans, fontSize: 13, color: colors.textSecondary, marginTop: 10 }}>
+                  {formatTokenCount(iosLegacyUsed)} / {formatTokenCount(iosLegacyTotal)} tokens used
                 </Text>
               ) : balance?.community ? (
                 <Text style={{ fontFamily: Fonts.sans, fontSize: 13, color: colors.textSecondary, marginTop: 10 }}>
@@ -7932,7 +7969,7 @@ export default function SimpleChatScreen() {
               </View>
             ) : null}
 
-            {visibleAccountInfo ? (
+            {Platform.OS !== 'ios' && visibleAccountInfo ? (
               <View style={{ marginTop: 16 }}>
                 {visibleAccountInfo.expires ? (
                   <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary, marginBottom: 8 }}>
@@ -8146,7 +8183,7 @@ export default function SimpleChatScreen() {
             </> : null}
             </ScrollView>
             )}
-          </View>
+          </AccountSheetFrame>
         </View>
       </Modal>
 
