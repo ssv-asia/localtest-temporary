@@ -25,14 +25,8 @@ export async function checkProductionIosCapabilities({token, fetcher = fetch, re
   if (!requireFullAgent) return;
   if (cap.supportsIosCloudDurableJobs !== true || cap.supportsPairedIosAiConsent !== true)
     throw new Error('Signed-in Cloud jobs and paired Agent consent are not both enabled.');
-  const vault = await fetcher('https://api.ssv.asia/v1/vault/access', {
-    headers: {Authorization: 'Bearer ' + token}, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(15000),
-  });
-  if (vault.status !== 200 || !/\bno-store\b/i.test(vault.headers.get('cache-control') ?? ''))
-    throw new Error('Private vault status is not available for the release-test account.');
-  const access = await vault.json();
-  if (access?.ok !== true || access.aec !== true || access.aiSynthesis !== false)
-    throw new Error('Scoped first-party AEC search is not ready.');
+  // Personal GitHub indexing and optional, entitled vault access are backend administration.
+  // Neither is a prerequisite for the native distribution build.
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
