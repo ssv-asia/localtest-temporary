@@ -37,6 +37,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { SupportContact } from '@/components/support-contact';
 import * as FileSystem from 'expo-file-system/legacy';
+import { hasCompletedIosOnboarding, markIosOnboardingCompleted } from '@/features/onboarding/ios-onboarding-completion';
 import * as Linking from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
 import { openExternalUrl } from '@/lib/open-external-url';
@@ -1961,15 +1962,14 @@ export default function SimpleChatScreen() {
     return () => subscription.remove();
   }, []);
 
-  // iOS shows the introduction only on first run. Its completion flag is
-  // independent of authentication so signing out does not replay onboarding.
-  // Other platforms retain their established signed-out onboarding behavior.
+  // The first-run marker lives in the app container, not Keychain. A
+  // Keychain account can survive deletion; it must not hide a fresh tour.
   useEffect(() => {
     if (Platform.OS !== 'ios') return;
     let active = true;
-    void SecureStore.getItemAsync('ios_onboarding_seen_v1')
-      .then((value) => {
-        if (active) setOnboardingSeen(value === 'true');
+    void hasCompletedIosOnboarding()
+      .then((seen) => {
+        if (active) setOnboardingSeen(seen);
       })
       .catch((error) => {
         console.warn('[Onboarding] Could not read first-run state:', error);
@@ -1982,30 +1982,25 @@ export default function SimpleChatScreen() {
 
   useEffect(() => {
     if (!sessionResolved) return;
-    if (session) {
-      setOnboardingOpen(false);
-      return;
-    }
     if (Platform.OS === 'ios') {
       if (!onboardingPreferenceLoaded) return;
-      if (onboardingSeen) {
-        setOnboardingOpen(false);
-        return;
-      }
+      setOnboardingOpen(!onboardingSeen);
+      return;
     }
-    setOnboardingOpen(true);
+    // Android and web retain their signed-out onboarding behavior.
+    setOnboardingOpen(!session);
   }, [session, sessionResolved, onboardingPreferenceLoaded, onboardingSeen]);
 
   const dismissOnboarding = useCallback(async () => {
+    setOnboardingOpen(false);
     if (Platform.OS === 'ios') {
+      setOnboardingSeen(true);
       try {
-        await SecureStore.setItemAsync('ios_onboarding_seen_v1', 'true');
-        setOnboardingSeen(true);
+        await markIosOnboardingCompleted();
       } catch (error) {
         console.warn('[Onboarding] Could not save first-run state:', error);
       }
     }
-    setOnboardingOpen(false);
   }, []);
 
   useEffect(() => {
