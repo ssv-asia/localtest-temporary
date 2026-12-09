@@ -8,7 +8,8 @@
 // real enforcement is entirely server-side and does not depend on that check.
 import { friendlyNetworkError, resilientFetch } from './gateway-client';
 
-async function adminFetch<T>(token: string, path: string, init?: RequestInit): Promise<T> {
+export async function adminFetch<T>(token: string, path: string, init?: RequestInit): Promise<T> {
+  const isWrite = Boolean(init?.method && init.method.toUpperCase() !== "GET");
   let response: Response;
   try {
     // Route through resilientFetch: custom-domain primary + workers.dev fallback +
@@ -24,9 +25,10 @@ async function adminFetch<T>(token: string, path: string, init?: RequestInit): P
           ...(init?.headers || {}),
         },
       } as Parameters<typeof resilientFetch>[1],
-      { attemptTimeoutMs: 15000, retries: 2 },
+      { attemptTimeoutMs: 15000, retries: isWrite ? 0 : 2, singleAttempt: isWrite, signal: init?.signal ?? undefined },
     );
   } catch (err) {
+    if (isWrite) throw new Error("The change could not be confirmed. Look up the member before trying again.");
     throw new Error(friendlyNetworkError(err));
   }
   const data = await response.json().catch(() => ({}));
@@ -49,6 +51,7 @@ export interface AdminMember {
   budgets: Record<string, number>;
   used: Record<string, number>;
   opusCap?: number;
+  tierLabel?: string;
 }
 
 export function lookupMember(token: string, email: string): Promise<AdminMember> {
@@ -71,6 +74,26 @@ export function grantPass(token: string, email: string, tier: string, hours?: nu
     method: 'POST',
     body: JSON.stringify({ email, tier, ...(hours ? { hours } : {}) }),
   });
+}
+
+export const EXPERT_ADMIN_PLANS = [
+  { index: 11, name: 'Essential' },
+  { index: 12, name: 'Pro' },
+  { index: 13, name: 'Max' },
+  { index: 14, name: 'Founder' },
+] as const;
+
+export async function grantExpertAdminPlan(token: string, memberEmail: string, tierIdx: number): Promise<void> {
+  const email = memberEmail.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !EXPERT_ADMIN_PLANS.some(plan => plan.index === tierIdx)) {
+    throw new Error('Choose a verified member and an Expert AI plan.');
+  }
+  const result = await adminFetch<{ ok?: boolean; email?: string }>(token, '/admin/grant-tier', {
+    method: 'POST', body: JSON.stringify({ email, tierIdx, hours: 720 }),
+  });
+  if (result.ok !== true || result.email !== email) {
+    throw new Error('The change could not be confirmed. Look up the member before trying again.');
+  }
 }
 
 export function setBanned(token: string, email: string, banned: boolean): Promise<{ ok: true; email: string; banned: boolean }> {

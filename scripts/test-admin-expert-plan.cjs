@@ -1,0 +1,43 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const ts = require('typescript');
+const src = fs.readFileSync('lib/admin-client.ts', 'utf8');
+const ui = fs.readFileSync('app/simple-chat.tsx', 'utf8');
+const native = ts.transpileModule(src, {compilerOptions:{module:ts.ModuleKind.CommonJS, target:ts.ScriptTarget.ES2022}}).outputText;
+let requests = [], fail = false, reply;
+const mod = {exports:{}};
+vm.runInNewContext(native, {exports:mod.exports, module:mod, require: name => {
+  assert.equal(name, './gateway-client');
+  return {friendlyNetworkError: e => e.message, resilientFetch: async (...args) => {
+    requests.push(args);
+    if (fail) throw new Error('disconnected after send');
+    return Response.json(reply);
+  }};
+}});
+(async () => {
+  const {grantExpertAdminPlan, lookupMember} = mod.exports;
+  reply = {ok: true, email:'member@example.test'};
+  await grantExpertAdminPlan('fake-founder-token',' Member@example.test ',13);
+  const [route,init,options] = requests[0];
+  assert.equal(route,'/admin/grant-tier');
+  assert.deepEqual(JSON.parse(init.body),{email:'member@example.test',tierIdx:13,hours:720});
+  assert.equal(options.retries,0);
+  assert.equal(options.singleAttempt,true);
+  assert.equal(init.headers.Authorization,'Bearer fake-founder-token');
+  await assert.rejects(grantExpertAdminPlan('fake-founder-token','member@example.test',4),/verified member and an Expert AI plan/);
+  assert.equal(requests.length,1);
+  reply = {ok:true,email:'different@example.test'};
+  await assert.rejects(grantExpertAdminPlan('fake-founder-token','member@example.test',13),/could not be confirmed/);
+  fail = true;
+  await assert.rejects(grantExpertAdminPlan('fake-founder-token','member@example.test',13),/Look up the member before trying again/);
+  fail = false;
+  await lookupMember('fake-founder-token','member@example.test');
+  assert.equal(requests.at(-1)[2].retries,2);
+  assert.equal(requests.at(-1)[2].singleAttempt,false);
+  assert.match(ui,/AdminMemberUsagePanel token=\{session.token\} email=\{adminMember.email\}/);
+  assert.doesNotMatch(ui,/fetchUsage\(session.token/);
+  assert.match(ui,/handleAdminLookup\(m\.email\)/);
+  assert.match(ui,/Alert\.alert\('Grant ' \+ plan.name/);
+  console.log('PASS iOS admin: selected-member reconciliation, explicit 30-day plan grant, and no automatic write retry.');
+})().catch(error=>{console.error(error);process.exitCode=1;});

@@ -1,4 +1,5 @@
 import { reconcileIosCheckIn } from '@/features/daily-notes/ios-check-in';
+import { AdminMemberUsagePanel } from '@/features/admin/admin-member-usage-panel';
 import { IosAiConsentModal } from '@/features/auth/ios-ai-consent-modal';
 import { useVerifiedIosConsent } from '@/features/auth/use-verified-ios-consent';
 import { IosAccountDeletionForm } from '@/features/auth/ios-account-deletion-form';
@@ -87,9 +88,10 @@ import {
   fetchAudit,
   fetchKpis,
   fetchStats,
-  fetchUsage,
   grantCredits,
   grantPass,
+  grantExpertAdminPlan,
+  EXPERT_ADMIN_PLANS,
   listKeys,
   listMembers,
   listPayments,
@@ -109,7 +111,6 @@ import {
   type KeyStatus,
   type MemberSummary,
   type PaymentRecord,
-  type UsageSummary,
 } from '@/lib/admin-client';
 import { createLowDataMarkdownRenderer } from '@/lib/markdown-renderer';
 import { clearCrashLog, getCrashLog, type CrashRecord } from '@/lib/crash-log';
@@ -1772,7 +1773,14 @@ export default function SimpleChatScreen() {
   }, [adminOpen]);
   const [adminEmail, setAdminEmail] = useState('');
   const [adminMember, setAdminMember] = useState<AdminMember | null>(null);
-  const [adminUsage, setAdminUsage] = useState<UsageSummary | null>(null);
+  const adminLookupGeneration = useRef(0);
+  const adminMutationInFlight = useRef(false);
+  useEffect(() => {
+    adminLookupGeneration.current += 1;
+    setAdminMember(null);
+    setAdminError(null);
+    setAdminBusy(false);
+  }, [session?.token, adminOpen]);
   const [adminBusy, setAdminBusy] = useState(false);
   const [adminError, setAdminError] = useState<string | null>(null);
   const [adminGrantTier, setAdminGrantTier] = useState('researcher');
@@ -6138,45 +6146,63 @@ export default function SimpleChatScreen() {
 
 
 
-  const handleAdminLookup = useCallback(async () => {
+  const handleAdminLookup = useCallback(async (selectedEmail?: string) => {
     if (!session) return;
-    const email = adminEmail.trim().toLowerCase();
+    const email = (selectedEmail ?? adminEmail).trim().toLowerCase();
     if (!email) return;
+    const request = ++adminLookupGeneration.current;
     setAdminBusy(true);
     setAdminError(null);
     try {
-      const [member, usage] = await Promise.all([
-        lookupMember(session.token, email),
-        fetchUsage(session.token, 7),
-      ]);
+      const member = await lookupMember(session.token, email);
+      if (request !== adminLookupGeneration.current) return;
+      if (!member || member.email?.trim().toLowerCase() !== email) {
+        throw new Error('Could not verify the selected member.');
+      }
       setAdminMember(member);
-      setAdminUsage(usage);
     } catch (err) {
+      if (request !== adminLookupGeneration.current) return;
       setAdminMember(null);
       setAdminError(err instanceof Error ? err.message : String(err));
     } finally {
-      setAdminBusy(false);
+      if (request === adminLookupGeneration.current) setAdminBusy(false);
     }
   }, [session, adminEmail]);
-
-  /** Re-runs the lookup after a mutating action so the panel reflects the new state. */
+  /** Keep one member mutation in flight and discard stale results on sign-out or lookup change. */
   const handleAdminAction = useCallback(
     async (action: () => Promise<unknown>) => {
-      if (!session) return;
+      if (!session || adminMutationInFlight.current) return;
+      const owner = adminLookupGeneration.current;
+      adminMutationInFlight.current = true;
       setAdminBusy(true);
       setAdminError(null);
       try {
         await action();
-        await handleAdminLookup();
+        if (owner === adminLookupGeneration.current) await handleAdminLookup();
       } catch (err) {
-        setAdminError(err instanceof Error ? err.message : String(err));
+        if (owner === adminLookupGeneration.current) setAdminError(err instanceof Error ? err.message : String(err));
       } finally {
-        setAdminBusy(false);
+        adminMutationInFlight.current = false;
+        if (owner === adminLookupGeneration.current) setAdminBusy(false);
       }
     },
     [session, handleAdminLookup],
   );
 
+  const confirmExpertAdminPlan = useCallback((tierIdx: number) => {
+    const plan = EXPERT_ADMIN_PLANS.find(item => item.index === tierIdx);
+    const email = adminMember?.email;
+    if (!plan || !adminOpen || !session || !adminMember?.member || !email ||
+        email.toLowerCase().trim() !== adminEmail.toLowerCase().trim()) return;
+    const scope = adminLookupGeneration.current;
+    Alert.alert('Grant ' + plan.name + '?', 'Add 30 days for ' + email + '.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Grant 30 days', onPress: () => {
+        if (scope !== adminLookupGeneration.current) return;
+        void handleAdminAction(() => grantExpertAdminPlan(session.token, email, tierIdx));
+      } },
+    ]);
+  }, [adminOpen, session, adminMember, adminEmail, handleAdminAction]);
   /** Not-that-mutating actions (credits, MCP link, tier relabel) that don't need the full
    *  lookup-refresh dance — they still show/clear their own busy + error state uniformly. */
   const handleAdminQuickAction = useCallback(
@@ -8243,7 +8269,13 @@ export default function SimpleChatScreen() {
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <TextInput
                 value={adminEmail}
-                onChangeText={setAdminEmail}
+                onChangeText={(value) => {
+                  adminLookupGeneration.current += 1;
+                  setAdminEmail(value);
+                  setAdminMember(null);
+                  setAdminBusy(false);
+                  setAdminError(null);
+                }}
                 placeholder="member email"
                 placeholderTextColor={colors.textTertiary}
                 autoCapitalize="none"
@@ -8261,7 +8293,7 @@ export default function SimpleChatScreen() {
                 }}
               />
               <Pressable
-                onPress={handleAdminLookup}
+                onPress={() => void handleAdminLookup()}
                 disabled={adminBusy}
                 style={[styles.sendButton, { paddingHorizontal: 16, opacity: adminBusy ? 0.5 : 1 }]}
               >
@@ -8275,13 +8307,13 @@ export default function SimpleChatScreen() {
               </Text>
             ) : null}
 
-            {adminMember ? (
+            {adminOpen && session && adminMember?.email.trim().toLowerCase() === adminEmail.trim().toLowerCase() ? (
               <View style={{ marginTop: 14 }}>
                 <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.text }}>
                   {adminMember.email}
                 </Text>
                 <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textSecondary, marginTop: 2 }}>
-                  entitlement: {adminMember.entitlement ?? 'none'} · active pass: {adminMember.tier}
+                  entitlement: {adminMember.entitlement ?? 'none'} · active pass: {adminMember.tierLabel ?? adminMember.tier}
                   {adminMember.banned ? ' · BANNED' : ''}
                 </Text>
                 {adminMember.passActive ? (
@@ -8358,6 +8390,25 @@ export default function SimpleChatScreen() {
                   </Pressable>
                 </View>
 
+                {adminMember.member ? (
+                  <View style={{ marginTop: 16, gap: 6 }}>
+                    <Text style={{ color: colors.text, fontFamily: Fonts.sansSemiBold }}>Grant an Expert AI plan</Text>
+                    <Text style={{ color: colors.textSecondary, fontFamily: Fonts.sans, fontSize: 12 }}>
+                      Adds 30 days of app access. Does not charge or change an App Store subscription.
+                    </Text>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                      {EXPERT_ADMIN_PLANS.map((plan) => (
+                        <Pressable key={plan.index} accessibilityRole="button"
+                          accessibilityLabel={plan.name + ' 30-day plan grant'} disabled={adminBusy}
+                          onPress={() => confirmExpertAdminPlan(plan.index)}
+                          style={[styles.modelRow, { paddingHorizontal: 12, minHeight: 44, opacity: adminBusy ? 0.5 : 1 }]}>
+                          <Text style={{ color: colors.text, fontFamily: Fonts.sans }}>{plan.name}</Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </View>
+                ) : null}
+
                 {/* Tier relabel — fixes a mistagged Ghost entitlement and (optionally) activates
                     the matching 30-day standing pass in the same call. */}
                 <Pressable
@@ -8421,21 +8472,11 @@ export default function SimpleChatScreen() {
               </View>
             ) : null}
 
-            {adminUsage ? (
-              <View style={{ marginTop: 16, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.surface }}>
-                <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.text }}>
-                  All-time: {adminUsage.all.reqs} reqs · {formatTokenCount(adminUsage.all.tokens)} tokens · $
-                  {adminUsage.all.cost.toFixed(2)}
-                </Text>
-                {adminUsage.days[0] ? (
-                  <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary, marginTop: 4 }}>
-                    Today: {adminUsage.days[0].reqs} reqs · {formatTokenCount(adminUsage.days[0].tokens)} tokens
-                    (cap {adminUsage.capToday}/day)
-                  </Text>
-                ) : null}
-              </View>
+            {adminOpen && session && adminMember?.member &&
+              adminMember.email.trim().toLowerCase() === adminEmail.trim().toLowerCase() ? (
+              <AdminMemberUsagePanel token={session.token} email={adminMember.email} colors={colors}
+                onOpenGateway={() => void openExternalUrl('https://api.ssv.asia/logs', 'Gateway logs')} />
             ) : null}
-
             {/* Expandable sections — each fetches lazily on first tap, then caches for the rest
                 of this Console session (re-open the sheet or use the section's own refresh
                 action to force a reload). */}
@@ -8490,7 +8531,7 @@ export default function SimpleChatScreen() {
                       onPress={() => {
                         setAdminEmail(m.email);
                         setAdminSection(null);
-                        setTimeout(handleAdminLookup, 0);
+                        void handleAdminLookup(m.email);
                       }}
                       style={{ paddingVertical: 6 }}
                     >
