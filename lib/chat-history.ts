@@ -329,3 +329,30 @@ export async function setDraft(id: string, text: string): Promise<void> {
     // Best-effort.
   }
 }
+
+
+/** Reassign only the previewed chat and retain every transcript. Refuse any
+ * move that would cause the legacy history cap to evict a saved chat. */
+export async function applyKnowledgeChatProject(
+  before: { id: string; projectId?: string | null; version: number; title: string }, projectId: string | null,
+  isCurrent: () => Promise<boolean>,
+): Promise<boolean> {
+  const operation = mutationChain.then(async () => {
+    cache = null;
+    const rows = [...await readAll()];
+    const old = rows.find(row => row.id === before.id);
+    if (!old || old.updatedAt !== before.version || old.title !== before.title ||
+        (old.projectId ?? null) !== (before.projectId ?? null) || !await isCurrent()) return false;
+    const fresh = rows.map(row => row.id === before.id ? { ...row, projectId: projectId ?? undefined } : row);
+    if (boundConversations(fresh).length !== fresh.length) return false;
+    const serialized = JSON.stringify(fresh);
+    await writeConversationHistory(serialized);
+    if (await readKey(STORAGE_KEY_CONVERSATIONS, conversationsPath) !== serialized) {
+      throw Error('The exact chat project change could not be verified.');
+    }
+    cache = fresh;
+    return true;
+  });
+  mutationChain = operation.then(() => undefined).catch(() => {});
+  return operation;
+}

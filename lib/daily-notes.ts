@@ -416,3 +416,28 @@ export async function recentNotesBlock(days: number): Promise<string> {
   if (recent.length === 0) return '';
   return recent.map((n) => `=== ${n.title} ===\n${n.body.trim()}`).join('\n\n');
 }
+
+
+/** Replace the exact previewed local note. Unlike the writing screen’s legacy
+ * helper this path does not schedule an archive backup. */
+export async function applyKnowledgeNote(
+  before: { id: string; text?: string; version: number }, text: string, isCurrent: () => Promise<boolean>,
+): Promise<boolean> {
+  const operation = writeChain.then(async () => {
+    cache = null;
+    const rows = [...await readAll()];
+    const previous = rows.find(row => row.id === before.id);
+    if (!previous || previous.updatedAt !== before.version || previous.body !== before.text ||
+      !await isCurrent()) return false;
+    const time = Math.max(Date.now(), previous.updatedAt + 1);
+    const fresh = rows.map(row => row.id === before.id ? { ...row, body: text, touched: true, updatedAt: time } : row);
+    const serialized = JSON.stringify(fresh);
+    await writeRaw(serialized);
+    const raw = Platform.OS === 'web' ? localStorage.getItem(STORAGE_KEY) : await FileSystem.readAsStringAsync(notesPath);
+    if (raw !== serialized) throw Error('The exact note save could not be verified.');
+    cache = fresh;
+    return true;
+  });
+  writeChain = operation.then(() => undefined).catch(() => {});
+  return operation;
+}

@@ -43,6 +43,8 @@ import { appendAgentDailyNote, appendToDailyNote, localDayKey } from '@/lib/dail
 import { parseAgentDailyNoteIntent } from '@/features/agent/daily-note-intent';
 import { parseLocalNoteReview } from '@/features/agent/local-note-review';
 import { LocalNoteReviewSheet } from '@/features/agent/local-note-review-sheet';
+import { isLocalKnowledgeCommand, type LocalKnowledgeScope } from '@/features/agent/local-knowledge-runtime';
+import { LocalKnowledgeSheet } from '@/features/agent/local-knowledge-sheet';
 import { archiveEditPreview, archiveResultForDisplay, parseIosArchiveIntent, selectedArchiveAction, type IosArchiveActionName } from '@/features/agent/ios-archive-action';
 import { makeDocumentId, saveDocument } from '@/lib/documents-store';
 import { speakText, stopSpeaking } from '@/lib/tts';
@@ -1372,6 +1374,11 @@ export default function GatewayAgentChatRuntime() {
   }, [executionTarget, connection.status, runJob, runPairedAwareTurn, runLocalComputerTurn, updateMessage, router, token, speakingMessageId]);
 
   const agentFocused = useIsFocused();
+  const [localKnowledge, setLocalKnowledge] = useState<LocalKnowledgeScope | null>(null);
+  const closeLocalKnowledge = useCallback(() => setLocalKnowledge(null), []);
+  useEffect(() => {
+    if (localKnowledge && (!agentFocused || localKnowledge.token !== token || localKnowledge.conversationId !== current?.id)) closeLocalKnowledge();
+  }, [agentFocused, localKnowledge, token, current?.id, closeLocalKnowledge]);
   const [localNoteReview, setLocalNoteReview] = useState<{ token: string; chat: string; threshold: number } | null>(null);
   const closeLocalNoteReview = useCallback(() => setLocalNoteReview(null), []);
   useEffect(() => {
@@ -1418,6 +1425,12 @@ export default function GatewayAgentChatRuntime() {
 
   const sendAgentComposer = async (text: string) => {
     if (Platform.OS !== 'ios') return send(text);
+    if (isLocalKnowledgeCommand(text)) {
+      const chat = currentRef.current;
+      if (!chat || !token || !agentFocused || AppState.currentState !== 'active') throw new Error('Open Agent Chat to review Your Knowledge on this device.');
+      setLocalKnowledge({ token, conversationId: chat.id });
+      return;
+    }
     const noteReview = parseLocalNoteReview(text);
     if (noteReview) {
       const chat = currentRef.current;
@@ -1492,6 +1505,9 @@ export default function GatewayAgentChatRuntime() {
   const vaultLookup = useIosVaultLookup(token, current?.id);
   return (
     <Animated.View {...rootProps} style={[styles.root, { backgroundColor: colors.background, paddingBottom: keyboardPadding }]}>
+      {localKnowledge && agentFocused && localKnowledge.conversationId === current?.id && localKnowledge.token === token
+        ? <LocalKnowledgeSheet request={localKnowledge}
+            colors={{ text: foreground, textSecondary: muted, background: colors.background, tint: colors.accent, onTint: colors.onTint }} onClose={closeLocalKnowledge} /> : null}
       {localNoteReview && agentFocused && localNoteReview.chat === current?.id && localNoteReview.token === token
         ? <LocalNoteReviewSheet request={localNoteReview} archive={archives.find(item => item.id === (current.archiveId ?? activeArchiveId))?.name}
             colors={{ text: foreground, textSecondary: muted, background: colors.background, tint: colors.accent, onTint: colors.onTint }} onClose={closeLocalNoteReview} /> : null}

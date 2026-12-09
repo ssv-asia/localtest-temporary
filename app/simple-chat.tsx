@@ -35,6 +35,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused } from '@react-navigation/native';
 import { parseLocalNoteReview } from '@/features/agent/local-note-review';
 import { LocalNoteReviewSheet } from '@/features/agent/local-note-review-sheet';
+import { isLocalKnowledgeCommand, type LocalKnowledgeScope } from '@/features/agent/local-knowledge-runtime';
+import { LocalKnowledgeSheet } from '@/features/agent/local-knowledge-sheet';
 import { canContinueIosMessage, isIosUnsettledReceipt } from '@/lib/ios-pending-message';
 import { readUnreadTaskResults, shouldRecordUnreadTaskResult, updateUnreadTaskResults } from '@/features/scheduled-tasks/unread-results';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -4362,10 +4364,25 @@ export default function SimpleChatScreen() {
 
   const vaultLookup = useIosVaultLookup(token ?? undefined, conversationId);
   const lookupIosVault = vaultLookup.lookup;
+  const [localKnowledge, setLocalKnowledge] = useState<LocalKnowledgeScope | null>(null);
+  const closeLocalKnowledge = useCallback(() => setLocalKnowledge(null), []);
   const [localNoteReview, setLocalNoteReview] = useState<{ token: string; chat: string; threshold: number } | null>(null);
   const closeLocalNoteReview = useCallback(() => setLocalNoteReview(null), []);
 
   const sendText = useCallback(async (raw: string, preserveComposer = false) => {
+    if (Platform.OS === 'ios' && isLocalKnowledgeCommand(raw)) {
+      const activeToken = getActiveToken(session);
+      if (!activeToken) { setSignInOpen(true); return; }
+      if (!taskViewFocused || pdfShareLocked.current || onboardingOpen || isIncognito || AppState.currentState !== 'active') return;
+      if (preserveComposer || pendingImage || editingMessageId) {
+        setError({ message: 'Your Knowledge is available from a new text-only message. Use /knowledge.', notCharged: true }); return;
+      }
+      setError(null);
+      setLocalKnowledge({ token: activeToken, conversationId, protectedConversationId: conversationId });
+      setInput('');
+      setDraft(conversationId, '').catch(() => {});
+      return;
+    }
     const noteReview = Platform.OS === 'ios' ? parseLocalNoteReview(raw) : null;
     if (noteReview) {
       const activeToken = getActiveToken(session);
@@ -4525,7 +4542,7 @@ export default function SimpleChatScreen() {
       }
     }
     await runCompletion(history, assistantId, turnGeneration);
-  }, [lookupIosVault, maybeShareChatPdf, runCompletion, runDurableCompletion, session, conversationId, modelId, maybeUpdateMemoryFromMessage, editingMessageId, pendingImage, releaseConversationSend, nextTurnGeneration, hasVerifiedConsent, ensureIosConsentForAction, flushArchiveEditor, taskViewFocused, onboardingOpen]);
+  }, [lookupIosVault, maybeShareChatPdf, runCompletion, runDurableCompletion, session, conversationId, modelId, maybeUpdateMemoryFromMessage, editingMessageId, pendingImage, releaseConversationSend, nextTurnGeneration, hasVerifiedConsent, ensureIosConsentForAction, flushArchiveEditor, taskViewFocused, onboardingOpen, isIncognito]);
 
   const handleSend = useCallback(() => {
     sendText(input);
@@ -4722,6 +4739,10 @@ export default function SimpleChatScreen() {
   const [isLocked, setIsLocked] = useState(false);
   const [appLockChecked, setAppLockChecked] = useState(!APP_LOCK_AVAILABLE);
   pdfShareLocked.current = !appLockChecked || isLocked;
+  useEffect(() => {
+    if (localKnowledge && (!taskViewFocused || !appLockChecked || isLocked || onboardingOpen || isIncognito ||
+      localKnowledge.conversationId !== conversationId || localKnowledge.token !== token)) closeLocalKnowledge();
+  }, [localKnowledge, taskViewFocused, appLockChecked, isLocked, onboardingOpen, isIncognito, conversationId, token, closeLocalKnowledge]);
   useEffect(() => {
     if (localNoteReview && (!taskViewFocused || !appLockChecked || isLocked || onboardingOpen || localNoteReview.chat !== conversationId || localNoteReview.token !== token)) closeLocalNoteReview();
   }, [taskViewFocused, appLockChecked, isLocked, onboardingOpen, conversationId, token, localNoteReview, closeLocalNoteReview]);
@@ -6533,6 +6554,10 @@ export default function SimpleChatScreen() {
         },
       ]}
     >
+      {localKnowledge && taskViewFocused && appLockChecked && !isLocked && !onboardingOpen && !isIncognito &&
+        localKnowledge.conversationId === conversationId && localKnowledge.token === token
+        ? <LocalKnowledgeSheet request={localKnowledge} colors={{ ...colors, tint: colors.tint ?? colors.accent }}
+            onClose={closeLocalKnowledge} onChanged={() => { void refreshHistory(); }} /> : null}
       {localNoteReview && taskViewFocused && appLockChecked && !isLocked && !onboardingOpen && localNoteReview.chat === conversationId && localNoteReview.token === token
         ? <LocalNoteReviewSheet request={localNoteReview} archive={activeDocument?.archiveName}
             colors={{ ...colors, tint: colors.tint ?? colors.accent }} onClose={closeLocalNoteReview} /> : null}

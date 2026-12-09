@@ -151,3 +151,38 @@ export async function deleteDocument(id: string): Promise<void> {
 export function makeDocumentId(): string {
   return `doc_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 }
+
+
+/** Explicit local Knowledge edit. Do not evict an older document or overwrite
+ * an editor save made after the preview. Verify the canonical disk snapshot. */
+export async function applyKnowledgeDocument(
+  input: { title: string; content: string; conversationId?: string;
+    before?: { id: string; title: string; text?: string; version: number } },
+  isCurrent: () => Promise<boolean>,
+): Promise<boolean> {
+  const operation = writeChain.then(async () => {
+    const raw = await readKey();
+    if (raw !== null && !Array.isArray(JSON.parse(raw))) throw Error('The device storage is not readable.');
+    cache = null;
+    const rows = [...await readAll()];
+    const previous = input.before && rows.find(row => row.id === input.before?.id);
+    if (input.before ? (!previous || (previous.kind !== 'markdown' && previous.kind !== 'text') ||
+      previous.updatedAt !== input.before.version || previous.title !== input.before.title || previous.content !== input.before.text) :
+      (!input.conversationId || rows.length >= MAX_DOCUMENTS)) return false;
+    if (!await isCurrent()) return false;
+    const time = Math.max(Date.now(), (previous?.updatedAt ?? 0) + 1);
+    const next: StoredDocument = previous
+      ? { ...previous, title: input.title, content: input.content, updatedAt: time }
+      : { id: makeDocumentId(), title: input.title, content: input.content, kind: 'markdown',
+          conversationId: input.conversationId!, createdAt: time, updatedAt: time };
+    if (!previous && rows.some(row => row.id === next.id)) return false;
+    const fresh = [next, ...rows.filter(row => row.id !== next.id)];
+    const serialized = JSON.stringify(fresh);
+    await writeKey(serialized);
+    if (await readKey() !== serialized) throw Error('The exact document save could not be verified.');
+    cache = fresh;
+    return true;
+  });
+  writeChain = operation.then(() => undefined).catch(() => {});
+  return operation;
+}

@@ -133,3 +133,34 @@ export async function renameProject(id: string, name: string): Promise<void> {
 export async function deleteProject(id: string): Promise<void> {
   await writeAll((current) => current.filter((project) => project.id !== id));
 }
+
+
+/** First-party previewed project create/rename; no project contents are moved. */
+export async function applyKnowledgeProject(
+  title: string, before: { id: string; title: string; version: number } | undefined,
+  isCurrent: () => Promise<boolean>,
+): Promise<boolean> {
+  const operation = writeChain.then(async () => {
+    const raw = await readKey();
+    if (raw !== null && !Array.isArray(JSON.parse(raw))) throw Error('The device storage is not readable.');
+    cache = null;
+    const rows = [...await readAll()];
+    const previous = before && rows.find(row => row.id === before.id);
+    if ((before && (!previous || previous.updatedAt !== before.version || previous.name !== before.title)) ||
+      rows.some(row => row.id !== before?.id && row.name.trim().toLowerCase() === title.toLowerCase()) ||
+      (!before && rows.length >= 200) || !await isCurrent()) return false;
+    const time = Math.max(Date.now(), (previous?.updatedAt ?? 0) + 1);
+    const next: Project = previous
+      ? { ...previous, name: title, updatedAt: time }
+      : { id: makeProjectId(), name: title, updatedAt: time, createdAt: time };
+    if (!previous && rows.some(row => row.id === next.id)) return false;
+    const fresh = [next, ...rows.filter(row => row.id !== next.id)];
+    const serialized = JSON.stringify(fresh);
+    await writeKey(serialized);
+    if (await readKey() !== serialized) throw Error('The exact project save could not be verified.');
+    cache = fresh;
+    return true;
+  });
+  writeChain = operation.then(() => undefined).catch(() => {});
+  return operation;
+}
