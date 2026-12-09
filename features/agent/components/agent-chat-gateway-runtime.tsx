@@ -18,7 +18,7 @@ import { Fonts } from '@/constants/theme';
 import { agentThemeColors } from '@/features/agent/agent-colors';
 import { useThemeStore } from '@/lib/theme-store';
 import { getSession, isIosAiScopedToken, subscribeIosAiSessionRotation } from '@/lib/auth';
-import { createManagedArchive, deleteManagedArchive, listManagedArchives, loadCloudAgentTools, updateManagedArchive, type CloudAgentTool, type ManagedArchive, startCloudAgentJob } from '@/lib/cloud-agent';
+import { createManagedArchive, deleteManagedArchive, listManagedArchives, loadCloudAgentCatalog, startIosForegroundArchiveAction, updateManagedArchive, type CloudAgentTool, type ManagedArchive, startCloudAgentJob } from '@/lib/cloud-agent';
 import { deleteCloudAgentConversation, listCloudAgentConversations, renameCloudAgentConversation, saveCloudAgentConversation, type CloudAgentConversation, type CloudAgentMessage } from '@/lib/cloud-agent-conversations';
 import { cancelChatJob, ChatJobRequestError, deleteChatJob, getChatJob, retryChatJob, type ChatJob } from '@/lib/chat-jobs';
 import type { ChatMessage as GatewayChatMessage } from '@/lib/gateway-client';
@@ -41,6 +41,7 @@ import { executePairedComputerTask, PAIRED_COMPUTER_TOOL } from '@/lib/paired-co
 import { useWorkspaceStore } from '@/features/workspace/store';
 import { appendAgentDailyNote, appendToDailyNote, localDayKey } from '@/lib/daily-notes';
 import { parseAgentDailyNoteIntent } from '@/features/agent/daily-note-intent';
+import { archiveEditPreview, archiveResultForDisplay, parseIosArchiveIntent, selectedArchiveAction, type IosArchiveActionName } from '@/features/agent/ios-archive-action';
 import { makeDocumentId, saveDocument } from '@/lib/documents-store';
 import { speakText, stopSpeaking } from '@/lib/tts';
 
@@ -131,6 +132,9 @@ export default function GatewayAgentChatRuntime() {
   const cloudAgentConfig = useCloudAgentConfig(account, token, sessionTier, Platform.OS === 'ios');
   const { modelIdForToken, reload: reloadModelCatalog } = cloudAgentConfig;
   const [tools, setTools] = useState<CloudAgentTool[]>([]);
+  const archiveActionsRef = useRef<{ token: string; actions: IosArchiveActionName[] } | null>(null);
+  const archiveEditRef = useRef<{ token: string; chat: string; archive: string; assistant: string; preview: string; expiresAt: number } | null>(null);
+  const archiveRequestRef = useRef<{ chat: string; controller: AbortController; confirming: boolean } | null>(null);
   const [archives, setArchives] = useState<ManagedArchive[]>([]);
   const [activeArchiveId, setActiveArchiveId] = useState<string | null>(Array.isArray(archiveIdParam) ? archiveIdParam[0] ?? null : archiveIdParam ?? null);
   const [conversations, setConversations] = useState<CloudAgentConversation[]>([]);
@@ -634,7 +638,7 @@ export default function GatewayAgentChatRuntime() {
       setLoading(false);
 
       const [toolsResult, archivesResult] = await Promise.allSettled([
-        loadCloudAgentTools(session.token, Platform.OS === 'ios'),
+        loadCloudAgentCatalog(session.token, Platform.OS === 'ios'),
         listManagedArchives(session.token),
       ]);
       if (Platform.OS === 'ios' && (await getSession())?.token !== session.token) {
@@ -642,7 +646,8 @@ export default function GatewayAgentChatRuntime() {
         setArchiveCapabilitiesLoading(false);
         return;
       }
-      const availableTools = toolsResult.status === 'fulfilled' ? toolsResult.value : [];
+      const availableTools = toolsResult.status === 'fulfilled' ? toolsResult.value.tools : [];
+      archiveActionsRef.current = { token: session.token, actions: toolsResult.status === 'fulfilled' ? toolsResult.value.archiveActions : [] };
       const managedArchives = archivesResult.status === 'fulfilled' ? archivesResult.value : [];
       if (archivesResult.status === 'fulfilled') writeManagedArchiveCache(session.email, managedArchives);
       const archiveWarning = archivesResult.status === 'rejected'
@@ -878,12 +883,15 @@ export default function GatewayAgentChatRuntime() {
       return;
     }
     const inlineAec = plainAecRequest(Platform.OS, false, text);
+    const previousPreview = archiveEditRef.current;
+    const archiveIntent = Platform.OS === 'ios' ? parseIosArchiveIntent(promptText, previousPreview?.chat === conversation.id) : null;
     const dailyNote = Platform.OS === 'ios' ? parseAgentDailyNoteIntent(text) : null;
-    const isDeviceAction = !!dailyNote || (Platform.OS === 'ios' && executionTarget !== 'computer' &&
+    const isDeviceAction = !!dailyNote || !!archiveIntent || (Platform.OS === 'ios' && executionTarget !== 'computer' &&
       requestsArchiveList(text) && !tools.some(tool => tool.function.name === 'archive_list'));
     let expectedModel: string | undefined;
     try {
       if (!isDeviceAction && Platform.OS === 'ios' && (executionTarget !== 'computer' || inlineAec)) expectedModel = modelIdForToken(token);
+      if (archiveIntent && !['cancel', 'help'].includes(archiveIntent.kind)) await requireVerifiedIosAgentConsent(false);
       if (!isDeviceAction) await requireVerifiedIosAgentConsent(!inlineAec && (executionTarget === 'computer' || (connection.status === 'connected' && executionTarget === 'auto' && requiresPairedComputer(text) && !prefersArchiveJob(text))));
     }
     catch (error) {
@@ -906,16 +914,91 @@ export default function GatewayAgentChatRuntime() {
     }
     setBannerError(null);
     // The note body stays in Daily Notes, not another persistent chat copy.
-    const storedText = dailyNote?.kind === 'append' ? 'Add text to today’s Daily Note'
+    const storedText = archiveIntent?.kind === 'preview' ? 'Preview a private archive edit'
+      : archiveIntent ? 'Private archive action'
+      : dailyNote?.kind === 'append' ? 'Add text to today’s Daily Note'
       : dailyNote?.kind === 'help' ? 'Daily Note action' : text;
     const userMessage: CloudAgentMessage = { id: makeId(), role: 'user', text: storedText, createdAt: Date.now(), localOnly: isDeviceAction };
     const assistant: CloudAgentMessage = { id: makeId(), attemptId: makeId(), role: 'assistant', text: '', createdAt: Date.now(), status: 'running', phase: 'thinking', localOnly: isDeviceAction };
     const next = { ...conversation, title: conversation.messages.length ? conversation.title : firstTitle(storedText), updatedAt: Date.now(), messages: [...conversation.messages, userMessage, assistant] };
+    // Claim the same in-memory proposal exactly once, before an asynchronous
+    // persist/dispatch. A concurrent send cannot publish the same proposal.
+    if (archiveIntent?.kind === 'confirm' && previousPreview && archiveEditRef.current !== previousPreview) {
+      throw new Error('That archive preview was already handled.');
+    }
+    // The preview is consumed by the next user turn (including cancellation)
+    // and cannot be recovered from a saved chat or confirmed automatically.
+    archiveEditRef.current = null;
     await persist(next);
     const usePairedAwareForeground = connection.status === 'connected' && executionTarget === 'auto' && requiresPairedComputer(text) && !prefersArchiveJob(text);
     try {
       if (inlineAec) {
         await runJob(next, [...conversation.messages, userMessage], assistant.id, undefined, undefined, assistant.attemptId ?? makeId(), expectedModel);
+      } else if (archiveIntent) {
+        const archiveId = conversation.archiveId ?? activeArchiveId;
+        const selected = archives.find(item => item.id === archiveId);
+        const complete = async (reply: string) => {
+          await updateMessage(next.id, assistant.id, { text: reply, localOnly: true, status: 'completed', phase: 'complete' });
+        };
+        if (archiveIntent.kind === 'help') {
+          await complete('Select an archive, then try “List files in my archive”, “Search my archive for budget”, or “Read Notes/Budget.md from my archive”. To preview an exact replacement, send /archive edit Notes/Budget.md followed by the full replacement on the next line.');
+          return;
+        }
+        if (archiveIntent.kind === 'cancel') {
+          await complete('No edit was sent.'); return;
+        }
+        const confirming = archiveIntent.kind === 'confirm';
+        if (confirming && (!previousPreview || previousPreview.token !== token || previousPreview.chat !== conversation.id ||
+            previousPreview.archive !== archiveId || previousPreview.assistant !== conversation.messages[conversation.messages.length - 1]?.id ||
+            previousPreview.expiresAt <= Date.now())) {
+          await complete('No current preview to confirm. Ask for a fresh edit preview.'); return;
+        }
+        if (!selected) {
+          setArchivesVisible(true);
+          await complete('Choose the exact archive, then resend your request.'); return;
+        }
+        const archiveAction = selectedArchiveAction(archiveIntent, selected);
+        if (!archiveAction) {
+          await complete('That action is unavailable for this archive. Exact chat edits require an existing text file in a private linked GitHub archive.'); return;
+        }
+        const catalog = archiveActionsRef.current;
+        if (catalog?.token !== token || !catalog.actions.includes(archiveAction.name) ||
+            (archiveAction.name === 'archive_edit_preview' && !catalog.actions.includes('archive_edit_confirm'))) {
+          await complete('That archive action is not enabled for your session. Nothing was sent.'); return;
+        }
+        const isCurrent = async () => {
+          const active = await getSession();
+          return active?.token === token && AppState.currentState === 'active' && currentRef.current?.id === next.id &&
+            (currentRef.current.archiveId ?? activeArchiveId) === archiveId;
+        };
+        if (!await isCurrent()) { await complete('The chat, sign-in, or selected archive changed. Nothing was sent.'); return; }
+        const controller = new AbortController();
+        archiveRequestRef.current = { chat: next.id, controller, confirming };
+        try {
+          const result = await startIosForegroundArchiveAction({ token, conversationId: next.id,
+            turnId: assistant.attemptId ?? makeId(), action: archiveAction,
+            ...(confirming && previousPreview ? { approval: { request: 'Preview the user’s exact replacement for an existing file.', preview: previousPreview.preview } } : {}),
+            signal: controller.signal });
+          if (!await isCurrent()) {
+            await complete(confirming ? 'The chat or sign-in changed. Check the file before retrying any edit.' : 'The chat or sign-in changed. Request the archive result again.');
+            return;
+          }
+          if (archiveAction.name === 'archive_edit_preview') {
+            const projected = archiveEditPreview(result, archiveAction.content);
+            if (!projected) { await complete('No exact edit preview was verified. Nothing was published. Try the archive editor.'); return; }
+            archiveEditRef.current = { token, chat: next.id, archive: selected.id, assistant: assistant.id,
+              preview: result, expiresAt: Date.now() + 14 * 60_000 };
+            await complete(archiveResultForDisplay(projected) + '\n\nType **Confirm** in this chat to save, or **Cancel** to discard.');
+            return;
+          }
+          await complete(archiveResultForDisplay(result));
+          if (confirming && result.startsWith('Saved and verified ')) emitCloudArchivesChanged();
+        } catch {
+          await complete(confirming ? 'Could not confirm that the edit saved. Check the file before trying again.'
+            : controller.signal.aborted ? 'Archive lookup stopped.' : 'Could not verify the archive response. Nothing was passed to the model.');
+        } finally {
+          if (archiveRequestRef.current?.controller === controller) archiveRequestRef.current = null;
+        }
       } else if (dailyNote) {
         const isCurrent = async () => AppState.currentState === 'active' && currentRef.current?.id === next.id &&
           (await getSession())?.token === token;
@@ -949,10 +1032,16 @@ export default function GatewayAgentChatRuntime() {
       // Transport-level guards can reject before either execution path creates its own failure message.
       await updateMessage(next.id, assistant.id, { status: 'failed', phase: 'failed', error: errorText(error, 'CLOUD-202') });
     }
-  }, [ready, connection.status, executionTarget, persist, runJob, runPairedAwareTurn, runLocalComputerTurn, updateMessage, modelIdForToken, token, tools, router]);
+  }, [ready, connection.status, executionTarget, persist, runJob, runPairedAwareTurn, runLocalComputerTurn, updateMessage, modelIdForToken, token, tools, router, activeArchiveId, archives]);
 
   const stop = useCallback(async () => {
     const conversation = currentRef.current;
+    const archive = archiveRequestRef.current;
+    if (conversation && archive?.chat === conversation.id) {
+      if (archive.confirming) setBannerError('Waiting for the edit receipt. Check the file if the connection is interrupted.');
+      else archive.controller.abort();
+      return;
+    }
     const active = conversation ? activeJobsRef.current[conversation.id] : undefined;
     const foreground = conversation ? streamAbortRef.current.get(conversation.id) : undefined;
     if (foreground && conversation) {
@@ -1336,6 +1425,10 @@ export default function GatewayAgentChatRuntime() {
     if (parseAgentDailyNoteIntent(text)) {
       setBannerError('Your note draft is still here. Send it after the current reply.');
       throw new Error('No note action was queued.');
+    }
+    if (parseIosArchiveIntent(text, archiveEditRef.current?.chat === chat.id)) {
+      setBannerError('Your archive action is still in the composer. Send it after the current reply.');
+      throw new Error('Archive actions cannot be queued.');
     }
     const anchor = [...chat.messages].reverse().find(message => message.role === 'assistant' && message.status === 'running');
     if (!anchor || waitingAgentRef.current.filter(item => item.account === account).length >= 4 || needsIosDisclosure || executionTarget === 'computer') {

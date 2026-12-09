@@ -24,7 +24,7 @@ assert.match(index,/await onSend\?\.\(savedText, savedAttachments,[\s\S]+setText
 assert.match(consent,/if \(!isIosAiScopedToken\(token\)\) return 'review';[\s\S]+gateway\.readConsent\(token, signal, paired, cloudCheckIn\)/);
 assert.match(consent,/return receipt\.accepted \? 'accepted' : 'review';/);
 assert.match(consent,/readCurrentIosAiPermission\(token, op\.signal, paired, cloudCheckIn\)/);
-assert.match(cloud,/loadCloudAgentTools\(session\.token, Platform\.OS === 'ios'\)/);
+assert.match(cloud,/loadCloudAgentCatalog\(session\.token, Platform\.OS === 'ios'\)/);
 assert.match(fs.readFileSync("features/agent/gateway-cloud-tool-manifest.ts","utf8"),/requireExecution && body\.executionAvailable !== true/);
 assert.match(cloud,/explicitList \? availableTools\.filter\(tool => tool\.function\.name === 'archive_list'\)/);
 assert.match(cloud,/if \(message\.localOnly\) return \[\]/);

@@ -1,4 +1,5 @@
 import { parseGatewayCloudTools } from '@/features/agent/gateway-cloud-tool-manifest';
+import { parseIosArchiveDiscovery, type IosArchiveAction } from '@/features/agent/ios-archive-action';
 import { resilientFetch } from '@/lib/gateway-client';
 import type { ChatJob } from '@/lib/chat-jobs';
 import { createChatJob } from '@/lib/chat-jobs';
@@ -140,11 +141,44 @@ export async function readManagedArchiveFile(token: string, archiveId: string, p
   return { content: typeof body.content === 'string' ? body.content : '', truncated: !!body.truncated, manifestVersion: Number(body.manifestVersion) || 0, fileUpdatedAt: body.fileUpdatedAt };
 }
 
-export async function loadCloudAgentTools(token: string, requireExecution = false): Promise<CloudAgentTool[]> {
+export async function loadCloudAgentCatalog(token: string, requireExecution = false) {
   const response = await resilientFetch('/v1/agent/cloud/tools', { headers: { Authorization: `Bearer ${token}` } });
   const body = await readGatewayJson<{ available?: boolean; executionAvailable?: boolean; error?: string; tools?: { name: string; description: string; inputSchema?: Record<string, unknown> }[] }>(response);
   if (body.available === false) throw new Error(body.error || 'Private Git archives are not configured. [ARCHIVE-503]');
-  return parseGatewayCloudTools(body, requireExecution);
+  return { tools: parseGatewayCloudTools(body, requireExecution), archiveActions: parseIosArchiveDiscovery(body) };
+}
+
+export async function startIosForegroundArchiveAction(input: {
+  token: string;
+  conversationId: string;
+  turnId: string;
+  action: IosArchiveAction;
+  approval?: { request: string; preview: string };
+  signal?: AbortSignal;
+}): Promise<string> {
+  const confirming = input.action.name === 'archive_edit_confirm';
+  if (confirming !== Boolean(input.approval)) throw new Error('Review the exact archive edit first.');
+  const messages: ChatMessage[] = input.approval
+    ? [{ role: 'user', content: input.approval.request }, { role: 'assistant', content: input.approval.preview },
+       { role: 'user', content: 'Confirm' }]
+    : [{ role: 'user', content: 'Perform this explicit first-party archive action.' }];
+  const response = await resilientFetch('/v1/chat/jobs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${input.token}` },
+    body: JSON.stringify({
+      idempotencyKey: `cloud-agent:${input.conversationId}:${input.turnId}`,
+      model: 'openrouter/unlimited',
+      conversationId: input.conversationId,
+      messages,
+      options: { agentRequest: true, managedArchiveAgent: true, archiveAction: input.action },
+    }),
+  }, { singleAttempt: true, retries: 0, attemptTimeoutMs: 25_000, signal: input.signal });
+  const body = await readGatewayJson<Partial<ChatJob>>(response);
+  if (response.status !== 201 || body.status !== 'completed' || body.firstPartyOnly !== true ||
+      body.servedModel !== null || typeof body.text !== 'string' || !body.text.trim() || body.text.length > 64_000) {
+    throw new Error('The Gateway did not return a verified first-party archive result.');
+  }
+  return body.text;
 }
 
 export async function startCloudAgentJob(input: {

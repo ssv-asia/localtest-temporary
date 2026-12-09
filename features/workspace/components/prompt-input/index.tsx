@@ -404,7 +404,10 @@ export function PromptInput({
   const clearDraft = useDraftStore((s) => s.clearDraft);
   const sendDraft = useCallback(async (queueBehavior?: QueueBehavior) => {
     if (!hasDraft) return;
-    const savedText = trimmedText;
+    // Preserve exact Markdown whitespace only for explicit iOS Cloud Agent
+    // archive edits. Ordinary prompts retain the established trim behavior.
+    const savedText = Platform.OS === 'ios' && cloudMode && /^\s*\/archive[ \t]+edit[ \t]+[^\r\n]+\r?\n/i.test(text)
+      ? text : trimmedText;
     const savedAttachments = [...attachments];
     clearDraft(draftKey); setShowCommands(false);
     textBeforeSpeechRef.current = "";
@@ -416,7 +419,7 @@ export function PromptInput({
       if (!store.getText(draftKey)) setText(savedText);
       if (!store.getAttachments(draftKey).length) setAttachments(savedAttachments);
     }
-  }, [attachments, clearDraft, draftKey, hasDraft, onClearError, onSend, setText, setAttachments, trimmedText]);
+  }, [attachments, clearDraft, cloudMode, draftKey, hasDraft, onClearError, onSend, setText, setAttachments, text, trimmedText]);
 
   const handleSubmit = useCallback(() => {
     if (sendDisabled) return;
