@@ -121,7 +121,7 @@ async function syncPendingGithubArchive(account: string, fullName: string) {
   let syncedCount = 0;
   for (const file of pending) {
     const result = await putFile(fullName, file.path, file.content, `Update ${file.path} via Expert AI`, file.updatedAt);
-    await removePendingManagedArchiveFile(account, archiveId, file.path, result.sha);
+    await removePendingManagedArchiveFile(account, archiveId, file.path, result.sha, file);
     await setCachedFile(fullName, { path: file.path, sha: result.sha, content: file.content, encoding: 'text' });
     syncedCount += 1;
   }
@@ -570,7 +570,7 @@ export function GithubPanel({
         const pending = await listPendingManagedArchiveFiles(session.email, archive.id);
         for (const file of pending) {
           const synced = await writeManagedArchiveFile(session.token, archive.id, file.path, file.content, file.updatedAt);
-          await removePendingManagedArchiveFile(session.email, archive.id, file.path, synced.fileUpdatedAt);
+          await removePendingManagedArchiveFile(session.email, archive.id, file.path, synced.fileUpdatedAt, file);
           await writeManagedArchiveFileCache(session.email, archive.id, { path: file.path, content: file.content, updatedAt: synced.fileUpdatedAt });
         }
         if (pending.length) emitCloudArchivesChanged();
@@ -607,11 +607,9 @@ export function GithubPanel({
         if ((await getSession())?.token !== session.token) return;
         const synced = await writeManagedArchiveFile(session.token, archive.id, file.path, file.content, file.updatedAt);
         if (!synced.verified || synced.path !== file.path || !synced.fileUpdatedAt) throw Error('Could not verify the saved file. Your local draft was kept.');
-        const currentDraft = await readManagedArchiveFileCache(session.email, archive.id, file.path);
-        if (!currentDraft?.pendingSync || currentDraft.content !== file.content || currentDraft.updatedAt !== file.updatedAt) {
+        if (!await removePendingManagedArchiveFile(session.email, archive.id, file.path, synced.fileUpdatedAt, file)) {
           throw Error('A newer local draft was kept. Reopen it before syncing again.');
         }
-        await removePendingManagedArchiveFile(session.email, archive.id, file.path, synced.fileUpdatedAt);
         await writeManagedArchiveFileCache(session.email, archive.id, { path: file.path, content: file.content, updatedAt: synced.fileUpdatedAt });
       }
       setPendingManagedChanges(current => current === archive.id ? null : current);

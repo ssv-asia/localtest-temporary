@@ -2790,8 +2790,8 @@ export default function SimpleChatScreen() {
         for (const file of pending) {
           try {
             const result = await writeManagedArchiveFile(session.token, cached.id, file.path, file.content, file.updatedAt);
-            await writeManagedArchiveFileCache(session.email, cached.id, { path: file.path, content: file.content, updatedAt: result.fileUpdatedAt });
-            await removePendingManagedArchiveFile(session.email, cached.id, file.path, result.fileUpdatedAt);
+            if (!result.verified || result.path !== file.path || !result.fileUpdatedAt) break;
+            await removePendingManagedArchiveFile(session.email, cached.id, file.path, result.fileUpdatedAt, file);
             emitCloudArchivesChanged();
           } catch {
             // Keep the local copy marked pending; a later foreground/resume retries.
@@ -2849,12 +2849,8 @@ export default function SimpleChatScreen() {
         if (session?.email && activeDocument.accountEmail && session.email.trim().toLowerCase() !== activeDocument.accountEmail.trim().toLowerCase()) throw new Error('Reopen this document from the account it belongs to.');
         const account = session?.email || activeDocument.accountEmail;
         if (!account) throw new Error('Sign in while online once before editing this archive offline. [ARCHIVE-OFFLINE-002]');
-        const cached = await writeManagedArchiveFileCache(account, activeDocument.archiveId, {
-          path: activeDocument.path,
-          content: activeDocument.content,
-          updatedAt: activeDocument.fileUpdatedAt,
-          pendingSync: !session,
-        });
+        const localDraft = { path: activeDocument.path, content: activeDocument.content, updatedAt: activeDocument.fileUpdatedAt, pendingSync: true };
+        const cached = await writeManagedArchiveFileCache(account, activeDocument.archiveId, localDraft);
         if (!cached) throw new Error('The local archive copy could not be saved. Free device storage and retry. [ARCHIVE-507]');
         if (!session) {
           documentChatMarkCommitted(undefined, activeDocument.content, { archiveId: activeDocument.archiveId, path: activeDocument.path, fileUpdatedAt: activeDocument.fileUpdatedAt, offlinePending: true });
@@ -2863,13 +2859,18 @@ export default function SimpleChatScreen() {
         }
         try {
           const result = await writeManagedArchiveFile(session.token, activeDocument.archiveId, activeDocument.path, activeDocument.content, activeDocument.fileUpdatedAt);
-          await writeManagedArchiveFileCache(session.email, activeDocument.archiveId, { path: activeDocument.path, content: activeDocument.content, updatedAt: result.fileUpdatedAt });
+          if (!result.verified || result.path !== localDraft.path || !result.fileUpdatedAt) {
+            throw new Error('Could not verify the archive save. The local draft was kept. Reopen it before retrying. [ARCHIVE-502]');
+          }
+          if (!await removePendingManagedArchiveFile(account, activeDocument.archiveId, localDraft.path, result.fileUpdatedAt, localDraft)) {
+            throw new Error('A newer archive draft was kept. Reopen it before retrying. [ARCHIVE-409]');
+          }
           documentChatMarkCommitted(undefined, activeDocument.content, { archiveId: activeDocument.archiveId, path: activeDocument.path, fileUpdatedAt: result.fileUpdatedAt, manifestVersion: result.manifestVersion, offlinePending: false });
           emitCloudArchivesChanged();
           buzz(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success));
         } catch (error) {
           if (!/network|timeout|fetch|offline|connection/i.test(error instanceof Error ? error.message : String(error))) throw error;
-          await writeManagedArchiveFileCache(session.email, activeDocument.archiveId, { path: activeDocument.path, content: activeDocument.content, updatedAt: activeDocument.fileUpdatedAt, pendingSync: true });
+          // The local draft was already stored as pending before the request.
           documentChatMarkCommitted(undefined, activeDocument.content, { archiveId: activeDocument.archiveId, path: activeDocument.path, fileUpdatedAt: activeDocument.fileUpdatedAt, offlinePending: true });
           Alert.alert('Saved on this device', 'The Gateway is unreachable. Your edit is queued locally and will sync when the archive reconnects. [ARCHIVE-OFFLINE-001]');
         }

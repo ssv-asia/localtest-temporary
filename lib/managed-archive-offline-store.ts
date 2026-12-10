@@ -19,6 +19,16 @@ interface ArchiveIndex {
 
 const ROOT = `${FileSystem.documentDirectory ?? ''}expert-ai-archive-cache/`;
 const indexMemory = new Map<string, ArchiveIndex>();
+const writeQueues = new Map<string, Promise<unknown>>();
+
+function archiveWrite<T>(account: string, archiveId: string, run: () => Promise<T>): Promise<T> {
+  const key = archiveKey(account, archiveId);
+  const next = (writeQueues.get(key) ?? Promise.resolve()).catch(() => {}).then(run);
+  writeQueues.set(key, next);
+  const release = () => { if (writeQueues.get(key) === next) writeQueues.delete(key); };
+  void next.then(release, release);
+  return next;
+}
 
 function hash(value: string) {
   let a = 2166136261;
@@ -47,7 +57,10 @@ async function readIndex(account: string, archiveId: string): Promise<ArchiveInd
     const path = indexPath(key);
     if (!(await FileSystem.getInfoAsync(path)).exists) return emptyIndex();
     const parsed = JSON.parse(await FileSystem.readAsStringAsync(path)) as ArchiveIndex;
-    if (parsed.format !== 1 || !parsed.folders || !parsed.files) return emptyIndex();
+    const latest = indexMemory.get(key);
+    if (latest) return latest;
+    if (parsed.format !== 1 || !parsed.folders || !parsed.files ||
+        (parsed.accountKey != null && parsed.accountKey !== hash(account.toLowerCase()))) return emptyIndex();
     indexMemory.set(key, parsed);
     return parsed;
   } catch { return emptyIndex(); }
@@ -73,8 +86,10 @@ export async function readManagedArchiveMetadataCache(account: string, archiveId
 }
 
 export async function writeManagedArchiveMetadataCache(account: string, archive: ManagedArchive) {
-  const index = await readIndex(account, archive.id);
-  await saveIndex(account, archive.id, { ...index, accountKey: hash(account.toLowerCase()), archive });
+  await archiveWrite(account, archive.id, async () => {
+    const index = await readIndex(account, archive.id);
+    await saveIndex(account, archive.id, { ...index, accountKey: hash(account.toLowerCase()), archive });
+  });
 }
 
 export async function listManagedArchiveMetadataCache(account: string): Promise<ManagedArchive[]> {
@@ -94,8 +109,10 @@ export async function listManagedArchiveMetadataCache(account: string): Promise<
 }
 
 export async function writeManagedArchiveFolderCache(account: string, archiveId: string, path: string, files: ManagedArchiveFile[]) {
-  const index = await readIndex(account, archiveId);
-  await saveIndex(account, archiveId, { ...index, accountKey: hash(account.toLowerCase()), folders: { ...index.folders, [path]: [...files] } });
+  await archiveWrite(account, archiveId, async () => {
+    const index = await readIndex(account, archiveId);
+    await saveIndex(account, archiveId, { ...index, accountKey: hash(account.toLowerCase()), folders: { ...index.folders, [path]: [...files] } });
+  });
 }
 
 export async function readManagedArchiveFileCache(account: string, archiveId: string, path: string): Promise<ManagedArchiveOfflineFile | null> {
@@ -114,18 +131,22 @@ export async function writeManagedArchiveFileCache(
   archiveId: string,
   file: ManagedArchiveOfflineFile,
 ) {
-  const key = archiveKey(account, archiveId);
-  const index = await readIndex(account, archiveId);
-  try {
-    await FileSystem.makeDirectoryAsync(`${ROOT}${key}/files/`, { intermediates: true });
-    await FileSystem.writeAsStringAsync(filePath(key, file.path), file.content);
-  } catch { return false; }
-  await saveIndex(account, archiveId, {
-    ...index,
-    accountKey: hash(account.toLowerCase()),
-    files: { ...index.files, [file.path]: { updatedAt: file.updatedAt, ...(file.pendingSync ? { pendingSync: true } : {}) } },
+  return archiveWrite(account, archiveId, async () => {
+    const key = archiveKey(account, archiveId);
+    const index = await readIndex(account, archiveId);
+    // A slow mirror/readback cannot replace content the user edited offline.
+    if (!file.pendingSync && index.files[file.path]?.pendingSync) return false;
+    try {
+      await FileSystem.makeDirectoryAsync(`${ROOT}${key}/files/`, { intermediates: true });
+      await FileSystem.writeAsStringAsync(filePath(key, file.path), file.content);
+    } catch { return false; }
+    await saveIndex(account, archiveId, {
+      ...index,
+      accountKey: hash(account.toLowerCase()),
+      files: { ...index.files, [file.path]: { updatedAt: file.updatedAt, ...(file.pendingSync ? { pendingSync: true } : {}) } },
+    });
+    return true;
   });
-  return true;
 }
 
 export async function listPendingManagedArchiveFiles(account: string, archiveId: string) {
@@ -139,10 +160,17 @@ export async function listPendingManagedArchiveFiles(account: string, archiveId:
   return pending;
 }
 
-export async function removePendingManagedArchiveFile(account: string, archiveId: string, path: string, updatedAt?: string) {
-  const index = await readIndex(account, archiveId);
-  const current = index.files[path];
-  if (!current?.pendingSync) return;
-  const files = { ...index.files, [path]: { updatedAt: updatedAt ?? current.updatedAt } };
-  await saveIndex(account, archiveId, { ...index, accountKey: hash(account.toLowerCase()), files });
+export async function removePendingManagedArchiveFile(account: string, archiveId: string, path: string, updatedAt?: string, expected?: ManagedArchiveOfflineFile) {
+  return archiveWrite(account, archiveId, async () => {
+    const index = await readIndex(account, archiveId);
+    const current = index.files[path];
+    if (!current?.pendingSync) return false;
+    if (expected) {
+      const draft = await readManagedArchiveFileCache(account, archiveId, path);
+      if (draft?.content !== expected.content || draft?.updatedAt !== expected.updatedAt) return false;
+    }
+    const files = { ...index.files, [path]: { updatedAt: updatedAt ?? current.updatedAt } };
+    await saveIndex(account, archiveId, { ...index, accountKey: hash(account.toLowerCase()), files });
+    return true;
+  });
 }

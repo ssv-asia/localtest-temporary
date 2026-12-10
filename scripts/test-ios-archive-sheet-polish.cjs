@@ -33,6 +33,6 @@ const {setArchiveIcon,readArchiveIcons}=mod.exports;
   assert.match(create,/await applyVerifiedManagedWrite[\s\S]*?\} else \{[\s\S]*?await writeManagedArchiveFile/);
   assert.match(sheet, /await getSession\(\)\)\?\.token !== session.token[\s\S]*?active\.archive\.id !== archive\.id/);
   const sync=sheet.slice(sheet.indexOf('const syncPendingManagedChanges'),sheet.indexOf('const loadMoreManagedFiles'));
-  assert.match(sync,/synced\.verified[\s\S]*?currentDraft\.content !== file\.content[\s\S]*?await removePendingManagedArchiveFile/);
+  assert.match(sync,/synced\.verified[\s\S]*?await removePendingManagedArchiveFile\([^)]*synced\.fileUpdatedAt, file\)/);
   console.log('PASS archive polish: owner-scoped icons, cache-first read, verified create, protected explicit draft sync');
 })().catch(error=>{console.error(error);process.exitCode=1;});
