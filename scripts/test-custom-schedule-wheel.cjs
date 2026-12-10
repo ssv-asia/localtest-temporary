@@ -32,7 +32,8 @@ function mount(props) {
   };
   const { outputText } = ts.transpileModule(wheel, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX } });
   vm.runInNewContext(outputText, { exports: out, require: name => mods[name] });
-  const nodes = out.ScheduleTimeWheel(props).props.children;
+  const component = out.ScheduleTimeWheel(props);
+  const nodes = component.type(component.props).props.children;
   return { previous: nodes[0].props, wheel: nodes[1].props, next: nodes[2].props, motion: start, animations: () => animationCount };
 }
 const hour = [];
