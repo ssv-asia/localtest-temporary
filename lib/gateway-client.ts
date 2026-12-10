@@ -364,6 +364,7 @@ interface StreamCallbacks {
 }
 
 interface StreamOptions {
+  singleAttempt?: boolean;
   token: string;
   model: string;
   /** Lets the caller cancel an in-flight request (stop-generation button). */
@@ -376,7 +377,7 @@ interface StreamOptions {
  */
 export async function streamChatCompletion(
   messages: ChatMessage[],
-  { token, model, signal }: StreamOptions,
+  { token, model, signal, singleAttempt }: StreamOptions,
   { onDelta, onDone, onError, onToolCalls, onPhase, onModel }: StreamCallbacks,
 ): Promise<void> {
   // Timing instrumentation for the "sometimes just sits there" complaint —
@@ -414,7 +415,7 @@ export async function streamChatCompletion(
         // the Gateway's tool catalogue.
         body: JSON.stringify({ model, messages, stream: true }),
       },
-      { signal, attemptTimeoutMs: 20000, retries: 2 },
+      { signal, attemptTimeoutMs: 20000, retries: singleAttempt ? 0 : 2, singleAttempt },
     );
     ttfbMs = Date.now() - t0;
     // Headers arrived: the gateway accepted the turn and the upstream is now

@@ -89,6 +89,7 @@ interface PromptInputProps {
   onComposerFocusChange?: (focused: boolean) => void;
   /** Share the composer with Cloud Agent while hiding paired-computer controls. */
   cloudMode?: boolean;
+  hasExternalAttachment?: boolean;
   /** Use the existing Agent Chat model/mode controls with a Gateway-backed runtime. */
   agentConfigOverride?: AgentConfigHandle;
   /** Cloud keeps the original composer affordances, routed to managed archives. */
@@ -118,6 +119,7 @@ export function PromptInput({
   onFirstFocus,
   onComposerFocusChange,
   cloudMode = false,
+  hasExternalAttachment = false,
   agentConfigOverride,
   onCloudCreateArchive,
   onCloudOpenArchives,
@@ -292,7 +294,7 @@ export function PromptInput({
   const [slashIndex, setSlashIndex] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const trimmedText = text.trim();
-  const hasDraft = trimmedText.length > 0 || attachments.length > 0;
+  const hasDraft = trimmedText.length > 0 || attachments.length > 0 || hasExternalAttachment;
   const showAbortButton = !!isStreaming && !hasDraft;
   const ordinaryCloudSend = Platform.OS === 'ios' && !!cloudMode;
   const showQueueActions = !!isStreaming && hasDraft && !ordinaryCloudSend;

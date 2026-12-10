@@ -1,3 +1,5 @@
+import { buildImageContentParts, pickAndAnalyzeImage, type PickedImage } from "@/lib/image-upload";
+import { buildIosAgentPhotoTurn, iosAgentPhotoRoute } from "@/features/agent/ios-agent-photo-turn";
 import { IosVaultLookupSheet, useIosVaultLookup } from '@/features/writing/ios-vault-lookup';
 import { parseVaultLookup } from '@/features/writing/vault-lookup-contract';
 import { requestInlineAecAnswer, validateInlineAecQuery } from '@/features/writing/inline-aec-answer';
@@ -7,11 +9,11 @@ import { useDraftStore } from '@/features/workspace/components/prompt-input/draf
 import { IosAgentConsentRequired, requireVerifiedIosAgentConsent, useVerifiedIosConsent } from '@/features/auth/use-verified-ios-consent';
 import { IosAiConsentModal } from '@/features/auth/ios-ai-consent-modal';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, ActivityIndicator, Alert, Animated, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, ActivityIndicator, Alert, Animated, Image, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import { canContinueIosMessage, isIosUnsettledReceipt } from '@/lib/ios-pending-message';
-import { Archive, Check, MessageSquare, Plus, Trash2, X } from 'lucide-react-native';
+import { Archive, Check, ImagePlus, MessageSquare, Plus, Trash2, X } from 'lucide-react-native';
 
 import { AgentKeyboardBackground } from './agent-keyboard-background';
 import { IosAgentOwl, useIosAgentOwlComposerVoice } from './ios-agent-owl';
@@ -165,8 +167,14 @@ export default function GatewayAgentChatRuntime() {
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [agentConsentVisible, setAgentConsentVisible] = useState(false);
   const [agentConsentNeeded, setAgentConsentNeeded] = useState(false);
-  const closeAgentConsent = useCallback(() => setAgentConsentVisible(false), []);
-  const agentConsent = useVerifiedIosConsent(token || undefined, agentConsentVisible, closeAgentConsent);
+  const [reviewingAgentPhoto,setReviewingAgentPhoto]=useState(false);
+  const [agentPhoto,setAgentPhoto]=useState<{account:string;chat:string;picked:PickedImage}|null>(null);
+  const [agentPhotoProgress,setAgentPhotoProgress]=useState<{chat:string;text:string}|null>(null);
+  const photoPickerActive=useRef(false);
+  const photoRequestRef=useRef<{chat:string;controller:AbortController}|null>(null);
+  const closeAgentConsent = useCallback(() => {setAgentConsentVisible(false);setReviewingAgentPhoto(false);}, []);
+  const agentConsent = useVerifiedIosConsent(token || undefined, agentConsentVisible, closeAgentConsent,
+    reviewingAgentPhoto ? "photo" : undefined);
   useEffect(() => { if (agentConsent.accepted) setAgentConsentNeeded(false); }, [agentConsent.accepted]);
   const [historyVisible, setHistoryVisible] = useState(false);
   const [speechSettingsVisible, setSpeechSettingsVisible] = useState(false);
@@ -204,6 +212,9 @@ export default function GatewayAgentChatRuntime() {
     display_name: conversation.title,
   })), [conversations]);
   currentRef.current = current;
+  const activeAgentPhoto=agentPhoto?.account===account&&agentPhoto.chat===currentId?agentPhoto:null;
+  useEffect(()=>{setAgentPhoto(photo=>photo&&photo.account!==account?null:photo);},[account]);
+  useEffect(()=>()=>{photoRequestRef.current?.controller.abort();},[token,account,currentId]);
   const currentJob = currentId ? activeJobs[currentId] : undefined;
   const currentForegroundRun = currentId ? foregroundRuns[currentId] === true : false;
   // Cloud chat can still answer through the Gateway when managed Git archives
@@ -944,6 +955,80 @@ export default function GatewayAgentChatRuntime() {
     return () => { cancelled = true; if (timer) clearTimeout(timer); };
   }, [token, activeJobs, updateMessage, setConversationJob, refreshArchiveCatalog]);
 
+  const chooseAgentPhoto = useCallback(async () => {
+    const conversation=currentRef.current;
+    if(Platform.OS!=="ios"||!ready||!token||!conversation||executionTarget==="computer"||photoPickerActive.current||
+        foregroundRunsRef.current[conversation.id]||activeJobsRef.current[conversation.id])return;
+    const owner=account;
+    photoPickerActive.current=true;
+    try{
+      const picked=await pickAndAnalyzeImage(false);
+      if(picked&&accountRef.current===owner&&currentRef.current?.id===conversation.id)
+        setAgentPhoto({account:owner,chat:conversation.id,picked});
+    }catch{
+      setBannerError("Couldn't open the photo picker. Your draft is still here.");
+    }finally{photoPickerActive.current=false;}
+  },[account,executionTarget,ready,token]);
+
+  const sendAgentPhoto = useCallback(async (text:string,photo:NonNullable<typeof agentPhoto>) => {
+    const conversation=currentRef.current;
+    const detail=(message:string)=>{if(accountRef.current===photo.account&&currentRef.current?.id===photo.chat)setBannerError(message);return new Error(message);};
+    if(Platform.OS!=="ios"||!ready||!conversation||conversation.id!==photo.chat||accountRef.current!==photo.account||
+      executionTarget==="computer"||foregroundRunsRef.current[photo.chat]||activeJobsRef.current[photo.chat])
+      throw detail("The photo stayed in this draft. Choose Cloud and wait for the current turn to finish.");
+    if(!token||!isIosAiScopedToken(token)||!agentConsent.hasVerifiedPhotoConsent()){
+      setReviewingAgentPhoto(isIosAiScopedToken(token));
+      setAgentConsentVisible(true);
+      throw new Error("Review AI photo sharing before sending.");
+    }
+    const controller=new AbortController();
+    setForegroundRun(photo.chat,true);
+    photoRequestRef.current={chat:photo.chat,controller};
+    streamAbortRef.current.set(photo.chat,controller);
+    const deadline=setTimeout(()=>controller.abort(),35000);
+    const stillCurrent=()=>!controller.signal.aborted&&accountRef.current===photo.account&&currentRef.current?.id===photo.chat&&
+      streamAbortRef.current.get(photo.chat)===controller&&agentConsent.hasVerifiedPhotoConsent();
+    try{
+      const parts=await buildImageContentParts(photo.picked,"");
+      if((await getSession())?.token!==token||!stillCurrent())throw new Error("Your session or chat changed.");
+      const messages=buildIosAgentPhotoTurn(parts,text);
+      if(!messages)throw new Error("The photo could not be prepared.");
+      let completed="",failed=false,partial="";
+      setAgentPhotoProgress({chat:photo.chat,text:""});
+      await streamChatCompletion(messages,{token,model:iosAgentPhotoRoute,singleAttempt:true,signal:controller.signal},{
+        onDelta:(chunk)=>{
+          if(!stillCurrent())return;
+          partial=(partial+chunk).slice(0,24000);
+          setAgentPhotoProgress({chat:photo.chat,text:partial});
+        },
+        onDone:(answer)=>{completed=answer.trim().slice(0,24000);},
+        onError:()=>{failed=true;},
+        onToolCalls:()=>{failed=true;},
+      });
+      if(failed||!completed||!stillCurrent()||(await getSession())?.token!==token||!stillCurrent())
+        throw new Error("Photo analysis didn't complete.");
+      const base=currentRef.current;
+      if(!base||base.id!==photo.chat)throw new Error("Your chat changed.");
+      const outgoing=text.trim()||"Describe the attached photo.";
+      const createdAt=Date.now();
+      await persist({...base,title:base.messages.length?base.title:firstTitle(outgoing),updatedAt:createdAt,
+        messages:[...base.messages,
+          {id:makeId(),role:"user",text:"Photo: "+outgoing,createdAt,localOnly:true},
+          {id:makeId(),role:"assistant",text:completed+"\n\nPhoto analysis only. No files or archives were changed.",
+            createdAt,status:"completed",localOnly:true},
+        ]});
+      setAgentPhoto(currentPhoto=>currentPhoto===photo?null:currentPhoto);
+    }catch{
+      throw detail("Couldn't complete photo analysis. Your photo and draft are still here. No text-only retry was sent. [CLOUD-PHOTO]");
+    }finally{
+      clearTimeout(deadline);
+      if(photoRequestRef.current?.controller===controller)photoRequestRef.current=null;
+      if(streamAbortRef.current.get(photo.chat)===controller)streamAbortRef.current.delete(photo.chat);
+      setAgentPhotoProgress(progress=>progress?.chat===photo.chat?null:progress);
+      setForegroundRun(photo.chat,false);
+    }
+  },[agentConsent,executionTarget,persist,ready,setForegroundRun,token]);
+
   const send = useCallback(async (promptText: string) => {
     const text = promptText.trim();
     const conversation = currentRef.current;
@@ -1126,6 +1211,7 @@ export default function GatewayAgentChatRuntime() {
 
   const stop = useCallback(async () => {
     const conversation = currentRef.current;
+    if(conversation&&photoRequestRef.current?.chat===conversation.id){photoRequestRef.current.controller.abort();return;}
     const archive = archiveRequestRef.current;
     if (conversation && archive?.chat === conversation.id) {
       if (archive.confirming) setBannerError('Waiting for the edit receipt. Check the file if the connection is interrupted.');
@@ -1657,6 +1743,7 @@ export default function GatewayAgentChatRuntime() {
       {!!bannerError && <Pressable onPress={retryInitialize} accessibilityRole="button" accessibilityLabel="Retry Cloud Agent connection" style={[styles.errorBanner, { borderBottomColor: border }]}><Text accessibilityLiveRegion="polite" style={{ color: colors.errorColor }}>{bannerError} · Tap to retry</Text></Pressable>}
       {Platform.OS === 'ios' && <IosAiConsentModal
         visible={agentConsentVisible && !!token}
+        purpose={reviewingAgentPhoto ? "photo" : undefined}
         isDark={isDark} primaryColors={colors}
         receipt={agentConsent.state?.receipt ?? null}
         busy={agentConsent.state?.busy ?? true}
@@ -1666,7 +1753,7 @@ export default function GatewayAgentChatRuntime() {
         cloudCheckIn={agentConsent.cloudCheckIn}
         onCloudCheckIn={(enabled) => { void agentConsent.toggleCloudCheckIn(enabled); }}
         onAccept={() => { void agentConsent.decide('accept'); }}
-        onWithdraw={() => { void agentConsent.decide('withdraw'); }}
+        onWithdraw={() => { if(!reviewingAgentPhoto)void agentConsent.decide('withdraw'); }}
         onRetry={agentConsent.state?.recovery === 'retry' ? () => { void agentConsent.load(); } : undefined}
         onReauthenticate={agentConsent.state?.recovery === 'sign_in' ? () => {
           closeAgentConsent();
@@ -1738,6 +1825,22 @@ export default function GatewayAgentChatRuntime() {
               }}><Text style={{ color: colors.accent }}>Edit message</Text></Pressable>
             </View>
           ))}
+          {Platform.OS==="ios"&&
+            <View style={{flexDirection:"row",alignItems:"center",gap:8,paddingHorizontal:14,paddingBottom:5}}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Choose photo for Cloud Agent" disabled={!ready||agentBusy||executionTarget==="computer"}
+                onPress={()=>{void chooseAgentPhoto();}} style={{padding:5,opacity:executionTarget==="computer" ? 0.5 : 1}}>
+                <ImagePlus size={19} color={colors.accent} />
+              </Pressable>
+              {activeAgentPhoto&&<>
+                <Image source={{uri:activeAgentPhoto.picked.uri}} accessibilityLabel="Selected photo, not sent yet" style={{width:31,height:31,borderRadius:5}} />
+                <Text style={{color:muted,flex:1}}>Photo selected · analysis only</Text>
+                {!agentBusy&&<Pressable accessibilityRole="button" accessibilityLabel="Remove selected photo" onPress={()=>setAgentPhoto(null)} style={{padding:5}}><X size={17} color={muted}/></Pressable>}
+              </>}
+            </View>}
+          {agentPhotoProgress?.chat===currentId&&
+            <Text accessibilityLiveRegion="polite" selectable style={{color:foreground,paddingHorizontal:16,paddingBottom:8}} numberOfLines={9}>
+              {agentPhotoProgress.text||"Analyzing your photo…"}
+            </Text>}
           <PromptInput
             nativeVoiceControlsRef={composerVoice.nativeVoiceControlsRef}
             onNativeVoiceListeningChange={composerVoice.onNativeVoiceListeningChange}
@@ -1746,6 +1849,7 @@ export default function GatewayAgentChatRuntime() {
             agentConfigOverride={cloudAgentConfig}
             sessionId={null}
             draftKey={agentDraftKey}
+            hasExternalAttachment={!!activeAgentPhoto&&!currentForegroundRun}
             onSend={async (text, attachments) => {
               if (attachments.length) {
                 const detail = 'Cloud Agent accepts text prompts; open a paired computer to attach local files. [CLOUD-206]';
@@ -1753,6 +1857,7 @@ export default function GatewayAgentChatRuntime() {
                 if (Platform.OS === 'ios') throw new Error(detail);
                 return;
               }
+              if(activeAgentPhoto){await sendAgentPhoto(text,activeAgentPhoto);return;}
               const vaultIntent = Platform.OS === 'ios' ? parseVaultLookup(text) : null;
               if (vaultIntent?.vault === 'ssv') {
                 const draft = useDraftStore.getState();
