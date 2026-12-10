@@ -161,7 +161,16 @@ jobs:
           restore-keys: |
             ios-derived-data-${{ runner.os }}-${{ runner.arch }}-xcode27-
 
-      - name: Prepare App Store Connect key for Xcode automatic signing
+      - name: Install reusable Apple signing assets
+        env:
+          APPLE_DISTRIBUTION_P12_B64: ${{ secrets.APPLE_DISTRIBUTION_P12_B64 }}
+          APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_P12_PASSWORD }}
+          APPLE_APP_STORE_APP_PROFILE_B64: ${{ secrets.APPLE_APP_STORE_APP_PROFILE_B64 }}
+          APPLE_APP_STORE_SHARE_PROFILE_B64: ${{ secrets.APPLE_APP_STORE_SHARE_PROFILE_B64 }}
+        run: bash scripts/ios-reusable-signing.sh prepare ios/ExpertAI.xcodeproj
+
+      - name: Prepare App Store Connect key for internal-only upload
+        if: ${{ inputs.build_17_internal_only }}
         env:
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
         run: |
@@ -173,41 +182,20 @@ jobs:
           echo "APPLE_API_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
           unset APP_STORE_CONNECT_PRIVATE_KEY
 
-      - name: Archive with Xcode automatic distribution signing
+      - name: Archive with the existing distribution identity
         run: >-
           xcodebuild -workspace ios/ExpertAI.xcworkspace
           -scheme ExpertAI -configuration Release -destination 'generic/platform=iOS'
           -archivePath "$RUNNER_TEMP/ExpertAI.xcarchive"
-          -allowProvisioningUpdates
-          -authenticationKeyPath "$APPLE_API_KEY_PATH"
-          -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID"
-          -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
-          CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$APPLE_TEAM_ID"
           archive
 
       - name: Export App Store Connect IPA
         run: |
           set -euo pipefail
-          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-            <key>destination</key><string>export</string>
-            <key>method</key><string>app-store-connect</string>
-            <key>signingStyle</key><string>automatic</string>
-            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
-            <key>uploadSymbols</key><true/>
-            <key>manageAppVersionAndBuildNumber</key><false/>
-          </dict></plist>
-          PLIST
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/ExpertAI.xcarchive" \
             -exportPath "$RUNNER_TEMP/export" \
-            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$APPLE_API_KEY_PATH" \
-            -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" \
-            -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
           mkdir -p release
           cp "$RUNNER_TEMP/export/ExpertAI.ipa" release/ExpertAI-App-Store.ipa
           unzip -tq release/ExpertAI-App-Store.ipa
@@ -294,7 +282,6 @@ jobs:
             -archivePath "$RUNNER_TEMP/ExpertAI.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportInternalOptions.plist" \
             -exportPath "$RUNNER_TEMP/internal-upload" \
-            -allowProvisioningUpdates \
             -authenticationKeyPath "$APPLE_API_KEY_PATH" \
             -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" \
             -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
@@ -307,3 +294,8 @@ jobs:
           path: release/
           if-no-files-found: error
           retention-days: 14
+
+
+      - name: Remove runner-local signing material
+        if: ${{ always() }}
+        run: bash scripts/ios-reusable-signing.sh cleanup
