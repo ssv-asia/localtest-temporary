@@ -469,11 +469,7 @@ export function GithubPanel({
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribe = subscribeCloudArchivesChanged(() => {
-      if (Platform.OS === 'ios') {
-        void listPendingManagedArchiveFiles(session.email, archive.id).then(pending => {
-          if (requestId === managedViewRequestRef.current && pending.length) setPendingManagedChanges(archive.id);
-        }).catch(() => {});
-      } else { void refresh(); return; }
+      if (Platform.OS !== 'ios') { void refresh(); return; }
       // Batch adjacent job receipts without delaying explicit pull-to-refresh.
       if (timer == null) timer = setTimeout(() => { timer = undefined; void refresh(); }, 50);
     });

@@ -58,7 +58,10 @@ const load = (name, mockedRequire) => {
   assert.match(panel,/onRefresh=\{manualRefreshCatalog\}/);
   assert.match(panel,/accessibilityLabel="Refresh private archive folder"/);
   assert.match(panel,/onRefresh=\{manualRefreshManagedView\}/);
-  assert.match(panel,/subscribeCloudArchivesChanged\(refresh\)/);
+  const subscription = panel.slice(panel.indexOf('const unsubscribe = subscribeCloudArchivesChanged'),panel.indexOf('const loadDir'));
+  assert.match(subscription,/subscribeCloudArchivesChanged\(\(\) =>[\s\S]+void refresh\(\)/);
+  assert.match(subscription,/unsubscribe\(\);[\s\S]+clearTimeout\(timer\)/);
+  assert.doesNotMatch(subscription,/requestId|session\.email|archive\.id/);
   assert.match(panel,/currentSession\?\.token !== session\.token \|\| !isActive\(\)/);
   assert.match(panel,/shownCloud = managedArchives\.filter\(archive => !hidden\.includes/);
   assert.match(panel,/shownLocal = localCandidates\.filter\(archive => !hidden\.includes/);

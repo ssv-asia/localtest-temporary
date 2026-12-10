@@ -17,7 +17,7 @@ assert.match(cloud,/startCloudAgentJob\(\{[^\n]+model: requestModel/);
 assert.match(requests,/model: input\.model \|\| 'openrouter\/unlimited'/);
 assert.match(retry,/await requireVerifiedIosAgentConsent\(false, message\.iosArchiveCheckIn === true\);[\s\S]+await retryChatJob\(token/);
 assert.match(retry,/executionTarget === 'auto' && requiresPairedComputer\(lastUserText\)/);
-assert.match(cloud,/iOS uses the explicitly verified and durably reserved foreground check-in below[\s\S]+if \(Platform\.OS === 'ios'\) return;[\s\S]+await runJob/);
+assert.match(cloud,/if \(Platform\.OS === 'ios'\) return;\s*if \(!saved\.length && activeConversation[\s\S]+await runJob/);
 assert.match(cloud,/needsIosDisclosure && <Pressable[^\n]+onPress=\{\(\) => setAgentConsentVisible\(true\)\}/);
 assert.match(cloud,/<IosAiConsentModal[\s\S]+visible=\{agentConsentVisible && !!token\}[\s\S]+agentConsent\.decide\('accept'\)/);
 assert.match(cloud,/notificationJobId && !conversation\.messages\.some\(message => message\.jobId === notificationJobId\)/);

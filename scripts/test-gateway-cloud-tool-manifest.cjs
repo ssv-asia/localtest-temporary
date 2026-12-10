@@ -40,11 +40,12 @@ new Function('exports', 'require', clientJs)(actualClient, name => {
 });
 (async () => {
   body = {tools};
-  assert.deepEqual(await actualClient.loadCloudAgentCatalog('fixture', true), { tools: [], archiveActions: discovered });
+  assert.deepEqual(await actualClient.loadCloudAgentCatalog('fixture', true), { tools: [], archiveActions: discovered, archiveFocusIntent: 'choose-archive' });
   body = {tools, executionAvailable:true};
   const verified = await actualClient.loadCloudAgentCatalog('fixture', true);
   assert.deepEqual(names(verified.tools), ['archive_list','knowledge_cite_sources']);
   assert.equal(verified.archiveActions, discovered);
+  assert.equal(verified.archiveFocusIntent, 'choose-archive');
   assert.deepEqual(requests, Array(2).fill(['/v1/agent/cloud/tools','Bearer fixture']));
   console.log('PASS Gateway controls server knowledge tools; rejects unverified, invalid, oversized and local tool schemas.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

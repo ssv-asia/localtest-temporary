@@ -8,6 +8,7 @@ assert.match(sign,/test-inline-aec-answer\.cjs/);
 assert.match(sign,/Guard internal-only version[\s\S]*?buildNumber\)!=="17"/);
 assert.match(sign,/Upload Build 17 for internal TestFlight only[\s\S]*?Set :destination upload[\s\S]*?Add :testFlightInternalTestingOnly bool true[\s\S]*?xcodebuild -exportArchive/);
 assert.match(sign,/actions\/upload-artifact@v4[\s\S]*?!inputs\.build_17_internal_only[\s\S]*?ExpertAI-App-Store-signed/);
-assert.match(normal,/--require-full-agent --skip-aec/);
+assert.match(normal,/--require-full-agent --verify-inline-aec/);
+assert.doesNotMatch(normal,/--skip-aec/);
 assert.doesNotMatch(normal,/build_17_internal_only/);
 console.log('PASS Build 17 internal-only build cannot supply a distribution artifact or weaken the App Review gates.');
