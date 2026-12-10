@@ -35,7 +35,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused } from '@react-navigation/native';
 import { parseLocalNoteReview } from '@/features/agent/local-note-review';
 import { LocalNoteReviewSheet } from '@/features/agent/local-note-review-sheet';
-import { isLocalKnowledgeCommand, type LocalKnowledgeScope } from '@/features/agent/local-knowledge-runtime';
+import { isLocalKnowledgeCommand, localKnowledgeKindForCommand, type LocalKnowledgeScope } from '@/features/agent/local-knowledge-runtime';
 import { LocalKnowledgeSheet } from '@/features/agent/local-knowledge-sheet';
 import { isConnectionsCommand, type ConnectionScope } from '@/features/agent/connection-contract';
 import { ConnectionsSheet } from '@/features/agent/connections-sheet';
@@ -4391,7 +4391,7 @@ export default function SimpleChatScreen() {
         setError({ message: 'Your Knowledge is available from a new text-only message. Use /knowledge.', notCharged: true }); return;
       }
       setError(null);
-      setLocalKnowledge({ token: activeToken, conversationId, protectedConversationId: conversationId });
+      setLocalKnowledge({ token: activeToken, conversationId, protectedConversationId: conversationId, initialKind: localKnowledgeKindForCommand(raw) ?? undefined });
       setInput('');
       setDraft(conversationId, '').catch(() => {});
       return;
@@ -6577,7 +6577,16 @@ export default function SimpleChatScreen() {
       {localKnowledge && taskViewFocused && appLockChecked && !isLocked && !onboardingOpen && !isIncognito &&
         localKnowledge.conversationId === conversationId && localKnowledge.token === token
         ? <LocalKnowledgeSheet request={localKnowledge} colors={{ ...colors, tint: colors.tint ?? colors.accent }}
-            onClose={closeLocalKnowledge} onChanged={() => { void refreshHistory(); }} /> : null}
+            onClose={closeLocalKnowledge} onChanged={() => { void refreshHistory(); }}
+            onUseInChat={(draftText) => {
+              const currentDraft = liveIosDraft.current;
+              if (!taskViewFocused || AppState.currentState !== 'active' || currentDraft.conversationId !== conversationId
+                || currentDraft.input.trim() || currentDraft.pendingImage || currentDraft.editingMessageId
+                || sendingConversationRef.current === conversationId) return false;
+              setInput(draftText);
+              void setDraft(conversationId, draftText).catch(() => {});
+              return true;
+            }} /> : null}
       {localNoteReview && taskViewFocused && appLockChecked && !isLocked && !onboardingOpen && localNoteReview.chat === conversationId && localNoteReview.token === token
         ? <LocalNoteReviewSheet request={localNoteReview} archive={activeDocument?.archiveName}
             colors={{ ...colors, tint: colors.tint ?? colors.accent }} onClose={closeLocalNoteReview} /> : null}

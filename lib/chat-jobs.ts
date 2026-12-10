@@ -31,6 +31,7 @@ export interface ChatJob {
   error: string | null;
   /** Terminal first-party result: not a job that can be polled or replayed to inference. */
   firstPartyOnly?: boolean;
+  archiveReceipt?: { type: 'preview'; command: string } | { type: 'changed' };
   retryable?: boolean;
   nextRetryAt?: number | null;
   deadLetterAt?: number;

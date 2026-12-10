@@ -30,6 +30,8 @@ export interface CloudAgentConversation {
   createdAt: number;
   updatedAt: number;
   proactiveAt?: number;
+  /** A selected local excerpt was shared to Cloud; never replay this chat to a paired device. */
+  localKnowledgeCloudOnly?: true;
   /** Managed archive currently selected for this conversation. */
   archiveId?: string;
   /** Pi session used for explicit local computer tasks in this conversation. */

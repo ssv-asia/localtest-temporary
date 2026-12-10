@@ -71,7 +71,7 @@ async function main() {
   assert.match(ui, /parseIosArchiveIntent\(promptText,/);
   assert.match(ui, /previousPreview\.assistant !== conversation\.messages/);
   assert.match(ui, /archiveEditRef\.current !== previousPreview/);
-  assert.match(ui, /archiveEditRef\.current = null;\s*await persist\(next\)/);
+  assert.match(ui, /archiveEditRef\.current = null;\s*const cloudUserMessage = gatewayConfirm[^;]+;\s*await persist\(next\)/);
   assert.match(ui, /archiveResultForDisplay\(projected\)[\s\S]*?Type/);
   assert.match(ui, /if \(message\.localOnly\) return \[\]/);
   assert.match(ui, /Archive actions cannot be queued/);

@@ -63,7 +63,7 @@ async function main() {
   assert.match(runtime, /dailyNote\?\.kind === 'append' \? 'Add text to today/);
   assert.match(runtime, /if \(message\.localOnly\) return \[\]/);
   assert.match(runtime, /if \(message\.localOnly\) \{[\s\S]*?retry this local action/);
-  assert.match(runtime, /if \(!isDeviceAction\) await requireVerifiedIosAgentConsent/);
+  assert.match(runtime, /if \(!isDeviceAction\)\s*\{\s*await requireVerifiedIosAgentConsent\(pairedDispatch, false, token\)/);
   console.log('PASS iOS Agent Daily Notes: explicit local actions, exact readback, no stale/queued/retried write, no Cloud text or automatic archive backup.');
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

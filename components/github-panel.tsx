@@ -9,6 +9,7 @@ import { ActivityIndicator, Alert, Image, Linking, Platform, Pressable, RefreshC
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { Fonts } from '@/constants/theme';
+import { ArchiveOutline, OUTLINE_PAGE_SIZE } from '@/features/archives/archive-outline';
 import {
   GITHUB_CLIENT_ID,
   disconnectGithub,
@@ -136,6 +137,13 @@ export function GithubPanel({
 }) {
   const router = useRouter();
   const [screen, setScreen] = useState<Screen>({ name: 'archives' });
+  const [outlineMode, setOutlineMode] = useState(false);
+  const [outlineRevision, setOutlineRevision] = useState(0);
+  const outlineToggle = Platform.OS === 'ios' ? <Pressable accessibilityRole="switch" accessibilityLabel="Archive outline" accessibilityState={{ checked: outlineMode }}
+    onPress={() => setOutlineMode(value => !value)} style={{ minHeight: 44, alignSelf: 'flex-end', flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 8 }}>
+    <Ionicons name={outlineMode ? 'albums-outline' : 'list-outline'} size={17} color={colors.tint} />
+    <Text style={{ fontFamily: Fonts.sansMedium, color: colors.tint }}>{outlineMode ? 'Show files & folders' : 'Show outline'}</Text>
+  </Pressable> : null;
   const screenRef = useRef(screen);
   screenRef.current = screen;
   const [archives, setArchives] = useState<Archive[]>([]);
@@ -143,15 +151,18 @@ export function GithubPanel({
   const [visibility, setVisibility] = useState<{ account: string; keys: string[]; canChange: boolean } | null>(null);
   const visibleAccountRef = useRef<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
+  const [catalogRefreshing, setCatalogRefreshing] = useState(false);
+  const [managedViewRefreshing, setManagedViewRefreshing] = useState(false);
   const [visibilityPending, setVisibilityPending] = useState(Platform.OS === 'ios');
+  const [visibilityError, setVisibilityError] = useState(false);
   const [catalogScope, setCatalogScope] = useState<{ account: string; token: string; unlinkAvailable: boolean } | null>(null);
   const archiveMutationLock = useRef(false);
   const localCandidates = archives.filter(archive => !managedArchives.some(cloud => cloud.repoFullName?.toLowerCase() === archive.repoFullName.toLowerCase()));
   const hidden = visibility?.keys ?? [];
   const shownCloud = managedArchives.filter(archive => !hidden.includes('cloud:' + archive.id));
   const shownLocal = localCandidates.filter(archive => !hidden.includes('local:' + archive.id));
-  const hiddenRows = [...managedArchives.map(archive => ({ key: 'cloud:' + archive.id, name: archive.name })),
-    ...localCandidates.map(archive => ({ key: 'local:' + archive.id, name: archive.name }))].filter(archive => hidden.includes(archive.key));
+  const hiddenRows = [...managedArchives.map(archive => ({ key: 'cloud:' + archive.id, kind: 'cloud' as const, archive })),
+    ...localCandidates.map(archive => ({ key: 'local:' + archive.id, kind: 'local' as const, archive }))].filter(row => hidden.includes(row.key));
   const [managedArchiveError, setManagedArchiveError] = useState<string | null>(null);
   const [managedFiles, setManagedFiles] = useState<ManagedArchiveFile[]>([]);
   const [managedFilesBusy, setManagedFilesBusy] = useState(false);
@@ -196,54 +207,78 @@ export function GithubPanel({
     // multi-file write). Only the newest refresh may update the visible view;
     // otherwise a slower earlier response can overwrite a newer file list.
     const requestId = ++managedViewRequestRef.current;
+    const isActive = () => {
+      const current = screenRef.current;
+      return requestId === managedViewRequestRef.current && (current.name === 'managed-browse' || current.name === 'managed-file')
+        && current.name === active.name && current.archive.id === active.archive.id && current.path === active.path;
+    };
     try {
       const session = await getSession();
-      if (!session || requestId !== managedViewRequestRef.current) return;
+      if (!isActive()) return;
+      if (!session) throw new Error('You’re offline or signed out. Showing the last available copy.');
       if (active.name === 'managed-browse') {
         const result = await listManagedArchiveFiles(session.token, active.archive.id, 0, 100, active.path);
-        await writeManagedArchiveFolderCache(session.email, active.archive.id, active.path, result.files);
-        const current = screenRef.current;
-        if (requestId === managedViewRequestRef.current && current.name === 'managed-browse' && current.archive.id === active.archive.id && current.path === active.path) {
-          setManagedFiles(result.files);
-          setManagedFilesTotal(result.total);
-          setManagedFilesNextOffset(result.nextOffset);
-          setManagedFilesError(null);
-        }
+        const currentSession = await getSession();
+        if (currentSession?.token !== session.token || !isActive()) return;
+        void writeManagedArchiveFolderCache(session.email, active.archive.id, active.path, result.files).catch(() => {});
+        setManagedFiles(result.files);
+        setOutlineRevision(value => value + 1);
+        setManagedFilesTotal(result.total);
+        setManagedFilesNextOffset(result.nextOffset);
+        setManagedFilesError(null);
       } else {
         const result = await readManagedArchiveFile(session.token, active.archive.id, active.path);
-        if (!result.truncated) await writeManagedArchiveFileCache(session.email, active.archive.id, { path: active.path, content: result.content, updatedAt: result.fileUpdatedAt });
+        const currentSession = await getSession();
+        if (currentSession?.token !== session.token || !isActive()) return;
+        if (!result.truncated) void writeManagedArchiveFileCache(session.email, active.archive.id, { path: active.path, content: result.content, updatedAt: result.fileUpdatedAt }).catch(() => {});
         const current = screenRef.current;
-        if (requestId === managedViewRequestRef.current && current.name === 'managed-file' && current.archive.id === active.archive.id && current.path === active.path) {
+        if (current.name === 'managed-file') {
           setScreen({ ...current, content: result.content, truncated: result.truncated });
           setManagedFileError(null);
         }
       }
     } catch (error) {
-      if (requestId !== managedViewRequestRef.current) return;
+      if (!isActive()) return;
       const message = error instanceof Error ? error.message : 'Could not refresh archive contents. [ARCHIVE-502]';
-      const current = screenRef.current;
-      if (active.name === 'managed-browse' && current.name === 'managed-browse' && current.archive.id === active.archive.id) setManagedFilesError(message);
-      else if (active.name === 'managed-file' && current.name === 'managed-file' && current.archive.id === active.archive.id && current.path === active.path) setManagedFileError(message);
+      if (active.name === 'managed-browse') setManagedFilesError(message);
+      else setManagedFileError(message);
+    } finally {
+      if (isActive() && active.name === 'managed-browse') setManagedFilesBusy(false);
     }
   }, []);
 
-  const refresh = useCallback(() => {
+  const manualRefreshManagedView = useCallback(async () => {
+    setManagedViewRefreshing(true);
+    try { await refreshManagedView(); }
+    finally { setManagedViewRefreshing(false); }
+  }, [refreshManagedView]);
+
+  const refresh = useCallback(async () => {
     const catalogRequestId = ++managedCatalogRequestRef.current;
     const isCurrent = () => catalogRequestId === managedCatalogRequestRef.current;
     setCatalogScope(null);
-    if (Platform.OS === 'ios') { setVisibilityPending(true); setShowHidden(false); }
-    listArchives().then(setArchives).catch(() => setArchives([]));
-    getGithubToken().then((t) => setConnected(!!t));
-    getSession()
+    const local = listArchives().then((items) => { if (isCurrent()) setArchives(items); }).catch(() => {});
+    const connection = getGithubToken().then((t) => { if (isCurrent()) setConnected(!!t); }).catch(() => {});
+    const managed = getSession()
       .then(async (session) => {
         const account = session?.email ?? await getStoredAccountEmail();
         if (Platform.OS === 'ios') {
+          if (!isCurrent()) return [];
+          if (visibleAccountRef.current !== account) {
+            setCatalogScope(null);
+            setManagedArchives([]);
+            setShowHidden(false);
+            setVisibility(null);
+            setVisibilityPending(true);
+          }
+          visibleAccountRef.current = account;
+          setVisibilityError(false);
           const keys = account ? await readArchiveSheetHidden(account).catch(() => null) : null;
           if (isCurrent()) {
-            if (visibleAccountRef.current !== account || !session) setManagedArchives([]);
-            visibleAccountRef.current = account;
-            setVisibility(account && keys ? { account, keys, canChange: !!session } : null);
-            setVisibilityPending(false);
+            setVisibility(previous => account && (keys || previous?.account === account)
+              ? { account, keys: keys ?? previous?.keys ?? [], canChange: !!session } : null);
+            setVisibilityPending(Boolean(account && !keys));
+            setVisibilityError(Boolean(account && !keys));
           }
         }
         if (!session) {
@@ -253,7 +288,8 @@ export function GithubPanel({
         }
         const cached = readManagedArchiveCache(session.email);
         if (catalogRequestId === managedCatalogRequestRef.current && cached) setManagedArchives(cached);
-        return listManagedArchiveCatalog(session.token).then(({ archives: items, unlinkAvailable }) => {
+        return listManagedArchiveCatalog(session.token).then(async ({ archives: items, unlinkAvailable }) => {
+          if ((await getSession())?.token !== session.token) return null;
           if (isCurrent()) {
             setCatalogScope({ account: session.email, token: session.token, unlinkAvailable });
             writeManagedArchiveCache(session.email, items);
@@ -263,17 +299,22 @@ export function GithubPanel({
         });
       })
       .then((items) => {
-        if (catalogRequestId !== managedCatalogRequestRef.current) return;
+        if (catalogRequestId !== managedCatalogRequestRef.current || !items) return;
         setManagedArchives(items);
         setManagedArchiveError(null);
       })
       .catch((error) => {
         if (catalogRequestId !== managedCatalogRequestRef.current) return;
-        setVisibilityPending(false);
         setManagedArchiveError(error instanceof Error ? error.message : 'Could not load your private cloud archives.');
       });
-    void refreshManagedView();
+    await Promise.all([local, connection, managed, refreshManagedView()]);
   }, [refreshManagedView]);
+
+  const manualRefreshCatalog = useCallback(async () => {
+    setCatalogRefreshing(true);
+    try { await refresh(); }
+    finally { setCatalogRefreshing(false); }
+  }, [refresh]);
 
   const changeVisibility = async (key: string, hiddenValue: boolean) => {
     const account = visibility?.account;
@@ -377,7 +418,7 @@ export function GithubPanel({
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => subscribeCloudArchivesChanged(refresh), [refresh]);
 
-  const loadDir = useCallback(async (archive: Archive, path: string, force = false) => {
+  const loadDir = useCallback(async (archive: Archive, path: string, force = false, syncPending = true) => {
     const requestId = ++browseRequestRef.current;
     let cached: GithubEntry[] | null = null;
     if (!force) {
@@ -388,10 +429,10 @@ export function GithubPanel({
         setEntries(cached);
       }
     }
-    setBrowseLoading(!cached);
+    if (!force) setBrowseLoading(!cached);
     try {
       const account = await getStoredAccountEmail();
-      if (account) {
+      if (account && syncPending) {
         try {
           const synced = await syncPendingGithubArchive(account, archive.repoFullName);
           if (synced) emitCloudArchivesChanged();
@@ -407,13 +448,19 @@ export function GithubPanel({
       if (requestId !== browseRequestRef.current) return;
       contents.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1));
       setEntries(contents);
-      if (!path) void mirrorGithubArchiveOffline(archive.repoFullName).catch((error) => console.warn('[GitHub archive cache] Background mirror failed:', error));
+      setOutlineRevision(value => value + 1);
+      if (!path && !force) void mirrorGithubArchiveOffline(archive.repoFullName).catch((error) => console.warn('[GitHub archive cache] Background mirror failed:', error));
     } catch (err) {
       if (requestId === browseRequestRef.current && !cached) Alert.alert('Could not open folder', err instanceof Error ? err.message : 'Please try again.');
     } finally {
       if (requestId === browseRequestRef.current) setBrowseLoading(false);
     }
   }, []);
+
+  useEffect(() => subscribeCloudArchivesChanged(() => {
+    const active = screenRef.current;
+    if (active.name === 'browse') void loadDir(active.archive, active.path, true, false);
+  }), [loadDir]);
 
   const refreshBrowse = useCallback(async () => {
     if (screen.name !== 'browse') return;
@@ -686,7 +733,7 @@ export function GithubPanel({
         if (!session) throw new Error('Sign in again before creating a private archive note. [ARCHIVE-401]');
         await writeManagedArchiveFile(session.token, screen.archive.id, filePath, '# New note\n');
         emitCloudArchivesChanged();
-        setNewItemPath(''); setNewItemType(null); await openManagedArchive(screen.archive, screen.path);
+        setNewItemPath(''); setNewItemType(null);
       } else {
         if (newItemType === 'folder') await createFolder(screen.archive.repoFullName, path, `Create folder ${path} via Expert AI`);
         else await putFile(screen.archive.repoFullName, path.endsWith('.md') || path.endsWith('.txt') ? path : `${path}.md`, '# New note\n', `Create ${path} via Expert AI`);
@@ -695,7 +742,7 @@ export function GithubPanel({
     } catch (err) {
       Alert.alert('Could not create item', err instanceof Error ? err.message : 'Sign in with GitHub and confirm you have write access.');
     } finally { setItemBusy(false); }
-  }, [loadDir, newItemPath, newItemType, openManagedArchive, screen]);
+  }, [loadDir, newItemPath, newItemType, screen]);
 
   const handleDeleteManagedFile = useCallback((archive: ManagedArchive, path: string) => {
     Alert.alert('Delete archive file?', `Delete ${path} from ${archive.name}? This creates a Git history entry and can be restored from repository history.`, [
@@ -706,11 +753,10 @@ export function GithubPanel({
           if (!session) throw new Error('Sign in again before deleting a private archive file. [ARCHIVE-401]');
           await deleteManagedArchiveFile(session.token, archive.id, path);
           emitCloudArchivesChanged();
-          await openManagedArchive(archive, screenRef.current.name === 'managed-browse' ? screenRef.current.path : '');
         } catch (error) { Alert.alert('Could not delete file', error instanceof Error ? error.message : 'Refresh the archive and try again. [ARCHIVE-502]'); }
       } },
     ]);
-  }, [openManagedArchive]);
+  }, []);
 
   const handleDeleteEntry = useCallback((entry: GithubEntry) => {
     if (screen.name !== 'browse') return;
@@ -740,7 +786,7 @@ export function GithubPanel({
         const session = await getSession();
         if (!session) throw new Error('Sign in again before renaming a private archive file. [ARCHIVE-401]');
         await renameManagedArchiveFile(session.token, screen.archive.id, renamePath, newPath, file.updatedAt);
-        setRenamePath(null); setRenameName(''); emitCloudArchivesChanged(); await openManagedArchive(screen.archive, screen.path);
+        setRenamePath(null); setRenameName(''); emitCloudArchivesChanged();
       } catch (error) { Alert.alert('Could not rename file', error instanceof Error ? error.message : 'Refresh the archive and try again. [ARCHIVE-502]'); }
       finally { setItemBusy(false); }
       return;
@@ -755,12 +801,16 @@ export function GithubPanel({
       setRenamePath(null); setRenameName(''); await loadDir(screen.archive, screen.path);
     } catch (err) { Alert.alert('Could not rename file', err instanceof Error ? err.message : 'Sign in with GitHub and confirm write access.'); }
     finally { setItemBusy(false); }
-  }, [loadDir, renameName, renamePath, screen]);
+  }, [loadDir, managedFiles, renameName, renamePath, screen]);
 
   // --- Archives list (home) ------------------------------------------------
   if (screen.name === 'archives') {
     return (
-      <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }}>
+      <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }} refreshControl={<RefreshControl refreshing={catalogRefreshing} onRefresh={manualRefreshCatalog} tintColor={colors.tint} />}>
+        <Pressable onPress={manualRefreshCatalog} disabled={catalogRefreshing} accessibilityRole="button" accessibilityLabel="Refresh archives" style={{ alignSelf: 'flex-end', minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          {catalogRefreshing ? <ActivityIndicator size="small" color={colors.tint} /> : <Ionicons name="refresh-outline" size={17} color={colors.tint} />}
+          <Text style={{ fontFamily: Fonts.sansMedium, color: colors.tint }}>Refresh</Text>
+        </Pressable>
         <Text style={{ fontFamily: Fonts.sans, fontSize: 13, color: colors.textSecondary, lineHeight: 19 }}>
           An Archive is a library of notes you can open right in chat — your own vault, or a curated collection
           someone shares with you. Open a file and it becomes editable in the chat itself: type normally to ask
@@ -903,11 +953,11 @@ export function GithubPanel({
         <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textSecondary, lineHeight: 15 }}>
           Cloud archives are available to Agent. Hide only changes this sheet. Unlink removes Expert AI access without deleting anything on GitHub.
         </Text>
-        {visibilityPending ? <ActivityIndicator size="small" color={colors.tint} /> : managedArchiveError ? (
-          <Text accessibilityLiveRegion="polite" style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textTertiary ?? colors.textSecondary }}>
-            Cloud archives could not be loaded: {managedArchiveError}
-          </Text>
-        ) : shownCloud.length === 0 ? (
+        {visibilityError ? <Text accessibilityLiveRegion="polite" style={{ color: colors.textSecondary }}>Could not load archive visibility. Refresh to retry.</Text> : null}
+        {managedArchiveError ? <Text accessibilityLiveRegion="polite" style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textTertiary ?? colors.textSecondary }}>
+          Cloud archives could not be refreshed: {managedArchiveError}
+        </Text> : null}
+        {visibilityPending ? (!visibilityError && !managedArchiveError ? <ActivityIndicator size="small" color={colors.tint} /> : null) : shownCloud.length === 0 ? (
           <Text style={{ fontFamily: Fonts.sans, fontSize: 13, color: colors.textSecondary }}>
             Your Expert AI cloud archives will appear here.
           </Text>
@@ -968,10 +1018,14 @@ export function GithubPanel({
             <Pressable accessibilityRole="button" accessibilityState={{ expanded: showHidden }} onPress={() => setShowHidden(value => !value)} style={{ minHeight: 44, justifyContent: 'center' }}>
               <Text style={{ color: colors.textSecondary }}>Hidden archives ({hiddenRows.length})</Text>
             </Pressable>
-            {showHidden ? hiddenRows.map(archive => (
-              <View key={archive.key} style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                <Text numberOfLines={1} style={{ flex: 1, color: colors.text }}>{archive.name}</Text>
-                {visibility?.canChange ? <Pressable accessibilityRole="button" accessibilityLabel={`Show ${archive.name} on this device`} onPress={() => { void changeVisibility(archive.key, false); }} style={{ minHeight: 44, justifyContent: 'center' }}>
+            {showHidden ? hiddenRows.map(row => (
+              <View key={row.key} style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                <Pressable accessibilityRole="button" accessibilityLabel={`Browse hidden archive ${row.archive.name}`} onPress={() => row.kind === 'cloud' ? void openManagedArchive(row.archive) : setScreen({ name: 'browse', archive: row.archive, path: '' })} style={{ flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Ionicons name={row.kind === 'cloud' ? 'cloud-outline' : 'library-outline'} size={16} color={colors.tint} />
+                  <Text numberOfLines={1} style={{ flex: 1, color: colors.text }}>{row.archive.name}</Text>
+                  <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
+                </Pressable>
+                {visibility?.canChange ? <Pressable accessibilityRole="button" accessibilityLabel={`Show ${row.archive.name} on this device`} onPress={() => { void changeVisibility(row.key, false); }} style={{ minHeight: 44, justifyContent: 'center' }}>
                   <Text style={{ color: colors.tint }}>Unhide</Text>
                 </Pressable> : null}
               </View>
@@ -992,15 +1046,30 @@ export function GithubPanel({
             void openManagedArchive(screen.archive, parentPath);
           }} accessibilityRole="button" accessibilityLabel={screen.path ? `Back from folder ${screen.path}` : 'Back to archives'} style={{ padding: 5 }}><Ionicons name="chevron-back" size={18} color={colors.textSecondary} /></Pressable>
           <View style={{ flex: 1 }}><Text numberOfLines={1} style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.text }}>{screen.archive.name}</Text><Text numberOfLines={1} style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textSecondary }}>{screen.path || 'Root folder'} · {managedFilesTotal} items</Text></View>
+          <Pressable onPress={manualRefreshManagedView} disabled={managedViewRefreshing} accessibilityRole="button" accessibilityLabel="Refresh private archive folder" style={{ minHeight: 44, minWidth: 36, justifyContent: 'center', alignItems: 'center' }}>
+            {managedViewRefreshing ? <ActivityIndicator size="small" color={colors.tint} /> : <Ionicons name="refresh-outline" size={17} color={colors.tint} />}
+          </Pressable>
           <Pressable onPress={() => { setNewItemType('file'); setNewItemPath(''); }} accessibilityRole="button" accessibilityLabel="Create note in private archive" style={{ padding: 7 }}><Ionicons name="add-circle-outline" size={21} color={colors.tint} /></Pressable>
           <Pressable onPress={() => router.push({ pathname: '/agent-chat', params: { runtime: 'cloud', archiveId: screen.archive.id, returnTo: 'archive' } })} style={{ paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, backgroundColor: colors.tint }}><Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 11, color: colors.onTint }}>Open agent</Text></Pressable>
         </View>
         {!!managedFilesError && <Text accessibilityLiveRegion="polite" style={{ padding: 12, color: colors.textTertiary ?? colors.textSecondary, fontFamily: Fonts.sans, fontSize: 12 }}>{managedFilesError}</Text>}
-        <ScrollView contentContainerStyle={{ padding: 12, gap: 6 }}>
+        <ScrollView contentContainerStyle={{ padding: 12, gap: 6 }} refreshControl={<RefreshControl refreshing={managedViewRefreshing} onRefresh={manualRefreshManagedView} tintColor={colors.tint} />}>
           {newItemType === 'file' ? <View style={{ flexDirection: 'row', gap: 7, padding: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 10 }}><TextInput value={newItemPath} onChangeText={setNewItemPath} autoCapitalize="none" placeholder={screen.path ? 'Note name.md' : 'Folder/name.md'} placeholderTextColor={colors.textTertiary} style={{ flex: 1, color: colors.text, fontFamily: Fonts.sans, fontSize: 12, paddingHorizontal: 8 }} /><Pressable onPress={() => void handleCreateItem()} disabled={itemBusy || !newItemPath.trim()} style={{ paddingHorizontal: 11, justifyContent: 'center', borderRadius: 7, backgroundColor: colors.tint, opacity: newItemPath.trim() ? 1 : 0.5 }}><Text style={{ color: colors.onTint, fontFamily: Fonts.sansSemiBold, fontSize: 11 }}>{itemBusy ? 'Creating…' : 'Create'}</Text></Pressable><Pressable onPress={() => { setNewItemType(null); setNewItemPath(''); }} style={{ justifyContent: 'center', paddingHorizontal: 5 }}><Ionicons name="close" size={17} color={colors.textSecondary} /></Pressable></View> : null}
           {managedFilesBusy && managedFiles.length === 0 ? <ActivityIndicator color={colors.tint} style={{ marginTop: 24 }} /> : null}
           {!managedFilesBusy && !managedFilesError && managedFiles.length === 0 ? <Text style={{ padding: 14, color: colors.textSecondary, fontFamily: Fonts.sans }}>No Markdown or text files yet. Ask Expert AI Agent to create your starter notes.</Text> : null}
-          {managedFiles.map((entry) => {
+          {outlineToggle}
+          {outlineMode && Platform.OS === 'ios' ? <ArchiveOutline
+            key={`managed:${screen.archive.id}:${screen.path}:${outlineRevision}`} basePath={screen.path} colors={colors}
+            roots={managedFiles.map(entry => ({ path: entry.path, directory: entry.entryType === 'directory', editable: true }))}
+            loadChildren={async path => {
+              const session = await getSession();
+              if (!session) throw new Error('Sign in again before loading this folder.');
+              const result = await listManagedArchiveFiles(session.token, screen.archive.id, 0, OUTLINE_PAGE_SIZE, path);
+              if ((await getSession())?.token !== session.token) throw new Error('Your session changed.');
+              return { entries: result.files.map(entry => ({ path: entry.path, directory: entry.entryType === 'directory', editable: true })), complete: result.nextOffset == null };
+            }}
+            openFolder={path => void openManagedArchive(screen.archive, path)} openFile={path => void openManagedFile(screen.archive, path)}
+          /> : managedFiles.map((entry) => {
             const isDirectory = entry.entryType === 'directory';
             const name = entry.path.split('/').pop() || entry.path;
             return <Pressable key={`${entry.entryType || 'file'}:${entry.path}`} onPress={() => isDirectory ? void openManagedArchive(screen.archive, entry.path) : void openManagedFile(screen.archive, entry.path)} accessibilityRole="button" accessibilityLabel={isDirectory ? `Open folder ${name}` : `Open file ${entry.path}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, borderWidth: 1, borderRadius: 10, borderColor: colors.border, backgroundColor: colors.background }}>
@@ -1160,7 +1229,16 @@ export function GithubPanel({
         {!browseLoading && entries.length === 0 ? (
           <Text style={{ fontFamily: Fonts.sans, fontSize: 13, color: colors.textSecondary, marginTop: 20, textAlign: 'center' }}>This folder is empty.</Text>
         ) : null}
-        {entries.map((e) => {
+        {outlineToggle}
+        {outlineMode && Platform.OS === 'ios' ? <ArchiveOutline
+          key={`local:${screen.archive.id}:${screen.path}:${outlineRevision}`} basePath={screen.path} colors={colors}
+          roots={entries.map(entry => ({ path: entry.path, directory: entry.type === 'dir', editable: entry.type === 'file' && isEditableFile(entry.name) }))}
+          loadChildren={async path => {
+            const contents = await listContents(screen.archive.repoFullName, path, true);
+            return { entries: contents.slice(0, OUTLINE_PAGE_SIZE).map(entry => ({ path: entry.path, directory: entry.type === 'dir', editable: entry.type === 'file' && isEditableFile(entry.name) })), complete: contents.length <= OUTLINE_PAGE_SIZE };
+          }}
+          openFolder={path => setScreen({ name: 'browse', archive: screen.archive, path })} openFile={path => onOpenFile(screen.archive, path)}
+        /> : entries.map((e) => {
           const editable = e.type === 'file' && isEditableFile(e.name);
           return (
             <Pressable

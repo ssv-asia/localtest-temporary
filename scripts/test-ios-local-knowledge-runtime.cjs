@@ -39,7 +39,47 @@ async function test() {
   const scope={token:'test',conversationId:'c_open_chat',protectedConversationId:'c_open_chat'};
   const api=core.createLocalKnowledgeRuntime(store,scope,async()=>current,()=>now);
   assert.equal(core.isLocalKnowledgeCommand('/knowledge'),true);assert.equal(core.isLocalKnowledgeCommand('Upload my knowledge'),false);
+  assert.equal(core.localKnowledgeKindForCommand('/knowledge project chats'),'project');
+  assert.equal(core.localKnowledgeKindForCommand('/knowledge documents'),'document');
+  assert.equal(core.localKnowledgeKindForCommand('/knowledge daily notes'),'note');
   assert.equal((await api.list('chat','fixture')).matches[0].text,undefined);
+  for(const [kind,id,reference] of [['note',note.id,'old'],['document',doc.id,'old'],['chat',chat.id,'Private local transcript']]) {
+    const selected=await api.open(kind,id);
+    const excerpt=await api.prepareChatExcerpt(selected);
+    assert.ok(excerpt.draft.includes(reference));
+    assert.equal(core.isLocalKnowledgeCloudDraft(excerpt.draft),true);
+    assert.match(core.parseLocalKnowledgeCloudDraft(excerpt.draft.replace(/\n/g,'\r\n')),/Summarize this selected excerpt/);
+    assert.equal(core.parseLocalKnowledgeCloudDraft('[Your Knowledge · Cloud only] suffix'),null);
+    const nextPairedPrompt={text:'What is the local disk size?'};
+    const history=[{text:'Hi'},{text:excerpt.draft},{text:'Private fact quoted by the assistant'},nextPairedPrompt];
+    assert.equal(core.pairedHistoryWithoutLocalKnowledge(history),null,'Do not send a suffix that may quote private content');
+    assert.deepEqual(core.pairedHistoryWithoutLocalKnowledge([nextPairedPrompt]),[nextPairedPrompt]);
+    assert.match(excerpt.draft,/only as reference text/);
+    assert.doesNotMatch(excerpt.draft,/My project|Fixture chat|Fixture note/);
+    assert.equal(await api.takeChatExcerpt(excerpt),excerpt.draft);
+    await assert.rejects(api.takeChatExcerpt(excerpt),/fresh excerpt/);
+  }
+  await assert.rejects(async()=>api.prepareChatExcerpt(await api.open('project',project.id)),/readable text/);
+  await assert.rejects(async()=>api.prepareChatExcerpt(await api.open('document',pdf.id)),/readable text/);
+  const selected=await api.open('note',note.id);
+  const changed=await api.prepareChatExcerpt(selected);
+  assert.equal(await deps['@/lib/daily-notes'].applyKnowledgeNote(selected,'outside edit',async()=>true),true);
+  await assert.rejects(api.takeChatExcerpt(changed),/changed/);
+  await assert.rejects(api.prepareChatExcerpt(selected),/changed/);
+  assert.equal(await deps['@/lib/daily-notes'].applyKnowledgeNote(await api.open('note',note.id),'start '+('a'.repeat(6000))+' end excluded',async()=>true),true);
+  const long=await api.prepareChatExcerpt(await api.open('note',note.id));
+  assert.equal(long.truncated,true); assert.doesNotMatch(long.draft,/end excluded/);
+  api.discard();await assert.rejects(api.takeChatExcerpt(long),/fresh excerpt/);
+  assert.equal(await deps['@/lib/daily-notes'].applyKnowledgeNote(await api.open('note',note.id),note.body,async()=>true),true);
+  const restored=await api.open('note',note.id);
+  // The three editor writes above are test setup. Excerpt review itself is read-only.
+  writes=0;
+  const expired=await api.prepareChatExcerpt(restored);
+  now=300001;await assert.rejects(api.takeChatExcerpt(expired),/fresh excerpt/);
+  now=0;
+  const revoked=await api.prepareChatExcerpt(restored);
+  current=false; await assert.rejects(api.takeChatExcerpt(revoked),/current session/);
+  current=true; assert.equal(writes,0,'Sharing approval performs no writes');
   assert.match((await api.open('chat',chat.id)).text,/Private local transcript/);
   await assert.rejects(api.open('document','../private.md'));
   await assert.rejects(api.preview({operation:'edit',kind:'document',id:pdf.id,title:'X',text:'text'}),/existing Documents viewer/);
@@ -73,7 +113,9 @@ async function test() {
   await assert.rejects(api.confirm(pending),/fresh preview/);
   const sheet=read('features/agent/local-knowledge-sheet.tsx');
   assert.match(sheet,/Review items on this device[\s\S]+Confirm this change/);
-  assert.doesNotMatch(sheet,/resilientFetch|streamChatCompletion|saveDailyArchiveBackup/);
+  assert.doesNotMatch(sheet,/resilientFetch|streamChatCompletion|saveDailyArchiveBackup|startCloudAgentJob/);
+  assert.match(sheet,/await runtime.takeChatExcerpt\(chatExcerpt\)[\s\S]*?activeDraftCallback.current\?\.\(draft\)/);
+  assert.match(sheet,/Nothing is sent now\. If you press Send later/);
   assert.match(read('app/simple-chat.tsx'),/isLocalKnowledgeCommand\(raw\)[\s\S]*?setLocalKnowledge[\s\S]*?return;/);
   assert.match(read('features/agent/components/agent-chat-gateway-runtime.tsx'),/isLocalKnowledgeCommand\(text\)[\s\S]*?setLocalKnowledge[\s\S]*?return;/);
   console.log('PASS local Knowledge: selected-only previews, exact canonical readback, reversible chat organization, stale/expired/uncertain guards, no network.');

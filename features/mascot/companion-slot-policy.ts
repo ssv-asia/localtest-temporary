@@ -9,9 +9,9 @@ export function shouldShowCompanionSlot({ native, focused, active, blocked, keyb
   return native && focused && active && !blocked && !keyboard && hidden === false;
 }
 
-export function companionSlotPose(busy: boolean, voiceListening = false): 'idle' | 'working' | 'loading' {
+export function companionSlotPose(busy: boolean, voiceListening = false, agentThinking = false): 'idle' | 'working' | 'loading' | 'thinking' {
   // The native pack calls the wing-spread flying loop 'loading'.
-  return voiceListening ? 'loading' : busy ? 'working' : 'idle';
+  return voiceListening ? 'loading' : busy ? (agentThinking ? 'thinking' : 'working') : 'idle';
 }
 
 export type CompanionSurface = 'simple-chat' | 'agent-cloud' | 'agent-computer';

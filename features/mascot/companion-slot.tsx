@@ -2,7 +2,7 @@ import { useIsFocused } from '@react-navigation/native';
 import { Image } from 'expo-image';
 import * as SecureStore from 'expo-secure-store';
 import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AccessibilityInfo, AppState, Keyboard, PanResponder, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, AppState, Easing, Keyboard, PanResponder, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { cleanOwlName, OWL_NAME_STORAGE_KEY } from './owl-name';
 import { IOS_OWL_SIZE_KEY, companionStatus, parseIosOwlSize, type IosOwlSize, COMPANION_NAME_HEIGHT, DEFAULT_COMPANION_ANCHOR, companionDragAnchor, companionOffsets, companionSlotPose, companionSpriteSize, companionTravel, parseCompanionAnchor, shouldShowCompanionSlot, type CompanionAnchor, type CompanionSurface } from './companion-slot-policy';
@@ -210,9 +210,24 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
     return () => { current = false; };
   }, [native, focused, active, blocked, keyboardBlocks, interactionBlocked]);
 
+  const iosAgent = Platform.OS === 'ios' && surface !== 'simple-chat';
+  const thinkingOffset = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!iosAgent || !companionDrawn || !busy || voiceListening || reduceMotion) return;
+    // Keep activity visible even when iOS is still decoding the animated WebP.
+    // Use the native driver and don't occupy a VirtualizedList interaction handle.
+    const options = { duration: 680, easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false };
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(thinkingOffset, { ...options, toValue: -3 }),
+      Animated.timing(thinkingOffset, { ...options, toValue: 0 }),
+    ]));
+    loop.start();
+    return () => { loop.stop(); thinkingOffset.setValue(0); };
+  }, [iosAgent, companionDrawn, busy, voiceListening, reduceMotion, thinkingOffset]);
+
   if (!visible) return null;
   const shownReaction = canPreview ? reaction : null;
-  const pose = shownReaction?.current.pose ?? companionSlotPose(busy, voiceListening);
+  const pose = shownReaction?.current.pose ?? companionSlotPose(busy, voiceListening, iosAgent);
   const status = Platform.OS === 'ios' ? companionStatus(busy, voiceListening) : '';
   const frameKey = pose + (reduceMotion ? ':still' : ':' + (shownReaction?.at ?? 'live'));
   return (
@@ -243,7 +258,9 @@ function CompanionOverlay({ blocked, busy, foregroundColor, surface, voiceListen
         <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <Pressable pointerEvents={gestures ? "auto" : "none"} accessible={false} onPress={gestures ? handleTap : undefined}
             onLongPress={gestures && onOpenSettings ? openSettings : undefined}>
-            <CompanionFrame pose={pose} frameKey={frameKey} still={reduceMotion} size={spriteSize} />
+            <Animated.View style={iosAgent ? { transform: [{ translateY: thinkingOffset }] } : undefined}>
+              <CompanionFrame pose={pose} frameKey={frameKey} still={reduceMotion} size={spriteSize} />
+            </Animated.View>
           </Pressable>
           {status ? <View pointerEvents="none" style={[styles.status, { top: spriteSize, width: spriteSize }]}>
             <Text testID="owl-status" adjustsFontSizeToFit minimumFontScale={0.8} numberOfLines={1} style={styles.statusText}>{status}</Text>

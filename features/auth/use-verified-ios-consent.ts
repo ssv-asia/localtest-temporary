@@ -40,12 +40,13 @@ export class IosAgentConsentRequired extends Error {
       : 'Review AI data sharing before sending. Nothing was sent.');
   }
 }
-export async function requireVerifiedIosAgentConsent(paired = false, cloudCheckIn = false) {
+export async function requireVerifiedIosAgentConsent(paired = false, cloudCheckIn = false, expectedToken?: string) {
   if (Platform.OS !== 'ios') return;
   const op = new AbortController();
   const timer = setTimeout(() => op.abort(), 9000);
   try {
     const token = getActiveToken(await getSession());
+    if (expectedToken !== undefined && token !== expectedToken) throw new Error('Your Expert AI session changed. Nothing was sent.');
     const result = await readCurrentIosAiPermission(token, op.signal, paired, cloudCheckIn);
     if (result === 'review' || (paired && result !== 'accepted')) throw new IosAgentConsentRequired(paired);
     if (result !== 'accepted') throw new Error('Could not verify AI data sharing. Your draft is still here. Try again when connected.');

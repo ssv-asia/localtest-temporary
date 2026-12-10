@@ -34,17 +34,28 @@ export function useIosVaultLookup(token: string | undefined, scope: string | und
     setState({...resultBase,busy:true});
     const current = () => pending.current === op && latest.current.token === issued && latest.current.scope === scope;
     try {
-      if ((await getSession())?.token !== issued || !current()) return;
+      const activeToken = (await getSession())?.token;
+      if (!current()) return;
+      if (activeToken !== issued) {
+        setState({...resultBase,error:vaultError('unauthorized')});
+        return;
+      }
       const response = await fetch(GATEWAY_BASE_URL + '/v1/vault/search', {
         method:'POST', redirect:'error', signal:op.signal,
         headers:{Authorization:'Bearer ' + issued,'Content-Type':'application/json','Cache-Control':'no-store'},
         body:JSON.stringify(intent),
       });
       const json = await response.json().catch(() => null);
-      if (!current() || (await getSession())?.token !== issued || !current()) return;
+      if (!current()) return;
+      const responseToken = (await getSession())?.token;
+      if (!current()) return;
+      if (responseToken !== issued || response.status === 401) {
+        setState({...resultBase,error:vaultError('unauthorized')});
+        return;
+      }
       if (!response.ok) {
         const code = typeof json?.error === 'string' ? json.error : json?.error?.code ?? json?.code;
-        setState({...resultBase,error:vaultError(response.status===401 ? 'unauthorized' : code)});
+        setState({...resultBase,error:vaultError(code)});
         return;
       }
       setState({...resultBase, intent, answerReady:json?.aiSynthesisReady===true, cards:decodeVaultCards(json,intent.vault)});
@@ -71,17 +82,27 @@ export function useIosVaultLookup(token: string | undefined, scope: string | und
     setState({...base, busy:true, error:undefined, approval:mode === 'accept' ? undefined : base.approval});
     const current = () => pending.current === op && latest.current.token === token && latest.current.scope === scope;
     try {
-      if ((await getSession())?.token !== token || !current()) return;
+      const activeToken = (await getSession())?.token;
+      if (!current()) return;
+      if (activeToken !== token) {
+        setState({token,scope,kind:base.kind,error:vaultError('unauthorized')});
+        return;
+      }
       const response = await fetch(GATEWAY_BASE_URL + (mode === 'prepare' ? '/v1/vault/answer/prepare' : '/v1/vault/answer'), {
         method:'POST', redirect:'error', signal:op.signal,
         headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json','Cache-Control':'no-store'},
         body:JSON.stringify(mode === 'prepare' ? base.intent : {approvalToken:approval!.approvalToken,decision:'accept'}),
       });
       const body = await response.json().catch(() => null);
-      if (!current() || (await getSession())?.token !== token || !current()) return;
+      if (!current()) return;
+      const responseToken = (await getSession())?.token;
+      if (!current()) return;
+      if (responseToken !== token || response.status === 401) {
+        setState({token,scope,kind:base.kind,error:vaultError('unauthorized')});
+        return;
+      }
       if (!response.ok) {
-        setState({...base, busy:false, approval:undefined, error:response.status === 401 ? 'Sign in again to continue.' :
-          response.status === 409 ? 'This request expired or the sources changed. Review the sharing information again.' :
+        setState({...base, busy:false, approval:undefined, error:response.status === 409 ? 'This request expired or the sources changed. Review the sharing information again.' :
           'Could not complete this vault answer. Your sources are still here.'});
         return;
       }

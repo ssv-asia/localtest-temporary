@@ -49,7 +49,15 @@ assert.equal(companionSlotPose(true, false), 'working');
 assert.equal(companionSlotPose(false, true), 'loading');
 assert.equal(companionSlotPose(true, true), 'loading'); // Listening wins over stale busy state.
 const slot = read(feature + 'companion-slot.tsx');
-assert.match(slot, /companionSlotPose\(busy, voiceListening\)/);
+assert.equal(companionSlotPose(true, false, true), 'thinking');
+assert.equal(companionSlotPose(false, false, true), 'idle');
+assert.equal(companionSlotPose(true, true, true), 'loading');
+assert.match(slot, /companionSlotPose\(busy, voiceListening, iosAgent\)/);
+assert.match(slot, /const iosAgent = Platform\.OS === 'ios' && surface !== 'simple-chat'/);
+assert.match(slot, /if \(!iosAgent \|\| !companionDrawn \|\| !busy \|\| voiceListening \|\| reduceMotion\) return/);
+assert.match(slot, /useNativeDriver: true, isInteraction: false/);
+assert.match(slot, /loop\.start\(\);[\s\S]*?loop\.stop\(\); thinkingOffset\.setValue\(0\)/);
+assert.match(slot, /<Animated\.View style=\{iosAgent \? \{ transform: \[\{ translateY: thinkingOffset \}\] \}/);
 assert.match(slot, /pointerEvents=\{interactionBlocked \? 'none' : 'box-none'\} style=\{styles.overlay\}/);
 assert.match(slot, /accessibilityElementsHidden=\{interactionBlocked\}/);
 assert.match(slot, /const canInteract = visible && !interactionBlocked/);

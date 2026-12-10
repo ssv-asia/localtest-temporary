@@ -4,33 +4,40 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getActiveToken, getSession } from '@/lib/auth';
 import { localKnowledgeStore } from './local-knowledge-store';
 import { createLocalKnowledgeRuntime, type LocalKnowledgeItem, type LocalKnowledgeKind, type LocalKnowledgeMutation,
-  type LocalKnowledgePlan, type LocalKnowledgeScope } from './local-knowledge-runtime';
+  type LocalKnowledgeChatExcerpt, type LocalKnowledgePlan, type LocalKnowledgeScope } from './local-knowledge-runtime';
 
 type Colors = { text: string; textSecondary: string; background: string; tint: string; onTint: string };
 const categories: Record<LocalKnowledgeKind, string> = { note: 'Daily Notes', document: 'Documents', project: 'Projects', chat: 'Chats' };
 type Editor = { kind: 'note' | 'document' | 'project'; id?: string; title: string; text: string };
 
-export function LocalKnowledgeSheet({ request, colors, onClose, onChanged }: {
+export function LocalKnowledgeSheet({ request, colors, onClose, onChanged, onUseInChat }: {
   request: LocalKnowledgeScope; colors: Colors; onClose: () => void; onChanged?: () => void;
+  /** Inserts only into the current cloud composer. It must never send or enqueue. */
+  onUseInChat?: (draft: string) => boolean;
 }) {
   const safe = useSafeAreaInsets();
   const [allowed, setAllowed] = useState(false);
-  const [kind, setKind] = useState<LocalKnowledgeKind>('note');
+  const [kind, setKind] = useState<LocalKnowledgeKind>(request.initialKind ?? 'note');
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<{ matches: LocalKnowledgeItem[]; total: number }>({ matches: [], total: 0 });
   const [opened, setOpened] = useState<LocalKnowledgeItem | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [plan, setPlan] = useState<LocalKnowledgePlan | null>(null);
+  const [chatExcerpt, setChatExcerpt] = useState<LocalKnowledgeChatExcerpt | null>(null);
   const [targets, setTargets] = useState<LocalKnowledgeItem[] | null>(null);
   const [projectChats, setProjectChats] = useState<LocalKnowledgeItem[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const alive = useRef(true);
+  const activeRequest = useRef(request);
+  activeRequest.current = request;
+  const activeDraftCallback = useRef(onUseInChat);
+  activeDraftCallback.current = onUseInChat;
   const working = useRef(false);
   const requestRef = useRef(0);
   const runtime = useMemo(() => createLocalKnowledgeRuntime(localKnowledgeStore, request, async () => {
     const session = await getSession();
-    return alive.current && AppState.currentState === 'active' && getActiveToken(session) === request.token;
+    return alive.current && activeRequest.current === request && AppState.currentState === 'active' && getActiveToken(session) === request.token;
   }), [request]);
   useEffect(() => {
     alive.current = true;
@@ -49,7 +56,7 @@ export function LocalKnowledgeSheet({ request, colors, onClose, onChanged }: {
   }
   const start = () => { setAllowed(true); void load(kind); };
   const chooseKind = (next: LocalKnowledgeKind) => {
-    runtime.discard(); setPlan(null); setEditor(null); setOpened(null); setTargets(null); setProjectChats(null);
+    runtime.discard(); setPlan(null); setChatExcerpt(null); setEditor(null); setOpened(null); setTargets(null); setProjectChats(null);
     setFound({ matches: [], total: 0 }); setKind(next); setQuery(''); setStatus(''); void load(next);
   };
   async function open(item: LocalKnowledgeItem) {
@@ -84,9 +91,33 @@ export function LocalKnowledgeSheet({ request, colors, onClose, onChanged }: {
     } catch { if (alive.current) { setPlan(null); setStatus('That preview expired or the session changed. Nothing was confirmed.'); } }
     finally { working.current = false; if (alive.current) setBusy(false); }
   }
+  async function reviewChatExcerpt(item: LocalKnowledgeItem) {
+    if (!onUseInChat || working.current) return;
+    working.current = true; setBusy(true); setStatus('');
+    try {
+      const reviewed = await runtime.prepareChatExcerpt(item);
+      if (alive.current) setChatExcerpt(reviewed);
+    } catch (error) {
+      if (alive.current) setStatus(error instanceof Error ? error.message : 'Could not prepare the excerpt.');
+    } finally { working.current = false; if (alive.current) setBusy(false); }
+  }
+  async function addChatExcerpt() {
+    if (!chatExcerpt || !onUseInChat || working.current) return;
+    working.current = true; setBusy(true); setStatus('');
+    try {
+      const draft = await runtime.takeChatExcerpt(chatExcerpt);
+      if (!alive.current) return;
+      setChatExcerpt(null);
+      if (activeRequest.current === request && activeDraftCallback.current?.(draft)) onClose();
+      else setStatus('Nothing was added. Open a Cloud chat with an empty composer and try again.');
+    } catch (error) {
+      if (alive.current) { setChatExcerpt(null); setStatus(error instanceof Error ? error.message : 'No excerpt was added.'); }
+    } finally { working.current = false; if (alive.current) setBusy(false); }
+  }
   const back = () => {
     requestRef.current++;
-    if (plan) { runtime.discard(); setPlan(null); }
+    if (chatExcerpt) { runtime.discard(); setChatExcerpt(null); }
+    else if (plan) { runtime.discard(); setPlan(null); }
     else if (editor) setEditor(null);
     else if (targets) setTargets(null);
     else if (projectChats) setProjectChats(null);
@@ -118,11 +149,17 @@ export function LocalKnowledgeSheet({ request, colors, onClose, onChanged }: {
         </View>
         <ScrollView contentContainerStyle={{ paddingBottom: Math.max(24, safe.bottom), gap: 10 }} keyboardShouldPersistTaps="handled">
           {!allowed ? <>
-            {plain('Review knowledge stored on this device. These files and chats won’t be sent to your AI model, another device, or an archive.')}
+            {plain('Review knowledge stored on this device. Opening an item does not send it to the AI model, another device, or an archive.')}
             {button('Review items on this device', start)}
           </> : <>
-            {!!(opened || editor || plan || targets || projectChats) && button('Back', back)}
-            {!!plan ? <>
+            {!!(opened || editor || plan || targets || projectChats || chatExcerpt) && button('Back', back)}
+            {chatExcerpt ? <>
+              {plain('Review the exact text that will be added to this chat draft:')}
+              {chatExcerpt.truncated && plain('This is the beginning of the item. The rest will not be added.')}
+              {plain(chatExcerpt.draft)}
+              {plain('Nothing is sent now. If you press Send later, this text goes through Expert AI Gateway to OpenRouter, becomes part of this chat, and may be included in later messages as context.')}
+              {button('Add reviewed text to draft', () => { void addChatExcerpt(); }, busy || !onUseInChat)}
+            </> : !!plan ? <>
               {plain(previewSummary)}
               {plan.change.operation !== 'organize' && !!plan.change.text && plain(plan.change.text)}
               {plain('Nothing has changed yet. Review the exact change above.')}
@@ -140,8 +177,11 @@ export function LocalKnowledgeSheet({ request, colors, onClose, onChanged }: {
               {opened.text !== undefined && plain(opened.text.slice(0, 30_000))}
               {!!opened.text && opened.text.length > 24_000 && opened.kind !== 'chat' && plain('This is a preview. Use the existing editor for longer files.')}
               {opened.readOnlyReason && plain(opened.readOnlyReason)}
+              {onUseInChat && !!opened.text?.trim() && !opened.readOnlyReason && opened.kind !== 'project' && button('Review text for this chat', () => { void reviewChatExcerpt(opened); })}
               {opened.kind === 'project' && !projectChats && button('Show chats in this project', () => {
-                void runtime.listProjectChats(opened.id).then(result => { if (alive.current) setProjectChats(result.matches); }).catch(() => { if (alive.current) setStatus('Could not list the project’s chats.'); });
+                const ticket = ++requestRef.current;
+                void runtime.listProjectChats(opened.id).then(result => { if (alive.current && ticket === requestRef.current) setProjectChats(result.matches); })
+                  .catch(() => { if (alive.current && ticket === requestRef.current) setStatus('Could not list the project’s chats.'); });
               })}
               {projectChats?.length === 0 && plain('No chats in this project.')}
               {projectChats?.map(chat => button(chat.title, () => { void open(chat); }))}

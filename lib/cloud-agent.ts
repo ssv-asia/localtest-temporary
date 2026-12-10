@@ -207,6 +207,7 @@ export async function startCloudAgentJob(input: {
   tools: CloudAgentTool[];
   model?: string;
   iosArchiveCheckIn?: boolean;
+  gatewayToolDispatch?: boolean;
 }): Promise<ChatJob> {
   return createChatJob({
     token: input.token,
@@ -218,6 +219,6 @@ export async function startCloudAgentJob(input: {
     parallelToolCalls: false,
     conversationId: input.conversationId,
     pushToken: input.pushToken,
-    options: { agentRequest: true, managedArchiveAgent: true, ...(input.iosArchiveCheckIn ? { iosCloudArchiveCheckIn: true } : {}) },
+    options: { agentRequest: true, managedArchiveAgent: true, ...(input.iosArchiveCheckIn ? { iosCloudArchiveCheckIn: true } : {}), ...(input.gatewayToolDispatch ? { toolDispatch: 'gateway-v1' } : {}) },
   });
 }

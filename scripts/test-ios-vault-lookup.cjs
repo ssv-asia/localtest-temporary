@@ -39,3 +39,53 @@ assert.match(sheet,/body:JSON\.stringify\(mode === 'prepare' \? base\.intent : \
 assert.match(sheet,/onPress=\{\(\)=>\{void synthesize\('accept'\);\}\}/);
 assert.match(sheet,/onPress=\{dismissApproval\}/);
 console.log('PASS scoped iOS vault lookup: explicit command, bounded excerpts, session changes, and no model/history fallthrough.');
+
+async function checkSessionRaces() {
+  let hookState = null, issuedToken = 'signed-session', sessionChecks = [], requests = [], effects = [];
+  const env = {
+    react: {
+      useCallback: fn => fn, useEffect: fn => { effects.push(fn); },
+      useRef: initial => refs[index++] ??= { current: initial },
+      useState: initial => [hookState ?? initial, value => { hookState = value; }],
+    },
+    'react-native': { Keyboard:{ dismiss() {} }, StyleSheet:{ create:styles=>styles } },
+    '@/lib/auth': {
+      getSession: async () => ({token: sessionChecks.shift() ?? issuedToken}),
+      isIosAiScopedToken: token => token === issuedToken,
+    },
+    '@/lib/gateway-client': {GATEWAY_BASE_URL:'https://gateway.example.invalid'},
+    '@/constants/theme': {}, './vault-lookup-contract':c,
+  };
+  const fetcher = async (url, options) => {
+    requests.push([url, options]);
+    return new Response(JSON.stringify({
+      ok:true,vault:'ssv',aiSynthesis:false,aiSynthesisReady:true,
+      results:[{source:'Fixture private note',excerpt:'Fixture private excerpt'}],
+    }));
+  };
+  const out = {};
+  const js = ts.transpileModule(sheet,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React}}).outputText;
+  new Function('exports','require','fetch',js)(out, name=>env[name],fetcher);
+  let refs = [], index = 0;
+  const render = () => { index = 0; effects = []; return out.useIosVaultLookup(issuedToken, 'turn-a'); };
+  const intent={vault:'ssv',query:'fixture note'};
+  sessionChecks.push('different-session');
+  await render().lookup(intent);
+  assert.equal(requests.length,0,'do not send the query when the active identity has changed');
+  assert.equal(hookState.busy,undefined);
+  assert.match(hookState.error,/Sign in again/);
+  sessionChecks.push(issuedToken,'different-session');
+  await render().lookup(intent);
+  assert.equal(requests.length,1);
+  assert.equal(hookState.cards,undefined,'discard in-flight private results after switching accounts');
+  assert.match(hookState.error,/Sign in again/);
+  await render().lookup(intent);
+  assert.equal(hookState.cards.length,1);
+  sessionChecks.push('different-session');
+  await render().synthesize('prepare');
+  assert.equal(requests.length,2,'the lookup never triggers synthesis or an approval fetch for a stale session');
+  assert.equal(hookState.cards,undefined,'discard existing private cards when the signing session changes');
+  assert.equal(hookState.busy,undefined);
+}
+checkSessionRaces().then(() => console.log('PASS stale iOS vault sessions stop loading and discard excerpts.'))
+  .catch(error => { console.error(error); process.exitCode=1; });
