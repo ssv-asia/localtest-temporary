@@ -16,16 +16,26 @@ const pendingNotice = 'Choice saved on this device. It will take effect after th
 const gateway = createStagedIosReviewClient(GATEWAY_BASE_URL, (url, options) => fetch(url, options));
 
 export type IosAiPermission = 'accepted' | 'review' | 'unavailable';
+function photoSharingCovered(receipt: ProposedConsentReceipt) {
+  return receipt.accepted && (receipt.photosAllowed ?? receipt.categories.includes('Photos you attach for visual analysis'))
+    && receipt.recipients.some(recipient => recipient.name === 'OpenRouter');
+}
 
 // No modal and no mutation. A valid-looking bearer or the offline cache
 // can never approve AI; only the current Gateway receipt can.
 export async function readCurrentIosAiPermission(token: string, signal: AbortSignal, paired = false, cloudCheckIn = false): Promise<IosAiPermission> {
+  const receipt = await readCurrentIosAiReceipt(token, signal, paired, cloudCheckIn);
+  return typeof receipt === 'string' ? receipt : receipt.accepted ? 'accepted' : 'review';
+}
+async function readCurrentIosAiReceipt(token: string, signal: AbortSignal, paired = false, cloudCheckIn = false): Promise<ProposedConsentReceipt | 'review' | 'unavailable'> {
   try {
     if (signal.aborted || !token || getActiveToken(await getSession()) !== token) return 'unavailable';
     if (!isIosAiScopedToken(token)) return 'review';
-    const receipt = await gateway.readConsent(token, signal, paired, cloudCheckIn);
+    const receipt = paired || cloudCheckIn
+      ? await gateway.readConsent(token, signal, paired, cloudCheckIn)
+      : await gateway.readForegroundConsent(token, signal);
     if (signal.aborted || getActiveToken(await getSession()) !== token) return 'unavailable';
-    return receipt.accepted ? 'accepted' : 'review';
+    return receipt;
   } catch {
     return 'unavailable';
   }
@@ -68,10 +78,10 @@ export function describeIosConsentFailure(error: unknown): { error: string; reco
   return { error: 'Could not verify AI data settings. Nothing was sent, and your draft is still here.', recovery: 'retry' };
 }
 
-export function useVerifiedIosConsent(token: string | undefined, visible: boolean, close: () => void) {
+export function useVerifiedIosConsent(token: string | undefined, visible: boolean, close: () => void, purpose?: 'photo') {
   const [state, setState] = useState<ViewState | null>(null);
   const [cloudCheckIn, setCloudCheckIn] = useState(false);
-  const [ack, setAck] = useState<{ token: string; accepted: boolean } | null>(null);
+  const [ack, setAck] = useState<{ token: string; accepted: boolean; photos?: boolean } | null>(null);
   const liveAck = useRef(ack);
   const recordAck = useCallback((next: NonNullable<typeof ack>) => {
     liveAck.current = next;
@@ -85,6 +95,7 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
   const cancelQuiet = useCallback(() => { quiet.current?.op.abort(); quiet.current = null; }, []);
   const hasVerifiedConsent = useCallback(() => Boolean(token && currentToken.current === token &&
     isIosAiScopedToken(token) && liveAck.current?.token === token && liveAck.current.accepted), [token]);
+  const hasVerifiedPhotoConsent = useCallback(() => hasVerifiedConsent() && liveAck.current?.photos === true, [hasVerifiedConsent]);
   const verifySilently = useCallback((): Promise<IosAiPermission> => {
     if (Platform.OS !== 'ios' || !token || token !== currentToken.current || operation.current) return Promise.resolve('unavailable');
     if (!isIosAiScopedToken(token)) return Promise.resolve('review');
@@ -92,9 +103,10 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
     cancelQuiet();
     const op = new AbortController();
     const timer = setTimeout(() => op.abort(), 9000);
-    const result = readCurrentIosAiPermission(token, op.signal).then(permission => {
+    const result = readCurrentIosAiReceipt(token, op.signal).then(receipt => {
       if (quiet.current?.op !== op || currentToken.current !== token || operation.current) return 'unavailable' as const;
-      recordAck({ token, accepted: permission === 'accepted' });
+      const permission = typeof receipt === 'string' ? receipt : receipt.accepted ? 'accepted' as const : 'review' as const;
+      recordAck({ token, accepted: permission === 'accepted', photos: typeof receipt !== 'string' && photoSharingCovered(receipt) });
       return permission;
     }).finally(() => {
       clearTimeout(timer);
@@ -117,10 +129,10 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
     if (token) recordAck({ token, accepted: false });
     setState(null);
   }, [cancel, cancelQuiet, token, recordAck]);
-  const apply = useCallback((op: AbortController, accountToken: string, receipt: ProposedConsentReceipt, information?: string) => {
+  const apply = useCallback((op: AbortController, accountToken: string, receipt: ProposedConsentReceipt, information?: string, acknowledge = true) => {
     if (operation.current !== op || currentToken.current !== accountToken) return;
     setState({ token: accountToken, receipt, busy: false, error: null, information });
-    recordAck({ token: accountToken, accepted: receipt.accepted });
+    if (acknowledge) recordAck({ token: accountToken, accepted: receipt.accepted, photos: photoSharingCovered(receipt) });
   }, [recordAck]);
   const load = useCallback(async () => {
     if (Platform.OS !== 'ios' || !token) return;
@@ -137,6 +149,12 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
       const sid = getIosAiConsentSessionId(token);
       const network = await NetInfo.fetch().catch(() => null);
       if (network && disconnected(network)) {
+        if (purpose === 'photo') {
+          if (operation.current === op && currentToken.current === token) {
+            setState({ token, receipt: null, busy: false, error: 'Connect to review how attached photos are shared.', recovery: 'retry' });
+          }
+          return;
+        }
         const cached = sid ? await getOfflineIosConsent(sid) : null;
         if (operation.current === op && currentToken.current === token) {
           setState({ token, receipt: cached?.policy ?? null, busy: false, error: null, offline: true,
@@ -154,10 +172,10 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
         // effect. The predecessor must never fetch or accept a receipt.
         return;
       }
-      const verified = await gateway.readConsent(token, op.signal);
+      const verified = await gateway.readConsent(token, op.signal, false, false, purpose);
       const stillCurrent = async () => operation.current === op && !op.signal.aborted &&
         currentToken.current === token && getActiveToken(await getSession()) === token;
-      const result = sid ? await reconcileOfflineIosConsent(sid, verified, async () => {
+      const result = sid && purpose !== 'photo' ? await reconcileOfflineIosConsent(sid, verified, async () => {
         if (!(await stillCurrent())) throw new IosAiSessionUpgradeError('session_changed');
         return gateway.decideConsent(token, verified.policyVersion, 'accept', op.signal);
       }, stillCurrent) : { receipt: verified, synced: false, reviewChanged: false };
@@ -166,16 +184,21 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
       if (await stillCurrent()) {
         setCloudCheckIn(configured);
         apply(op, token, receipt, result.reviewChanged ? 'The AI data notice changed while you were offline. Review it again before sending.'
-          : result.synced ? 'AI data sharing confirmed. Nothing was sent from this screen.' : undefined);
+          : result.synced ? 'AI data sharing confirmed. Nothing was sent from this screen.' : undefined,
+          purpose !== 'photo' || receipt.accepted);
+        if (purpose === 'photo' && receipt.accepted && photoSharingCovered(receipt)) close();
       }
     }
     catch (error) {
       if (operation.current === op && currentToken.current === token) {
-        setState({token, receipt: null, busy: false, ...describeIosConsentFailure(error)});
-        recordAck({token, accepted: false});
+        const recovery = purpose === 'photo' && error instanceof IosReviewContractError && error.code === 'unsupported'
+          ? { error: 'Photo analysis is not available for this iOS session. Text chat is unchanged.', recovery: 'close' as const }
+          : describeIosConsentFailure(error);
+        setState({token, receipt: null, busy: false, ...recovery});
+        if (purpose !== 'photo') recordAck({token, accepted: false});
       }
     } finally { clearTimeout(timer); if (operation.current === op) operation.current = null; }
-  }, [token, apply, cancel, cancelQuiet, recordAck]);
+  }, [token, apply, cancel, cancelQuiet, recordAck, purpose, close]);
   useEffect(() => {
     if (Platform.OS !== 'ios' || !visible) return cancel;
     void load();
@@ -217,7 +240,7 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
         }
         return;
       }
-      const next = await gateway.decideConsent(token, receipt.policyVersion, decision, op.signal);
+      const next = await gateway.decideConsent(token, receipt.policyVersion, decision, op.signal, purpose);
       if (getActiveToken(await getSession()) !== token) throw new IosAiSessionUpgradeError('session_changed');
       if (sid) await cacheVerifiedIosConsent(sid, next);
       if (current?.email && (decision === 'withdraw' || next.cloudArchiveCheckIn)) {
@@ -230,7 +253,7 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
         setState({token, receipt: null, busy: false, ...describeIosConsentFailure(error)});
       }
     } finally { clearTimeout(timer); if (operation.current === op) operation.current = null; }
-  }, [state, token, apply, close, cloudCheckIn, cancelQuiet, recordAck]);
+  }, [state, token, apply, close, cloudCheckIn, cancelQuiet, recordAck, purpose]);
   const toggleCloudCheckIn = useCallback(async (enabled: boolean) => {
     if (Platform.OS !== 'ios' || !token || state?.token !== token || !state.receipt?.cloudArchiveCheckIn || operation.current) return;
     if (!state.receipt.accepted) { setCloudCheckIn(enabled); return; }
@@ -245,5 +268,5 @@ export function useVerifiedIosConsent(token: string | undefined, visible: boolea
   }, [state, token]);
 
   return { accepted: Boolean(token && isIosAiScopedToken(token) && ack?.token === token && ack.accepted),
-    state: token && state?.token === token ? state : null, hasVerifiedConsent, verifySilently, load, decide, reset, cloudCheckIn, toggleCloudCheckIn };
+    state: token && state?.token === token ? state : null, hasVerifiedConsent, hasVerifiedPhotoConsent, verifySilently, load, decide, reset, cloudCheckIn, toggleCloudCheckIn };
 }

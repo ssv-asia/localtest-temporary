@@ -24,7 +24,8 @@ assert.match(cloud,/notificationJobId && !conversation\.messages\.some\(message 
 assert.match(layout,/cloud_response_ready[\s\S]+notificationConversationId: d\.conversationId, notificationJobId: d\.jobId/);
 assert.match(index,/await onSend\?\.\(savedText, savedAttachments,[\s\S]+setText\(savedText\)/);
 assert.match(consent,/if \(!isIosAiScopedToken\(token\)\) return 'review';[\s\S]+gateway\.readConsent\(token, signal, paired, cloudCheckIn\)/);
-assert.match(consent,/return receipt\.accepted \? 'accepted' : 'review';/);
+assert.match(consent,/return typeof receipt === 'string' \? receipt : receipt\.accepted \? 'accepted' : 'review';/);
+assert.match(consent,/paired \|\| cloudCheckIn[\s\S]*?gateway\.readConsent\(token, signal, paired, cloudCheckIn\)[\s\S]*?gateway\.readForegroundConsent\(token, signal\)/);
 assert.match(consent,/readCurrentIosAiPermission\(token, op\.signal, paired, cloudCheckIn\)/);
 assert.match(cloud,/loadCloudAgentCatalog\(session\.token, Platform\.OS === 'ios'\)/);
 assert.match(fs.readFileSync("features/agent/gateway-cloud-tool-manifest.ts","utf8"),/requireExecution && body\.executionAvailable !== true/);

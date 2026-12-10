@@ -69,12 +69,21 @@ export function createStagedIosReviewClient(gatewayBase: string, transport: Tran
         throw error;
       }
     },
-    async readConsent(accountToken: string, signal?: AbortSignal, paired = false, cloudCheckIn = false) {
+    async readForegroundConsent(accountToken: string, signal?: AbortSignal) {
+      // A scoped session can read the Gateway's live receipt directly. Do
+      // not require an unrelated capability request to succeed on every send.
+      const { httpStatus, json } = await request('/v1/ai/consent', accountToken, 'GET', signal);
+      const version = (json as { policyVersion?: unknown } | null)?.policyVersion;
+      const receipt = httpStatus === 200 && typeof version === 'string' && decodeConsentReceipt(json, version);
+      if (!receipt) return fail('invalid_receipt');
+      return receipt;
+    },
+    async readConsent(accountToken: string, signal?: AbortSignal, paired = false, cloudCheckIn = false, purpose?: 'photo') {
       // Both are authenticated read-only requests; neither sends a draft or
       // writes consent. Match the live notice version before showing or using it.
       const [capResult, receiptResult] = await Promise.allSettled([
         capabilities(accountToken, signal),
-        request('/v1/ai/consent', accountToken, 'GET', signal),
+        request(purpose === 'photo' ? '/v1/ai/consent?purpose=photo' : '/v1/ai/consent', accountToken, 'GET', signal),
       ]);
       if (capResult.status === 'rejected') throw capResult.reason;
       const cap = capResult.value;
@@ -85,11 +94,11 @@ export function createStagedIosReviewClient(gatewayBase: string, transport: Tran
       if (!receipt) return fail('invalid_receipt');
       return {...receipt, cloudArchiveCheckIn: cap.cloudArchiveCheckIn};
     },
-    async decideConsent(accountToken: string, shownPolicyVersion: string, decision: 'accept' | 'withdraw', signal?: AbortSignal) {
+    async decideConsent(accountToken: string, shownPolicyVersion: string, decision: 'accept' | 'withdraw', signal?: AbortSignal, purpose?: 'photo') {
       if (decision !== 'accept' && decision !== 'withdraw') return fail('unsupported');
       const cap = await capabilities(accountToken, signal);
       if (!cap.fullIosConsent || !cap.consentVersion || cap.consentVersion !== shownPolicyVersion) return fail('version_changed');
-      const { httpStatus } = await request('/v1/ai/consent', accountToken, 'POST', signal,
+      const { httpStatus } = await request(purpose === 'photo' && decision === 'accept' ? '/v1/ai/consent?purpose=photo' : '/v1/ai/consent', accountToken, 'POST', signal,
         { policyVersion: shownPolicyVersion, decision });
       if (httpStatus !== 200 && httpStatus !== 204) return fail('invalid_receipt');
       const receipt = await consentReceipt(accountToken, shownPolicyVersion, signal);

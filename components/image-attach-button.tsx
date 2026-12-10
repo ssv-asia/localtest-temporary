@@ -3,8 +3,8 @@
 // result before anything is sent — the user decides whether to send just the
 // extracted text (default, works for anyone) or the actual image too
 // (only offered when the signed-in tier's model can see images).
-import { useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, Text, View, type LayoutChangeEvent } from 'react-native';
+import { useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { Fonts } from '@/constants/theme';
@@ -17,6 +17,7 @@ export function ImageAttachButton({
   canSendRawImage,
   onConfirm,
   onLayout,
+  onRequestPhotoConsent,
 }: {
   color: string;
   disabled?: boolean;
@@ -24,9 +25,11 @@ export function ImageAttachButton({
   canSendRawImage: boolean;
   onConfirm: (picked: PickedImage, sendRawImage: boolean) => void;
   onLayout?: (event: LayoutChangeEvent) => void;
+  onRequestPhotoConsent?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<PickedImage | null>(null);
+  const reviewAfterDismiss = useRef(false);
 
   const handlePress = async () => {
     setBusy(true);
@@ -34,7 +37,7 @@ export function ImageAttachButton({
       const picked = await pickAndAnalyzeImage(false);
       if (picked) setPreview(picked);
     } catch {
-      // Best-effort — picker/analysis failure just means nothing happens.
+      Alert.alert('Could not open that photo', 'Choose it again or try an image saved on this device.');
     } finally {
       setBusy(false);
     }
@@ -54,7 +57,9 @@ export function ImageAttachButton({
         {busy ? <ActivityIndicator size="small" color={color} /> : <Ionicons name="image-outline" size={22} color={color} />}
       </Pressable>
 
-      <Modal visible={!!preview} transparent animationType="fade" onRequestClose={() => setPreview(null)}>
+      <Modal visible={!!preview} transparent animationType="fade" onRequestClose={() => setPreview(null)} onDismiss={() => {
+        if (reviewAfterDismiss.current) { reviewAfterDismiss.current = false; onRequestPhotoConsent?.(); }
+      }}>
         <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' }}>
           <View style={{ backgroundColor: '#1c1c1e', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, maxHeight: '80%' }}>
             {preview ? (
@@ -70,14 +75,20 @@ export function ImageAttachButton({
                     onPress={() => { onConfirm(preview, false); setPreview(null); }}
                     style={{ backgroundColor: '#2c2c2e', borderRadius: 12, paddingVertical: 12, alignItems: 'center' }}
                   >
-                    <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: '#fff' }}>Send extracted text (private, on-device)</Text>
+                    <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: '#fff' }}>Add extracted text</Text>
                   </Pressable>
                   {canSendRawImage ? (
                     <Pressable
                       onPress={() => { onConfirm(preview, true); setPreview(null); }}
                       style={{ backgroundColor: '#0a84ff', borderRadius: 12, paddingVertical: 12, alignItems: 'center' }}
                     >
-                      <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: '#fff' }}>Send image too</Text>
+                      <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: '#fff' }}>Attach photo for AI</Text>
+                      {Platform.OS === 'ios' ? <Text style={{ color: '#fff', fontSize: 11 }}>Uses the approved photo model through OpenRouter.</Text> : null}
+                    </Pressable>
+                  ) : Platform.OS === 'ios' ? (
+                    <Pressable accessibilityRole="button" onPress={() => { reviewAfterDismiss.current = true; setPreview(null); }}
+                      style={{ backgroundColor: '#2c2c2e', borderRadius: 12, paddingVertical: 12, alignItems: 'center' }}>
+                      <Text style={{ fontFamily: Fonts.sansSemiBold, color: '#fff', fontSize: 14 }}>Review AI photo sharing</Text>
                     </Pressable>
                   ) : null}
                   <Pressable onPress={() => setPreview(null)} style={{ paddingVertical: 10, alignItems: 'center' }}>

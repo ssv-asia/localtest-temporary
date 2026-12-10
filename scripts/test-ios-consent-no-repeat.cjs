@@ -25,9 +25,10 @@ function fixture() {
     if(name==='@/lib/auth') return {getActiveToken:s=>s?.token??'',getSession:async()=>session,isIosAiScopedToken:t=>t.startsWith('scoped')};
     if(name==='@/lib/gateway-client') return {GATEWAY_BASE_URL:'https://fixture.invalid'};
     if(name==='./ios-review-transport-staged') return {createStagedIosReviewClient:()=>({
-      async readConsent(token,signal) { reads++; if(pending) await pending;
+      async readForegroundConsent(token,signal) { reads++; if(pending) await pending;
         if(offline || signal.aborted || token!==session?.token) throw Error('unavailable');
-        return { accepted, policyVersion:'current' }; },
+        return { accepted, policyVersion:'current', categories:['Text'], recipients:[] }; },
+      async readConsent(token,signal) { return this.readForegroundConsent(token,signal); },
       async decideConsent(){ writes++; throw Error('quiet verification must not write'); },
     })};
     return {};
@@ -116,7 +117,7 @@ function fixture() {
       Platform:{OS:'ios'},getActiveToken:()=>session.token,session,
       taskViewFocused:true,pdfShareLocked:{current:false},onboardingOpen:false,isIncognito:false,AppState:{currentState:'active'},
       pendingImage:null,editingMessageId:null,conversationId:'chat-a',liveIosDraft,sendingConversationRef:{current:null},
-      isConnectionsCommand:value=>value==='/connections',isLocalKnowledgeCommand:value=>value==='/knowledge',
+      isConnectionsCommand:value=>value==='/connections',isLocalKnowledgeCommand:value=>value==='/knowledge',localKnowledgeKindForCommand:()=>null,
       parseLocalNoteReview:value=>value==='/daily-notes 10'?{threshold:10}:null,parseVaultLookup:()=>null,isChatPdfRequest:()=>false,
       flushArchiveEditor:()=>actions.push('flush'),setError:()=>{},setSignInOpen:()=>assert.fail('synthetic user is signed in'),
       setInput:()=>actions.push('clear'),setDraft:async()=>actions.push('save-draft'),

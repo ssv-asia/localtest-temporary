@@ -11,6 +11,8 @@ import { analyzeImageOnDevice, describeAnalysis, type ImageAnalysisResult } from
 
 export interface PickedImage {
   uri: string;
+  width?: number;
+  height?: number;
   analysis: ImageAnalysisResult;
 }
 
@@ -41,10 +43,18 @@ export async function pickAndAnalyzeImage(useCamera: boolean): Promise<PickedIma
       } : existingOptions);
 
   if (result.canceled || !result.assets?.[0]) return null;
-  const uri = result.assets[0].uri;
-
-  const analysis = await analyzeImageOnDevice(uri);
-  return { uri, analysis };
+  const { uri, width, height } = result.assets[0];
+  // Local OCR is optional. Returning a preview does not depend on ML Kit
+  // succeeding or finishing a slow pass on this device.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const empty: ImageAnalysisResult = { text: '', labels: [] };
+  try {
+    const analysis = await Promise.race([
+      Promise.resolve().then(() => analyzeImageOnDevice(uri)).catch(() => empty),
+      new Promise<ImageAnalysisResult>(resolve => { timer = setTimeout(() => resolve(empty), 1400); }),
+    ]);
+    return { uri, width, height, analysis };
+  } finally { clearTimeout(timer); }
 }
 
 /** The default, always-available path: fold the on-device analysis into plain
@@ -63,6 +73,22 @@ export async function buildImageContentParts(
   picked: PickedImage,
   userText: string,
 ): Promise<ChatContentPart[]> {
+  if (Platform.OS === 'ios') {
+    // The Gateway's request parser caps JSON at one million bytes. Keep one
+    // JPEG well below that limit and leave room for history and the prompt.
+    const { width, height } = picked;
+    for (const [edge, compress] of [[1024, 0.72], [768, 0.65], [512, 0.58]] as const) {
+      const portrait = !!width && !!height && height > width;
+      const resize = portrait ? { height: edge } : { width: edge };
+      const actions = width && height && Math.max(width, height) <= edge ? [] : [{ resize }];
+      const image = await ImageManipulator.manipulateAsync(picked.uri, actions,
+        { compress, format: ImageManipulator.SaveFormat.JPEG, base64: true });
+      if (image.base64 && image.base64.length <= 560_000) {
+        return withImagePrompt([{type:'image_url',image_url:{url:`data:image/jpeg;base64,${image.base64}`}}], userText);
+      }
+    }
+    throw new Error('This photo is too large to attach. Try a smaller photo or add its extracted text.');
+  }
   const resized = await ImageManipulator.manipulateAsync(
     picked.uri,
     [{ resize: { width: 1024 } }],
@@ -74,4 +100,10 @@ export async function buildImageContentParts(
     parts.push({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${resized.base64}` } });
   }
   return parts;
+}
+
+export function withImagePrompt(parts: ChatContentPart[], userText: string): ChatContentPart[] {
+  const photos = parts.filter(part => part.type === 'image_url');
+  const text = userText.trim() || 'Describe the attached image.';
+  return [{ type: 'text', text }, ...photos];
 }

@@ -43,6 +43,7 @@ import { canContinueIosMessage, isIosUnsettledReceipt } from '@/lib/ios-pending-
 import { readUnreadTaskResults, shouldRecordUnreadTaskResult, updateUnreadTaskResults } from '@/features/scheduled-tasks/unread-results';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import * as Clipboard from 'expo-clipboard';
 import { SupportContact } from '@/components/support-contact';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -78,7 +79,7 @@ import { canRetryChat, captureChatRetryScope, type ChatRetryScope } from '@/feat
 import { speakText, stopSpeaking } from '@/lib/tts';
 import { cancelChatJob, ChatJobRequestError, createChatJob, createChatJobHandoff, getChatJob, pauseChatJob, resumeChatJob, retryChatJob, runChatJobNow } from '@/lib/chat-jobs';
 import { forgetChatJob, forgetChatJobIntent, readChatJobHistory, reconcilePendingChatJobs, recordChatJobHistory, rememberChatJob, rememberChatJobIntent } from '@/lib/chat-job-store';
-import { buildImageContentParts, buildTextOnlyMessage, type PickedImage } from '@/lib/image-upload';
+import { buildImageContentParts, buildTextOnlyMessage, withImagePrompt, type PickedImage } from '@/lib/image-upload';
 import { analyzeImageOnDevice, describeAnalysis } from '@/lib/image-analysis';
 import { ImageAttachButton } from '@/components/image-attach-button';
 import { SidePanel } from '@/components/side-panel';
@@ -411,6 +412,8 @@ function buzz(run: () => Promise<unknown>) {
 
 interface DisplayMessage {
   id: string;
+  /** Local-only transient preview; excluded from stored history and model input. */
+  photoPreviewUri?: string;
   role: 'user' | 'assistant';
   text: string;
   streaming?: boolean;
@@ -904,6 +907,8 @@ function MessageBubble({
               : { width: '100%', paddingVertical: 2 }
           }
         >
+          {isUser && item.photoPreviewUri ? <Image source={{ uri: item.photoPreviewUri }} contentFit="contain"
+            accessibilityLabel="Attached photo" style={{ width: 180, height: 130, borderRadius: 10, marginBottom: 6 }} /> : null}
           {/* AI-Generated Badge for assistant responses */}
           {!isUser && (
             <View
@@ -1899,14 +1904,22 @@ export default function SimpleChatScreen() {
 
   // On iOS this opens only at an AI action or an explicit policy-settings tap.
   const [showAiDisclaimer, setShowAiDisclaimer] = useState(false);
+  const [reviewingPhotoSharing, setReviewingPhotoSharing] = useState(false);
 
 
   const tier = getActiveTier(session);
   const token = getActiveToken(session);
-  const closeAiDisclosure = useCallback(() => setShowAiDisclaimer(false), []);
-  const verifiedIosConsent = useVerifiedIosConsent(token || undefined, showAiDisclaimer, closeAiDisclosure);
+  const closeAiDisclosure = useCallback(() => { setShowAiDisclaimer(false); setReviewingPhotoSharing(false); }, []);
+  const openPhotoDisclosure = useCallback(() => {
+    if (!token) { setSignInOpen(true); return; }
+    setReviewingPhotoSharing(true);
+    setShowAiDisclaimer(true);
+  }, [token]);
+  const verifiedIosConsent = useVerifiedIosConsent(token || undefined, showAiDisclaimer, closeAiDisclosure,
+    reviewingPhotoSharing ? 'photo' : undefined);
   const aiDisclosureAccepted = verifiedIosConsent.accepted;
-  const { hasVerifiedConsent, verifySilently } = verifiedIosConsent;
+  const { hasVerifiedConsent, hasVerifiedPhotoConsent, verifySilently } = verifiedIosConsent;
+  const canAttachRawPhoto = Platform.OS === 'ios' ? hasVerifiedPhotoConsent() : tier !== 'community';
   const ensureIosConsentForAction = useCallback(async () => {
     if (Platform.OS !== 'ios' || hasVerifiedConsent()) return true;
     if (!token) { setSignInOpen(true); return false; }
@@ -3965,7 +3978,20 @@ export default function SimpleChatScreen() {
   // parts replace the plain-text content of the next outgoing user message.
   // Cleared the moment that send happens (or is cancelled), so it can never
   // silently reattach to a later, unrelated message.
-  const [pendingImage, setPendingImage] = useState<{ contentParts: ChatContentPart[] } | null>(null);
+  const [photoDraft, setPendingImage] = useState<{ contentParts: ChatContentPart[]; uri: string; token: string; conversationId: string } | null>(null);
+  const photoScope = useRef({ token, conversationId });
+  photoScope.current = { token, conversationId };
+  const pendingImage = photoDraft && photoDraft.token === token && photoDraft.conversationId === conversationId ? photoDraft : null;
+  useEffect(() => { setPendingImage(draft => draft && (draft.token !== token || draft.conversationId !== conversationId) ? null : draft); }, [token, conversationId]);
+  const preparePhotoDraft = useCallback(async (picked: PickedImage) => {
+    const current = { token, conversationId };
+    const isCurrent = () => photoScope.current.token === current.token && photoScope.current.conversationId === current.conversationId;
+    if (!isCurrent() || !current.token || (Platform.OS === 'ios' && !hasVerifiedPhotoConsent())) return false;
+    const contentParts = await buildImageContentParts(picked, '');
+    if (!isCurrent() || (Platform.OS === 'ios' && !hasVerifiedPhotoConsent())) return false;
+    setPendingImage({ ...current, uri: picked.uri, contentParts });
+    return true;
+  }, [token, conversationId, hasVerifiedPhotoConsent]);
 
   const handleEditMessage = useCallback((id: string, text: string) => {
     setEditingMessageId(id);
@@ -4446,6 +4472,11 @@ export default function SimpleChatScreen() {
           sendingConversationRef.current === conversationId) return;
     }
 
+    if (imageToSend && Platform.OS === 'ios' && !hasVerifiedPhotoConsent()) {
+      openPhotoDisclosure();
+      setError({ message: 'This photo is still attached. Finish the AI photo-sharing review, or remove the photo to send text only.', notCharged: true });
+      return;
+    }
     const currentMessages = messagesRef.current;
     const baseMessages = editingMessageId
       ? currentMessages.slice(0, Math.max(0, currentMessages.findIndex((m) => m.id === editingMessageId)))
@@ -4473,7 +4504,8 @@ export default function SimpleChatScreen() {
     const userMsg: DisplayMessage = {
       id: makeId(),
       role: 'user',
-      text: text || '📷 Image attached',
+      text: text || 'Photo attached',
+      ...(imageToSend && Platform.OS === 'ios' ? { photoPreviewUri: imageToSend.uri } : {}),
     };
     const assistantId = makeId();
     if (session.token) pdfReplySource.current = { id: assistantId, conversationId, token: session.token };
@@ -4535,7 +4567,7 @@ export default function SimpleChatScreen() {
     // logic has already run on the plain-text version.
     if (imageToSend) {
       const last = history[history.length - 1];
-      if (last && last.role === 'user') last.content = imageToSend.contentParts;
+      if (last && last.role === 'user') last.content = withImagePrompt(imageToSend.contentParts, text);
     }
 
     if (!vaultIntent) maybeUpdateMemoryFromMessage(text, baseMessages);
@@ -4555,7 +4587,7 @@ export default function SimpleChatScreen() {
       }
     }
     await runCompletion(history, assistantId, turnGeneration);
-  }, [lookupIosVault, maybeShareChatPdf, runCompletion, runDurableCompletion, session, conversationId, modelId, maybeUpdateMemoryFromMessage, editingMessageId, pendingImage, releaseConversationSend, nextTurnGeneration, hasVerifiedConsent, ensureIosConsentForAction, flushArchiveEditor, taskViewFocused, onboardingOpen, isIncognito]);
+  }, [lookupIosVault, maybeShareChatPdf, runCompletion, runDurableCompletion, session, conversationId, modelId, maybeUpdateMemoryFromMessage, editingMessageId, pendingImage, releaseConversationSend, nextTurnGeneration, hasVerifiedConsent, hasVerifiedPhotoConsent, openPhotoDisclosure, ensureIosConsentForAction, flushArchiveEditor, taskViewFocused, onboardingOpen, isIncognito]);
 
   const handleSend = useCallback(() => {
     sendText(input);
@@ -4666,6 +4698,8 @@ export default function SimpleChatScreen() {
       .join('\n');
     const sharedFiles = Array.isArray(shareIntent.files) ? shareIntent.files : [];
     resetShareIntent();
+    const sharedPhotoScope = photoScope.current;
+    const currentShare = () => photoScope.current.token === sharedPhotoScope.token && photoScope.current.conversationId === sharedPhotoScope.conversationId;
     void (async () => {
       const image = sharedFiles.find((file) => file.mimeType?.startsWith('image/'));
       const textFiles = sharedFiles.filter((file) => {
@@ -4681,23 +4715,24 @@ export default function SimpleChatScreen() {
           fileText.push(`Shared file: ${file.fileName} (could not read this file on the device)`);
         }
       }
+      if (!currentShare()) return;
       const incoming = [incomingText, ...fileText].filter(Boolean).join('\n\n').trim();
       if (incoming) setInput((prev) => (prev.trim() ? `${prev}\n\n${incoming}` : incoming));
       if (image?.path) {
         try {
           const picked: PickedImage = { uri: image.path, analysis: await analyzeImageOnDevice(image.path) };
+          if (!currentShare()) return;
           Alert.alert('Image shared with Expert AI', 'Image analysis runs on this iPhone. Choose whether to add the extracted text or send the image to the model.', [
             { text: 'Cancel', style: 'cancel' },
             { text: 'Add extracted text', onPress: () => setInput((prev) => [prev.trim(), describeAnalysis(picked.analysis)].filter(Boolean).join('\n\n')) },
-            ...(tier !== 'community' ? [{ text: 'Send image to model', onPress: async () => {
+            ...(canAttachRawPhoto ? [{ text: 'Attach photo for AI', onPress: async () => {
               try {
-                const contentParts = await buildImageContentParts(picked, incoming);
-                setPendingImage({ contentParts });
+                if (!(await preparePhotoDraft(picked))) return;
                 setInput((prev) => (prev.trim() ? prev : incoming || `Please analyze the shared image (${image.fileName}).`));
               } catch {
                 Alert.alert('Could not prepare image', 'Please try sharing the image again.');
               }
-            } }] : []),
+            } }] : [{ text: 'Review AI photo sharing', onPress: openPhotoDisclosure }]),
           ]);
         } catch {
           Alert.alert('Could not read shared image', 'Expert AI could not prepare this image on the iPhone.');
@@ -4707,7 +4742,7 @@ export default function SimpleChatScreen() {
       }
       if (incoming || image) setTimeout(() => inputRef.current?.focus(), 250);
     })();
-  }, [hasShareIntent, shareIntent, resetShareIntent, tier]);
+  }, [hasShareIntent, shareIntent, resetShareIntent, canAttachRawPhoto, preparePhotoDraft, openPhotoDisclosure]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => {
@@ -7283,7 +7318,9 @@ export default function SimpleChatScreen() {
           <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textSecondary }}>
             📷 Image attached — will send with your next message
           </Text>
-          <Pressable onPress={() => setPendingImage(null)} hitSlop={8}>
+          {Platform.OS === 'ios' ? <Image source={{ uri: pendingImage.uri }} contentFit="cover" accessibilityLabel="Photo ready to attach"
+            style={{ width: 42, height: 42, borderRadius: 8 }} /> : null}
+          <Pressable onPress={() => setPendingImage(null)} hitSlop={8} accessibilityLabel="Remove attached photo" accessibilityRole="button">
             <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.text }}>Remove</Text>
           </Pressable>
         </View>
@@ -7435,17 +7472,18 @@ export default function SimpleChatScreen() {
           </Pressable>
         ) : null}
         <ImageAttachButton
+          key={token + ':' + conversationId}
           onLayout={(event) => registerOnboardingChild('attach', 'composer', event.nativeEvent.layout)}
             color={colors.textTertiary}
             disabled={currentConversationStreaming || currentConversationBusy}
-            canSendRawImage={tier !== 'community'}
+            canSendRawImage={canAttachRawPhoto}
+            onRequestPhotoConsent={Platform.OS === 'ios' ? openPhotoDisclosure : undefined}
             onConfirm={async (picked: PickedImage, sendRawImage: boolean) => {
             if (sendRawImage) {
               try {
-                const contentParts = await buildImageContentParts(picked, input.trim());
-                setPendingImage({ contentParts });
+                await preparePhotoDraft(picked);
               } catch {
-                setError({ message: 'Could not prepare the image. Please try again.' });
+                setError({ message: 'Could not prepare that photo. Try a smaller photo or add extracted text instead.', notCharged: true });
               }
             } else {
               setInput(buildTextOnlyMessage(picked, input.trim()));

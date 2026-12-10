@@ -33,6 +33,7 @@ export function decodeReviewCapabilities(json: unknown) {
 export type ProposedConsentReceipt = {
   policyVersion: string; accepted: boolean; categories: string[];
   cloudArchiveCheckIn?: boolean;
+  photosAllowed?: boolean;
   recipients: Array<{ name: string; purpose: string }>; policyUrl: string;
 };
 export function decodeConsentReceipt(json: unknown, expectedVersion: string): ProposedConsentReceipt | null {
@@ -54,7 +55,8 @@ export function decodeConsentReceipt(json: unknown, expectedVersion: string): Pr
   if (policyUrl.protocol !== 'https:' || !['ssv.asia', 'www.ssv.asia'].includes(policyUrl.hostname) ||
     !!policyUrl.username || !!policyUrl.password || !!policyUrl.port) return null;
   return { policyVersion: expectedVersion, accepted: value.accepted,
-    categories: value.categories.slice(), recipients, policyUrl: policyUrl.href };
+    categories: value.categories.slice(), recipients, policyUrl: policyUrl.href,
+    ...(typeof value.photosAllowed === 'boolean' ? { photosAllowed: value.photosAllowed } : {}) };
 }
 
 export function decodeDeletionStart(httpStatus: number, json: unknown, verifiedCapability: boolean, expectedOperationId?: string) {
