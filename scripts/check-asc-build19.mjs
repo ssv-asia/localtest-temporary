@@ -4,7 +4,7 @@ import { sign } from "node:crypto";
 
 const mode = process.argv[2];
 const keyId = process.env.ASC_KEY_ID, issuer = process.env.ASC_ISSUER_ID;
-if (!["assert-missing","verify-when-visible"].includes(mode) || !/^[A-Z0-9]{10}$/.test(keyId || "") || !/^[0-9a-f-]{36}$/i.test(issuer || "")) {
+if (!["assert-missing","verify-when-visible","status-only"].includes(mode) || !/^[A-Z0-9]{10}$/.test(keyId || "") || !/^[0-9a-f-]{36}$/i.test(issuer || "")) {
   throw new Error("App Store Connect upload validation configuration is missing.");
 }
 const key = readFileSync(process.env.ASC_KEY_PATH, "utf8");
@@ -28,7 +28,30 @@ async function exactBuild() {
   return (result.data || []).find(({attributes,relationships}) => attributes.version === "19" && (result.included||[])
     .some(v => v.type === "preReleaseVersions" && v.id === relationships?.preReleaseVersion?.data?.id && v.attributes?.version === "1.5.5" && v.attributes?.platform === "IOS"));
 }
-if (mode === "assert-missing") {
+
+if (mode === "status-only") {
+  const b = await exactBuild();
+  if (!b) {
+    console.log("App Store Connect has not returned iOS 1.5.5 Build 19 yet.");
+  } else {
+    let internalState = "UNKNOWN";
+    let matchingGroups = null;
+    try {
+      const detail = await get("builds/" + encodeURIComponent(b.id),{include:"betaGroups,buildBetaDetail"});
+      const related = Array.isArray(detail.data?.relationships?.betaGroups?.data)
+        ? new Set(detail.data.relationships.betaGroups.data.map(row=>row.id)) : null;
+      if (related && !detail.data?.relationships?.betaGroups?.links?.next) {
+        const included = detail.included || [];
+        matchingGroups = included.filter(row => row.type === "betaGroups" && related.has(row.id) && row.attributes?.isInternalGroup === true).length;
+        if (related.size && !included.some(row=>row.type==="betaGroups"&&related.has(row.id))) matchingGroups = null;
+      }
+      internalState = (detail.included || []).find(row=>row.type==="buildBetaDetails")?.attributes?.internalBuildState ?? "UNKNOWN";
+    } catch (e) {
+      console.log("Could not check beta relationships: " + String(e.message).slice(0,120));
+    }
+    console.log("Build 19 TestFlight status " + JSON.stringify({processingState:b.attributes.processingState,internalState,linkedInternalGroups:matchingGroups}));
+  }
+} else if (mode === "assert-missing") {
   if (await exactBuild()) throw new Error("iOS version 1.5.5 Build 19 is already present. No second upload was attempted.");
   console.log("Exact bundle confirmed. There is no existing iOS 1.5.5 Build 19.");
 } else {
