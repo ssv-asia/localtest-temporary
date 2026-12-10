@@ -909,9 +909,9 @@ export default function GatewayAgentChatRuntime() {
     const isDeviceAction = !!dailyNote || !!archiveIntent;
     let expectedModel: string | undefined;
     let verifiedForegroundToken: string | undefined;
-    const pairedDispatch = !inlineAec && (executionTarget === 'computer' || (connection.status === 'connected' && executionTarget === 'auto' && requiresPairedComputer(text) && !prefersArchiveJob(text)));
+    const pairedDispatch = !inlineAec && !gatewayConfirm && (executionTarget === 'computer' || (connection.status === 'connected' && executionTarget === 'auto' && requiresPairedComputer(text) && !prefersArchiveJob(text)));
     try {
-      if (!isDeviceAction && Platform.OS === 'ios' && (executionTarget !== 'computer' || inlineAec)) expectedModel = modelIdForToken(token);
+      if (!isDeviceAction && Platform.OS === 'ios' && (executionTarget !== 'computer' || inlineAec || gatewayConfirm)) expectedModel = modelIdForToken(token);
       if (archiveIntent && !['cancel', 'help'].includes(archiveIntent.kind)) await requireVerifiedIosAgentConsent(false);
       if (!isDeviceAction) {
         await requireVerifiedIosAgentConsent(pairedDispatch, false, token);
@@ -963,7 +963,7 @@ export default function GatewayAgentChatRuntime() {
     if (scopedKnowledgeDraft && localKnowledgeDraftChatRef.current === conversation.id) localKnowledgeDraftChatRef.current = null;
     const usePairedAwareForeground = connection.status === 'connected' && executionTarget === 'auto' && requiresPairedComputer(text) && !prefersArchiveJob(text);
     try {
-      if (inlineAec) {
+      if (inlineAec || gatewayConfirm) {
         await runJob(next, [...conversation.messages, cloudUserMessage], assistant.id, undefined, undefined, assistant.attemptId ?? makeId(), expectedModel, verifiedForegroundToken);
       } else if (archiveIntent) {
         const archiveId = conversation.archiveId ?? activeArchiveId;
