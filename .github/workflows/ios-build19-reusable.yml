@@ -1,0 +1,9 @@
+name: iOS Build 19 reusable signing
+on:
+  workflow_dispatch:
+jobs:
+  protected-release-ref-only:
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: 'false'
