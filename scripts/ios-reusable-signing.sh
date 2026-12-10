@@ -3,7 +3,7 @@
 set +x
 set -euo pipefail
 umask 077
-: "\${RUNNER_TEMP:?GitHub runner temporary directory is required}"
+: "${RUNNER_TEMP:?GitHub runner temporary directory is required}"
 [[ "$RUNNER_TEMP" = /* && "$RUNNER_TEMP" != / && -d "$RUNNER_TEMP" ]]
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 work="$RUNNER_TEMP/expert-ai-reusable-signing"
@@ -18,7 +18,7 @@ cleanup() {
   if [[ -f "$installed" ]]; then
     while IFS= read -r file; do
       [[ "$file" == "$profile_dir/"*.mobileprovision ]] || continue
-      local uuid="\${file##*/}"
+      local uuid="${file##*/}"
       [[ "$uuid" =~ ^[A-Za-z0-9-]{36}\.mobileprovision$ ]] || continue
       # Don't delete a credential another tool changed after this job installed it.
       if cmp -s "$file" "$work/$uuid"; then rm -f -- "$file"; fi
@@ -28,11 +28,11 @@ cleanup() {
     local previous=() row
     while IFS= read -r row; do
       if [[ "$row" =~ ^[[:space:]]*\"([^\"]+)\"[[:space:]]*$ ]]; then
-        previous+=("\${BASH_REMATCH[1]}")
+        previous+=("${BASH_REMATCH[1]}")
       fi
     done < "$prior"
-    if [[ \${#previous[@]} -gt 0 ]]; then
-      security list-keychains -d user -s "\${previous[@]}" >/dev/null 2>&1 || true
+    if [[ ${#previous[@]} -gt 0 ]]; then
+      security list-keychains -d user -s "${previous[@]}" >/dev/null 2>&1 || true
     fi
   fi
   security delete-keychain "$keychain" >/dev/null 2>&1 || true
@@ -41,12 +41,12 @@ cleanup() {
   rm -rf -- "$work"
 }
 
-case "\${1:-}" in
+case "${1:-}" in
   cleanup) cleanup; exit 0 ;;
   prepare) [[ $# -eq 2 && -d "$2" && ! -e "$work" && ! -L "$work" && ! -e "$export_plist" && ! -L "$export_plist" ]] ;;
   *) printf '%s\n' 'Use prepare <generated .xcodeproj> or cleanup.' >&2; exit 2 ;;
 esac
-: "\${APPLE_DISTRIBUTION_P12_PASSWORD:?Existing distribution P12 password is required}"
+: "${APPLE_DISTRIBUTION_P12_PASSWORD:?Existing distribution P12 password is required}"
 mkdir -m 700 -- "$work"
 trap 'result=$?; if [[ $result -ne 0 ]]; then cleanup; fi; exit "$result"' EXIT
 
@@ -98,10 +98,10 @@ done
 previous=()
 while IFS= read -r row; do
   if [[ "$row" =~ ^[[:space:]]*\"([^\"]+)\"[[:space:]]*$ ]]; then
-    previous+=("\${BASH_REMATCH[1]}")
+    previous+=("${BASH_REMATCH[1]}")
   fi
 done < "$prior"
-security list-keychains -d user -s "$keychain" "\${previous[@]}"
+security list-keychains -d user -s "$keychain" "${previous[@]}"
 ruby "$script_dir/ios-reusable-signing-project.rb" "$2" "$work/configuration.json"
 cp -- "$work/ExportOptions.plist" "$export_plist"
 printf '%s\n' 'Existing Apple Distribution identity and both exact App Store profiles validated; Release signing is manual.'
