@@ -93,6 +93,12 @@ jobs:
           corepack enable
           yarn install --immutable
 
+      - name: Verify Build 19 photo consent and request wiring
+        run: |
+          set -euo pipefail
+          node -e 'const config=require("./app.json").expo;if(config.version!=="1.5.5"||String(config.ios.buildNumber)!=="19") throw Error("Expected Expert AI 1.5.5 (19)");'
+          node scripts/test-ios-agent-photo-turn.cjs
+
       - name: Verify offline editor equation rendering
         run: |
           node scripts/test-editor-latex.cjs
