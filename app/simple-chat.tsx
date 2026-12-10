@@ -8059,11 +8059,11 @@ export default function SimpleChatScreen() {
                   <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary, marginTop: 2 }}>How prompts are sent to AI services</Text>
                 </Pressable>
                 <Pressable accessibilityRole="button" onPress={handleClearLocalData} style={[styles.modelRow, { marginTop: 8, flexDirection: 'column', alignItems: 'flex-start' }]}>
-                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.text }}>Clear Chat History & Theme</Text>
-                  <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary, marginTop: 2 }}>Removes chat history and resets the theme. Notes, tasks, archives, and paired computers stay on this device.</Text>
+                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.text }}>Clear Local Chat History & Theme</Text>
+                  <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary, marginTop: 2 }}>Clears chats from this device and resets the theme. Your account and server data are not deleted.</Text>
                 </Pressable>
                 <Pressable accessibilityRole="button" accessibilityLabel="Delete Expert AI account" testID="help-center-delete-account" onPress={handleDeleteAccountFromHelp} style={[styles.modelRow, { marginTop: 8, flexDirection: 'column', alignItems: 'flex-start' }]}>
-                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.errorColor }}>Delete Account</Text>
+                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.errorColor }}>Delete Account and Data</Text>
                   <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textTertiary, marginTop: 2 }}>Request secure account deletion. Apple subscriptions are managed separately.</Text>
                 </Pressable>
               </ScrollView>
@@ -8099,7 +8099,7 @@ export default function SimpleChatScreen() {
                 style={({ pressed }) => ({ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, maxWidth: '100%', opacity: pressed ? 0.65 : 1 })}
               >
                 <Text style={{ fontFamily: Fonts.sans, fontSize: 13, lineHeight: 18, color: colors.textSecondary, flexShrink: 1 }}>
-                  Jump to help, support &amp; sign out
+                  Jump to help, sign out &amp; account deletion
                 </Text>
                 <Ionicons name="chevron-down" size={14} color={colors.textSecondary} accessible={false} />
               </Pressable>
@@ -8419,18 +8419,14 @@ export default function SimpleChatScreen() {
               </Pressable>
             ) : null}
             <Pressable
+              testID="ios-account-sign-out" accessibilityRole="button"
               onPress={handleSignOut}
               style={[styles.modelRow, { justifyContent: 'center', marginTop: 8 }]}
             >
-              <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.errorColor }}>Sign out</Text>
+              <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.errorColor }}>{Platform.OS === 'ios' ? 'Sign Out' : 'Sign out'}</Text>
             </Pressable>
-            {Platform.OS === 'ios' ? (
-              <Pressable testID="ios-account-delete" accessibilityRole="button" onPress={() => setAccountDeletionOpen(true)}
-                style={[styles.modelRow, { justifyContent: 'center', marginTop: 4 }]}>
-                <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.errorColor }}>Delete Account</Text>
-              </Pressable>
-            ) : null}
             <Pressable
+              testID="ios-account-sign-out-all" accessibilityRole="button"
               onPress={handleSignOutEverywhere}
               disabled={signingOutEverywhere}
               style={[styles.modelRow, { justifyContent: 'center', marginTop: 4, opacity: signingOutEverywhere ? 0.5 : 1 }]}
@@ -8438,11 +8434,17 @@ export default function SimpleChatScreen() {
               {signingOutEverywhere ? (
                 <ActivityIndicator size="small" color={colors.errorColor} />
               ) : (
-                <Text style={{ fontFamily: Fonts.sans, fontSize: 13, color: colors.errorColor }}>
-                  Sign out of all devices
+                <Text style={{ fontFamily: Platform.OS === 'ios' ? Fonts.sansSemiBold : Fonts.sans, fontSize: Platform.OS === 'ios' ? 14 : 13, color: colors.errorColor }}>
+                  {Platform.OS === 'ios' ? 'Sign Out of All Devices' : 'Sign out of all devices'}
                 </Text>
               )}
             </Pressable>
+            {Platform.OS === 'ios' ? (
+              <Pressable testID="ios-account-delete" accessibilityRole="button" onPress={handleDeleteAccountFromHelp}
+                style={[styles.modelRow, { justifyContent: 'center', marginTop: 4 }]}>
+                <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.errorColor }}>Delete Account and Data</Text>
+              </Pressable>
+            ) : null}
             {Platform.OS === 'web' ? (
               <>
                 <Pressable onPress={handleClearLocalData} style={[styles.modelRow, { justifyContent: 'center', marginTop: 8 }]}>
@@ -9351,6 +9353,7 @@ export default function SimpleChatScreen() {
       /> : null}
 
       {Platform.OS === 'ios' ? <IosAiConsentModal
+        purpose={reviewingPhotoSharing ? 'photo' : undefined}
         visible={showAiDisclaimer && !isLocked && appLockChecked && !onboardingOpen && !helpCenterOpen}
         isDark={isDark} primaryColors={colors} receipt={verifiedIosConsent.state?.receipt ?? null}
         busy={verifiedIosConsent.state?.busy ?? Boolean(token)}

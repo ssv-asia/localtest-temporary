@@ -40,6 +40,14 @@ assert.equal(contract.archiveEditPreview(preview.split('Archive approval')[0], e
 assert.match(contract.archiveResultForDisplay('```\n![x](https://untrusted.invalid/image)'), /^````text\n/);
 
 const provider = load('features/agent/gateway-cloud-tool-manifest.ts');
+const focus = (version, ...actions) => provider.parseGatewayArchiveFocus({version,actions});
+const action = intent => ({id:'agent.archive-focus',intent});
+assert.equal(focus(1,action('open-your-knowledge')),'open-your-knowledge');
+assert.equal(focus(1,action('presentation-only')),'presentation-only');
+assert.equal(focus(1,action('delete-account')),'choose-archive');
+assert.equal(focus(1,action('https://example.test')),'choose-archive');
+assert.equal(focus(2,action('open-your-knowledge')),'choose-archive');
+assert.equal(focus(1,action('open-your-knowledge'),action('presentation-only')),'choose-archive');
 let result = { status: 'completed', firstPartyOnly: true, servedModel: null, text: 'OK' };
 const calls = [];
 const transport = load('lib/cloud-agent.ts', (id) => {

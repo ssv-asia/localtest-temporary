@@ -46,6 +46,16 @@ type Screen =
   | { name: 'managed-browse'; archive: ManagedArchive; path: string }
   | { name: 'managed-file'; archive: ManagedArchive; path: string; content: string; truncated: boolean };
 
+function ArchiveInfo({ title, details, color }: { title: string; details: string; color: string }) {
+  return <Pressable
+    accessibilityRole="button"
+    accessibilityLabel={`About ${title}`}
+    onPress={() => Alert.alert(title, details, [{ text: 'Done', style: 'cancel' }], { cancelable: true })}
+    style={{ width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+  >
+    <Ionicons name="information-circle-outline" size={19} color={color} />
+  </Pressable>;
+}
 function isEditableFile(name: string): boolean {
   return /\.(md|mdx|markdown|txt)$/i.test(name);
 }
@@ -807,49 +817,6 @@ export function GithubPanel({
   if (screen.name === 'archives') {
     return (
       <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }} refreshControl={<RefreshControl refreshing={catalogRefreshing} onRefresh={manualRefreshCatalog} tintColor={colors.tint} />}>
-        <Pressable onPress={manualRefreshCatalog} disabled={catalogRefreshing} accessibilityRole="button" accessibilityLabel="Refresh archives" style={{ alignSelf: 'flex-end', minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          {catalogRefreshing ? <ActivityIndicator size="small" color={colors.tint} /> : <Ionicons name="refresh-outline" size={17} color={colors.tint} />}
-          <Text style={{ fontFamily: Fonts.sansMedium, color: colors.tint }}>Refresh</Text>
-        </Pressable>
-        <Text style={{ fontFamily: Fonts.sans, fontSize: 13, color: colors.textSecondary, lineHeight: 19 }}>
-          An Archive is a library of notes you can open right in chat — your own vault, or a curated collection
-          someone shares with you. Open a file and it becomes editable in the chat itself: type normally to ask
-          about it, or ask the AI to edit it for you.
-        </Text>
-        {managedArchives.length === 0 ? (
-          <View style={{ backgroundColor: colors.surface, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: colors.border, gap: 12 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <View style={{ width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.tint, position: 'relative' }}>
-                <Image source={require('@/assets/images/expert-ai-owl-transparent.png')} style={{ width: 40, height: 40 }} resizeMode="contain" accessibilityLabel="Expert AI Agent" />
-                <View style={{ position: 'absolute', right: -3, bottom: -3, width: 20, height: 20, borderRadius: 10, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border }}><Ionicons name="cloud-outline" size={12} color={colors.tint} /></View>
-              </View>
-              <View style={{ flex: 1, gap: 3 }}>
-                <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.text }}>Start your first archive</Text>
-                <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 11, color: colors.tint }}>Expert AI Agent Cloud · private Markdown storage</Text>
-              </View>
-            </View>
-            <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textSecondary, lineHeight: 18 }}>
-              {managedArchiveError
-                ? 'Private Git archive setup is currently unavailable. You can still open Cloud Agent for chat, or pair a computer to work with local files.'
-                : 'Tell Expert AI Agent what you want to remember. It can organize your knowledge into private Markdown archives. You do not need Obsidian or a GitHub account.'}
-            </Text>
-            <Pressable
-              onPress={() => router.push({ pathname: '/agent-chat', params: { runtime: 'cloud', returnTo: 'archive' } })}
-              accessibilityRole="button"
-              accessibilityLabel="Start your first archive with Expert AI Agent Cloud"
-              style={{ minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: colors.tint, paddingHorizontal: 12 }}
-            >
-              <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.onTint }}>{managedArchiveError ? 'Open Expert AI Agent Cloud' : 'Start with Expert AI Agent Cloud'}</Text>
-            </Pressable>
-            <Pressable onPress={() => router.push('/servers?openQr=1')} accessibilityRole="button" accessibilityLabel="Pair a computer with QR code" style={{ alignSelf: 'center', padding: 5 }}>
-              <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 12, color: colors.textSecondary }}>Pair a computer with QR</Text>
-            </Pressable>
-          </View>
-        ) : null}
-        <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textTertiary ?? colors.textSecondary, lineHeight: 16 }}>
-          Public archives can be read without sign-in. Editing is local until you commit; GitHub only accepts a commit when your account has write access to that repository.
-        </Text>
-
         {device ? (
           <View style={{ backgroundColor: colors.background, borderRadius: 12, padding: 16, borderWidth: 1, borderColor: colors.border, gap: 10, alignItems: 'center' }}>
             <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.textSecondary }}>Enter this code at github.com/login/device</Text>
@@ -913,53 +880,53 @@ export function GithubPanel({
         ) : null}
 
         {connected ? (
-          <Pressable onPress={handleDisconnect} style={{ alignSelf: 'flex-start' }}>
-            <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textSecondary }}>Disconnect GitHub account</Text>
+          <Pressable onPress={handleDisconnect} accessibilityRole="button" style={{ alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' }}>
+            <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 12, color: colors.textSecondary }}>Disconnect GitHub</Text>
           </Pressable>
         ) : null}
 
-        {unjoinedSuggested.length > 0 ? (
-          <>
-            <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.4, marginTop: 8 }}>
-              Suggested
-            </Text>
-            {unjoinedSuggested.map((s) => (
-              <View
-                key={s.name}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.background, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: colors.border, opacity: s.repoFullName ? 1 : 0.6 }}
-              >
-                <Ionicons name="sparkles-outline" size={18} color={colors.tint} />
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.text }}>{s.name}</Text>
-                  <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textSecondary }}>{s.description}</Text>
-                </View>
-                {s.repoFullName ? (
-                  <Pressable
-                    onPress={() => handleJoinSuggested(s.name, s.repoFullName!)}
-                    disabled={addBusy}
-                    style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, backgroundColor: colors.tint }}
-                  >
-                    <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.onTint }}>Join</Text>
-                  </Pressable>
-                ) : null}
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <Text accessibilityRole="header" style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.text }}>Cloud Archives</Text>
+          <ArchiveInfo title="Cloud Archives" color={colors.textSecondary}
+            details="Agent can work with these archives. Expert AI can create a private archive without a GitHub sign-in. Hide only changes this sheet. Unlinking your GitHub archive removes Expert AI access without deleting the repository." />
+          <View style={{ flex: 1 }} />
+        <Pressable onPress={manualRefreshCatalog} disabled={catalogRefreshing} accessibilityRole="button" accessibilityLabel="Refresh archives" style={{ alignSelf: 'flex-end', minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          {catalogRefreshing ? <ActivityIndicator size="small" color={colors.tint} /> : <Ionicons name="refresh-outline" size={17} color={colors.tint} />}
+          <Text style={{ fontFamily: Fonts.sansMedium, color: colors.tint }}>Refresh</Text>
+        </Pressable>
+        </View>
+        {!visibilityPending && managedArchives.length === 0 ? (
+          <View style={{ backgroundColor: colors.surface, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: colors.border, gap: 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <View style={{ width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.tint, position: 'relative' }}>
+                <Image source={require('@/assets/images/expert-ai-owl-transparent.png')} style={{ width: 40, height: 40 }} resizeMode="contain" accessibilityLabel="Expert AI Agent" />
+                <View style={{ position: 'absolute', right: -3, bottom: -3, width: 20, height: 20, borderRadius: 10, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border }}><Ionicons name="cloud-outline" size={12} color={colors.tint} /></View>
               </View>
-            ))}
-          </>
+              <View style={{ flex: 1, gap: 3 }}>
+                <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.text }}>Start your first archive</Text>
+                <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 11, color: colors.tint }}>Expert AI Agent Cloud · private Markdown storage</Text>
+              </View>
+            </View>
+            <Pressable
+              onPress={() => router.push({ pathname: '/agent-chat', params: { runtime: 'cloud', returnTo: 'archive' } })}
+              accessibilityRole="button"
+              accessibilityLabel="Start your first archive with Expert AI Agent Cloud"
+              style={{ minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: colors.tint, paddingHorizontal: 12 }}
+            >
+              <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.onTint }}>{managedArchiveError ? 'Open Expert AI Agent Cloud' : 'Start with Expert AI Agent Cloud'}</Text>
+            </Pressable>
+            <Pressable onPress={() => router.push('/servers?openQr=1')} accessibilityRole="button" accessibilityLabel="Pair a computer with QR code" style={{ alignSelf: 'center', padding: 5 }}>
+              <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 12, color: colors.textSecondary }}>Pair a computer with QR</Text>
+            </Pressable>
+          </View>
         ) : null}
-
-        <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.4, marginTop: 8 }}>
-          Cloud Archives
-        </Text>
-        <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textSecondary, lineHeight: 15 }}>
-          Cloud archives are available to Agent. Hide only changes this sheet. Unlink removes Expert AI access without deleting anything on GitHub.
-        </Text>
         {visibilityError ? <Text accessibilityLiveRegion="polite" style={{ color: colors.textSecondary }}>Could not load archive visibility. Refresh to retry.</Text> : null}
         {managedArchiveError ? <Text accessibilityLiveRegion="polite" style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textTertiary ?? colors.textSecondary }}>
           Cloud archives could not be refreshed: {managedArchiveError}
         </Text> : null}
         {visibilityPending ? (!visibilityError && !managedArchiveError ? <ActivityIndicator size="small" color={colors.tint} /> : null) : shownCloud.length === 0 ? (
           <Text style={{ fontFamily: Fonts.sans, fontSize: 13, color: colors.textSecondary }}>
-            Your Expert AI cloud archives will appear here.
+            No cloud archives to show.
           </Text>
         ) : shownCloud.map((archive) => (
           <View key={archive.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.background, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: colors.border }}>
@@ -985,12 +952,14 @@ export function GithubPanel({
           </View>
         ))}
 
-        <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.4, marginTop: 16 }}>
-          Local Archives
-        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}>
+          <Text accessibilityRole="header" style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.text }}>Local Archives</Text>
+          <ArchiveInfo title="Local Archives" color={colors.textSecondary}
+            details="These repositories are saved for browsing on this device. You can read public files without signing in. GitHub write access is required to commit changes. Open a file to edit it in chat." />
+        </View>
         {visibilityPending ? null : shownLocal.length === 0 ? (
           <Text style={{ fontFamily: Fonts.sans, fontSize: 13, color: colors.textSecondary }}>
-            No repositories saved for local browsing. Add your own archive or join by link.
+            No local archives yet.
           </Text>
         ) : (
           shownLocal.map((a) => (
@@ -1028,9 +997,48 @@ export function GithubPanel({
                 {visibility?.canChange ? <Pressable accessibilityRole="button" accessibilityLabel={`Show ${row.archive.name} on this device`} onPress={() => { void changeVisibility(row.key, false); }} style={{ minHeight: 44, justifyContent: 'center' }}>
                   <Text style={{ color: colors.tint }}>Unhide</Text>
                 </Pressable> : null}
+                {Platform.OS === 'ios' && row.kind === 'cloud' && row.archive.source === 'github-user' && catalogScope?.unlinkAvailable ? (
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Unlink ${row.archive.name} from Expert AI`}
+                    onPress={() => offerUnlink(row.archive)} style={{ minHeight: 44, paddingHorizontal: 4, justifyContent: 'center' }}>
+                    <Text style={{ color: colors.text }}>Unlink</Text>
+                  </Pressable>
+                ) : Platform.OS === 'ios' && row.kind === 'local' ? (
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Remove local link to ${row.archive.name}`}
+                    onPress={() => handleRemoveArchive(row.archive)} style={{ minHeight: 44, paddingHorizontal: 4, justifyContent: 'center' }}>
+                    <Text style={{ color: colors.text }}>Remove link</Text>
+                  </Pressable>
+                ) : null}
               </View>
             )) : null}
           </View>
+        ) : null}
+        {unjoinedSuggested.length > 0 ? (
+          <>
+            <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.4, marginTop: 8 }}>
+              Suggested
+            </Text>
+            {unjoinedSuggested.map((s) => (
+              <View
+                key={s.name}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.background, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: colors.border, opacity: s.repoFullName ? 1 : 0.6 }}
+              >
+                <Ionicons name="sparkles-outline" size={18} color={colors.tint} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.text }}>{s.name}</Text>
+                  <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textSecondary }}>{s.description}</Text>
+                </View>
+                {s.repoFullName ? (
+                  <Pressable
+                    onPress={() => handleJoinSuggested(s.name, s.repoFullName!)}
+                    disabled={addBusy}
+                    style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, backgroundColor: colors.tint }}
+                  >
+                    <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.onTint }}>Join</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ))}
+          </>
         ) : null}
       </ScrollView>
     );

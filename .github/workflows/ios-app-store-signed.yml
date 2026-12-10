@@ -77,6 +77,7 @@ jobs:
           node scripts/test-ios-agent-archive-actions.cjs
           node scripts/test-ios-archive-visibility.cjs
           node scripts/test-ios-archive-outline.cjs
+          node scripts/test-ios-archive-sheet-actions.cjs
           node scripts/test-ios-archive-save-presentation.cjs
           node scripts/test-ios-agent-cloud-guardrails.cjs
           node scripts/test-in-app-companion-slot.cjs

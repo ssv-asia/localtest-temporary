@@ -1,4 +1,4 @@
-import { parseGatewayCloudTools } from '@/features/agent/gateway-cloud-tool-manifest';
+import { parseGatewayArchiveFocus, parseGatewayCloudTools } from '@/features/agent/gateway-cloud-tool-manifest';
 import { parseIosArchiveDiscovery, type IosArchiveAction } from '@/features/agent/ios-archive-action';
 import { resilientFetch } from '@/lib/gateway-client';
 import type { ChatJob } from '@/lib/chat-jobs';
@@ -160,9 +160,10 @@ export async function readManagedArchiveFile(token: string, archiveId: string, p
 
 export async function loadCloudAgentCatalog(token: string, requireExecution = false) {
   const response = await resilientFetch('/v1/agent/cloud/tools', { headers: { Authorization: `Bearer ${token}` } });
-  const body = await readGatewayJson<{ available?: boolean; executionAvailable?: boolean; error?: string; tools?: { name: string; description: string; inputSchema?: Record<string, unknown> }[] }>(response);
+  const body = await readGatewayJson<{ available?: boolean; executionAvailable?: boolean; error?: string; tools?: { name: string; description: string; inputSchema?: Record<string, unknown> }[]; clientActions?: unknown }>(response);
   if (body.available === false) throw new Error(body.error || 'Private Git archives are not configured. [ARCHIVE-503]');
-  return { tools: parseGatewayCloudTools(body, requireExecution), archiveActions: parseIosArchiveDiscovery(body) };
+  return { tools: parseGatewayCloudTools(body, requireExecution), archiveActions: parseIosArchiveDiscovery(body),
+    archiveFocusIntent: parseGatewayArchiveFocus(body.clientActions) };
 }
 
 export async function startIosForegroundArchiveAction(input: {

@@ -45,6 +45,7 @@ import { parseLocalNoteReview } from '@/features/agent/local-note-review';
 import { LocalNoteReviewSheet } from '@/features/agent/local-note-review-sheet';
 import { isLocalKnowledgeCloudDraft, isLocalKnowledgeCommand, localKnowledgeKindForCommand, pairedHistoryWithoutLocalKnowledge, type LocalKnowledgeScope } from '@/features/agent/local-knowledge-runtime';
 import { LocalKnowledgeSheet } from '@/features/agent/local-knowledge-sheet';
+import type { GatewayArchiveFocusIntent } from '@/features/agent/gateway-cloud-tool-manifest';
 import { isConnectionsCommand, type ConnectionScope } from '@/features/agent/connection-contract';
 import { ConnectionsSheet } from '@/features/agent/connections-sheet';
 import { archiveEditPreview, archiveResultForDisplay, parseIosArchiveIntent, selectedArchiveAction, type IosArchiveActionName } from '@/features/agent/ios-archive-action';
@@ -115,6 +116,11 @@ function requiresPairedComputer(text: string) {
 }
 
 /** Gateway transport/controller rendered inside the original Agent Chat route. */
+function normalizedArchiveEntry(value: string | string[] | undefined) {
+  const id = Array.isArray(value) ? value[0] : value;
+  return typeof id === 'string' && /^[a-f0-9]{20}$/i.test(id) ? id.toLowerCase() : null;
+}
+
 export default function GatewayAgentChatRuntime() {
   const router = useRouter();
   const { notificationConversationId, notificationJobId, archiveId: archiveIdParam, widgetOpen } = useLocalSearchParams<{ notificationConversationId?: string; notificationJobId?: string; archiveId?: string; widgetOpen?: string }>();
@@ -134,13 +140,16 @@ export default function GatewayAgentChatRuntime() {
   const cloudAgentConfig = useCloudAgentConfig(account, token, sessionTier, Platform.OS === 'ios');
   const { modelIdForToken, reload: reloadModelCatalog } = cloudAgentConfig;
   const [tools, setTools] = useState<CloudAgentTool[]>([]);
+  const [archiveFocusIntent, setArchiveFocusIntent] = useState<GatewayArchiveFocusIntent>('choose-archive');
   const archiveActionsRef = useRef<{ token: string; actions: IosArchiveActionName[] } | null>(null);
   const localKnowledgeDraftChatRef = useRef<string | null>(null);
   const gatewayArchiveReceiptRef = useRef<{ token: string; chat: string; assistant: string; command: string; expiresAt: number } | null>(null);
   const archiveEditRef = useRef<{ token: string; chat: string; archive: string; assistant: string; preview: string; expiresAt: number } | null>(null);
   const archiveRequestRef = useRef<{ chat: string; controller: AbortController; confirming: boolean } | null>(null);
   const [archives, setArchives] = useState<ManagedArchive[]>([]);
-  const [activeArchiveId, setActiveArchiveId] = useState<string | null>(Array.isArray(archiveIdParam) ? archiveIdParam[0] ?? null : archiveIdParam ?? null);
+  const requestedArchiveId = normalizedArchiveEntry(archiveIdParam);
+  const appliedArchiveEntryRef = useRef<string | null>(null);
+  const [activeArchiveId, setActiveArchiveId] = useState<string | null>(requestedArchiveId);
   const [conversations, setConversations] = useState<CloudAgentConversation[]>([]);
   const [activeJobs, setActiveJobsState] = useState<Record<string, { jobId: string; assistantId: string }>>({});
   const [currentId, setCurrentId] = useState<string | null>(null);
@@ -253,16 +262,6 @@ export default function GatewayAgentChatRuntime() {
       setBannerError(`${errorText(error, 'CLOUD-204')} Chat history may not survive closing the app.`);
     }
   }, []);
-
-  useEffect(() => {
-    const nextId = Array.isArray(archiveIdParam) ? archiveIdParam[0] ?? null : archiveIdParam ?? null;
-    if (!nextId || nextId === activeArchiveId) return;
-    setActiveArchiveId(nextId);
-    const conversation = currentRef.current;
-    if (conversation && conversation.archiveId !== nextId) {
-      void persist({ ...conversation, archiveId: nextId, updatedAt: Date.now() });
-    }
-  }, [archiveIdParam, activeArchiveId, persist]);
 
   const updateMessage = useCallback(async (conversationId: string, assistantId: string, update: Partial<CloudAgentMessage>) => {
     const base = conversationsRef.current.find((item) => item.id === conversationId);
@@ -575,9 +574,9 @@ export default function GatewayAgentChatRuntime() {
     }
   }, [connection.status, piClient, persist, updateMessage, setForegroundRun, activeArchiveId, archives]);
 
-  const createConversation = useCallback(async (proactive = false, runtime?: { token: string; tools: CloudAgentTool[] }) => {
+  const createConversation = useCallback(async (proactive = false, runtime?: { token: string; tools: CloudAgentTool[] }, archiveOverride?: string) => {
     const now = Date.now();
-    const conversation: CloudAgentConversation = { id: makeId(), title: proactive ? 'Your archive setup' : 'New chat', messages: [], createdAt: now, updatedAt: now, proactiveAt: proactive ? now : undefined, archiveId: activeArchiveId ?? undefined };
+    const conversation: CloudAgentConversation = { id: makeId(), title: proactive ? 'Your archive setup' : 'New chat', messages: [], createdAt: now, updatedAt: now, proactiveAt: proactive ? now : undefined, archiveId: archiveOverride ?? activeArchiveId ?? undefined };
     currentRef.current = conversation;
     await persist(conversation);
     setCurrentId(conversation.id);
@@ -597,6 +596,23 @@ export default function GatewayAgentChatRuntime() {
     }
     return conversation;
   }, [persist, runJob, updateMessage, tools, activeArchiveId]);
+
+  useEffect(() => {
+    if (!requestedArchiveId) {
+      appliedArchiveEntryRef.current = null;
+      return;
+    }
+    if (loading || !token || appliedArchiveEntryRef.current === requestedArchiveId) return;
+    appliedArchiveEntryRef.current = requestedArchiveId;
+    setActiveArchiveId(requestedArchiveId);
+    const existing = conversationsRef.current.find(chat => chat.archiveId === requestedArchiveId);
+    if (existing) {
+      currentRef.current = existing;
+      setCurrentId(existing.id);
+    } else {
+      void createConversation(false, undefined, requestedArchiveId).catch(error => setBannerError(errorText(error, 'CLOUD-204')));
+    }
+  }, [requestedArchiveId, loading, token, createConversation]);
 
   const initialize = useCallback(async () => {
     if (initializedRef.current) return;
@@ -636,14 +652,15 @@ export default function GatewayAgentChatRuntime() {
       }));
       activeJobsRef.current = recoveredJobs;
       setActiveJobsState(recoveredJobs);
-      const latest = saved[0];
-      iosFirstEntryRef.current = saved.length === 0;
+      const latest = requestedArchiveId ? saved.find(chat => chat.archiveId === requestedArchiveId) : saved[0];
+      iosFirstEntryRef.current = saved.length === 0 && !requestedArchiveId;
+      if (requestedArchiveId) appliedArchiveEntryRef.current = requestedArchiveId;
+      setActiveArchiveId(requestedArchiveId ?? latest?.archiveId ?? null);
       if (latest) {
         currentRef.current = latest;
         setCurrentId(latest.id);
-        if (!archiveIdParam && latest.archiveId) setActiveArchiveId(latest.archiveId);
       } else {
-        await createConversation(false);
+        await createConversation(false, undefined, requestedArchiveId ?? undefined);
       }
       setLoading(false);
 
@@ -658,6 +675,7 @@ export default function GatewayAgentChatRuntime() {
       }
       const availableTools = toolsResult.status === 'fulfilled' ? toolsResult.value.tools : [];
       archiveActionsRef.current = { token: session.token, actions: toolsResult.status === 'fulfilled' ? toolsResult.value.archiveActions : [] };
+      setArchiveFocusIntent(toolsResult.status === 'fulfilled' ? toolsResult.value.archiveFocusIntent : 'choose-archive');
       const managedArchives = archivesResult.status === 'fulfilled' ? archivesResult.value : [];
       if (archivesResult.status === 'fulfilled') writeManagedArchiveCache(session.email, managedArchives);
       const archiveWarning = archivesResult.status === 'rejected'
@@ -710,7 +728,7 @@ export default function GatewayAgentChatRuntime() {
     } finally {
       setLoading(false);
     }
-  }, [createConversation, persist, runJob, updateMessage, archiveIdParam]);
+  }, [createConversation, persist, runJob, updateMessage, requestedArchiveId]);
 
   const retryInitialize = useCallback(() => {
     initializedRef.current = false;
@@ -732,6 +750,7 @@ export default function GatewayAgentChatRuntime() {
           archiveCatalogRequestRef.current += 1;
           setArchives([]);
           setTools([]);
+          setArchiveFocusIntent('choose-archive');
           streamAbortRef.current.forEach(controller => controller.abort());
         }
         setToken('');
@@ -1546,6 +1565,11 @@ export default function GatewayAgentChatRuntime() {
     };
   }), [sortedMessages]);
   const vaultLookup = useIosVaultLookup(token, current?.id);
+  const selectedArchiveId = current?.archiveId ?? activeArchiveId;
+  const selectedArchiveName = archives.find(item => item.id === selectedArchiveId)?.name;
+  const selectedArchiveLabel = selectedArchiveName
+    ? 'Archive: ' + selectedArchiveName
+    : archiveCapabilitiesLoading ? 'Loading selected archive…' : 'Selected archive unavailable';
   return (
     <Animated.View {...rootProps} style={[styles.root, { backgroundColor: colors.background, paddingBottom: keyboardPadding }]}>
       {connectionScope && agentFocused && connectionScope.turnId === current?.id && connectionScope.token === token
@@ -1593,6 +1617,22 @@ export default function GatewayAgentChatRuntime() {
         style={[styles.errorBanner, { borderBottomColor: border }]}><Text style={{ color: colors.accent }}>Review AI data sharing</Text></Pressable>}
       {loading ? <View style={styles.center}><ActivityIndicator color={colors.accent} /><Text style={[styles.status, { color: muted }]}>Connecting…</Text></View> : !token ? <View style={styles.center}><Archive size={34} color={colors.accent} /><Text style={[styles.emptyTitle, { color: foreground }]}>Sign in to start your private archives</Text><Text style={[styles.status, { color: muted }]}>Sign in from Expert AI chat, then come back here. Your computer does not need to be online.</Text><Pressable style={[styles.primaryButton, { backgroundColor: colors.accent }]} onPress={() => router.replace('/simple-chat')}><Text style={{ color: colors.onTint, fontFamily: Fonts.sansSemiBold }}>Open Expert AI chat</Text></Pressable></View> : (
         <>
+          {selectedArchiveId && <Pressable
+            accessibilityRole={archiveFocusIntent === 'presentation-only' ? 'text' : 'button'}
+            accessibilityLabel={selectedArchiveLabel + (archiveFocusIntent === 'choose-archive' ? '. Open archive selector.' : archiveFocusIntent === 'open-your-knowledge' ? '. Open Your Knowledge.' : '')}
+            disabled={archiveFocusIntent === 'presentation-only'}
+            onPress={() => {
+              Keyboard.dismiss();
+              if (archiveFocusIntent === 'open-your-knowledge' && agentFocused && current && token && AppState.currentState === 'active') {
+                setLocalKnowledge({ token, conversationId: current.id });
+              } else if (archiveFocusIntent === 'choose-archive') setArchivesVisible(true);
+            }}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 7,
+              marginHorizontal: 14, marginTop: 7, alignSelf: 'flex-start', maxWidth: '90%',
+              borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: border }}>
+            <Archive size={15} color={colors.accent} />
+            <Text numberOfLines={1} style={{ color: foreground, fontFamily: Fonts.sansSemiBold, fontSize: 12, flexShrink: 1 }}>{selectedArchiveLabel}</Text>
+          </Pressable>}
           <IosAgentOwl composerVoice={composerVoice}
             surface="agent-cloud"
             blocked={historyVisible || speechSettingsVisible || archivesVisible || createArchiveVisible || !!renameTarget || agentConsentVisible}

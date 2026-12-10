@@ -30,7 +30,8 @@ const modal = compile('features/auth/ios-ai-consent-modal.tsx', (name) => {
   if (name === 'react') return { useState: () => [expandedPolicy, next => { expandedPolicy = next; }], useEffect() {} };
   if (name === '@/lib/open-external-url') return { openExternalUrl: (url) => { openedPolicy = url; } };
   if (name === 'react/jsx-runtime') return { jsx: element, jsxs: element };
-  if (name === 'react-native') return { Modal: 'Modal', Pressable: 'Pressable', Text: 'Text', StyleSheet: { create: (x) => x } };
+  if (name === 'react-native') return { Modal: 'Modal', Pressable: 'Pressable', Text: 'Text', ScrollView: 'ScrollView', useWindowDimensions: () => ({height: 320}), StyleSheet: { create: (x) => x } };
+  if (name === 'react-native-safe-area-context') return {useSafeAreaInsets:()=>({top:24,bottom:16})};
   if (name === '@/constants/theme') return { Colors: { light: {} }, Fonts: {} };
   return {};
 });
@@ -76,6 +77,14 @@ function checkDisclosure() {
   assert.deepEqual(buttons(disclosure), ['Who processes my data?', 'Allow AI data sharing and start using AI', 'Not now, continue with notes only']);
   const primary = findBy(disclosure, props => props.testID === 'ios-consent-primary-action');
   assert.equal(primary.props.style.at(-1).backgroundColor, '#2563EB');
+  const info = findBy(disclosure, props => props.testID === 'ios-consent-scroll-content');
+  const footer = findBy(disclosure, props => props.testID === 'ios-consent-pinned-actions');
+  const bounded = findBy(disclosure, props => props.accessibilityViewIsModal === true);
+  assert.equal(bounded.props.style.at(-1).maxHeight, 256);
+  assert.equal(info.props.keyboardShouldPersistTaps, 'handled');
+  assert.deepEqual(buttons(info), ['Who processes my data?']);
+  assert.deepEqual(buttons(footer), ['Allow AI data sharing and start using AI', 'Not now, continue with notes only']);
+  assert.equal(footer.props.style[0].flexShrink, 0);
   assert.equal(primary.props.children[0].props.style[0].color, '#FFFFFF');
   const secondary = findBy(disclosure, props => props.accessibilityRole === 'button' &&
     props.children?.[0]?.props?.children === 'Not now, continue with notes only');
@@ -95,6 +104,13 @@ function checkDisclosure() {
   const expanded = render(notice);
   assert.equal(findBy(expanded, props => props.testID === 'ios-consent-processor-details').props.accessibilityState.expanded,true);
   assert.match(renderedText(expanded),/Groq[\s\S]+Generates replies[\s\S]+Google[\s\S]+Processes the photos you attach/);
+  assert.deepEqual(buttons(findBy(expanded, props => props.testID === 'ios-consent-pinned-actions')),
+    ['Allow AI data sharing and start using AI', 'Not now, continue with notes only']);
+  const photo = modal.IosAiConsentModal({...props,receipt:notice,purpose:'photo'});
+  assert.deepEqual(buttons(findBy(photo, props => props.testID === 'ios-consent-pinned-actions')),
+    ['Allow AI photo sharing', 'Not now']);
+  assert.match(renderedText(photo),/existing text-chat permission does not change/);
+  assert.match(renderedText(photo),/photo you choose[\s\S]*relevant chat history/);
   const changed = render({...notice,policyVersion:'ios-ai-next'});
   assert.equal(findBy(changed, props => props.testID === 'ios-consent-processor-details').props.accessibilityState.expanded,false);
   assert.doesNotMatch(renderedText(render(null)),/OpenRouter/);

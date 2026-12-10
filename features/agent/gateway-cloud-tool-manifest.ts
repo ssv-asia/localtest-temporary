@@ -28,3 +28,15 @@ export function parseGatewayCloudTools(body: unknown, requireExecution: boolean)
     return [{ type: 'function', function: { name: entry.name, description: entry.description, parameters } }];
   });
 }
+
+export type GatewayArchiveFocusIntent = 'choose-archive' | 'open-your-knowledge' | 'presentation-only';
+
+export function parseGatewayArchiveFocus(value: unknown): GatewayArchiveFocusIntent {
+  if (!value || typeof value !== 'object') return 'choose-archive';
+  const catalog = value as { version?: unknown; actions?: unknown };
+  if (catalog.version !== 1 || !Array.isArray(catalog.actions) || catalog.actions.length > 12) return 'choose-archive';
+  const match = catalog.actions.filter(x => x && typeof x === 'object' && x.id === 'agent.archive-focus');
+  if (match.length !== 1) return 'choose-archive';
+  const intent = match[0].intent;
+  return intent === 'open-your-knowledge' || intent === 'presentation-only' ? intent : 'choose-archive';
+}

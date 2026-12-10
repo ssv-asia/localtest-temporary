@@ -1,19 +1,26 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { ActivityIndicator, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors, Fonts } from '@/constants/theme';
 import type { ProposedConsentReceipt } from './ios-review-contract-proposal';
 import { openExternalUrl } from '@/lib/open-external-url';
 
-type Props = { visible: boolean; isDark: boolean; primaryColors?: { accent: string; onTint: string }; receipt: ProposedConsentReceipt | null; busy: boolean;
+type Props = { visible: boolean; isDark: boolean; purpose?: 'photo'; primaryColors?: { accent: string; onTint: string }; receipt: ProposedConsentReceipt | null; busy: boolean;
   error: string | null; offline?: boolean; pending?: boolean; information?: string; cloudCheckIn: boolean; onCloudCheckIn: (enabled: boolean) => void; onAccept: () => void; onWithdraw: () => void; onRetry?: () => void; onClose: () => void; onReauthenticate?: () => void; onDismiss?: () => void };
 
-export function IosAiConsentModal({ visible, isDark, primaryColors, receipt, busy, error, offline, pending, information, cloudCheckIn, onCloudCheckIn,
+export function IosAiConsentModal({ visible, isDark, purpose, primaryColors, receipt, busy, error, offline, pending, information, cloudCheckIn, onCloudCheckIn,
   onAccept, onWithdraw, onRetry, onClose, onReauthenticate, onDismiss }: Props) {
   const colors = Colors[isDark ? 'dark' : 'light'];
+  const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const maxCardHeight = Math.max(0, height - insets.top - insets.bottom - 24);
   const [expandedVersion, setExpandedVersion] = useState<string | null>(null);
   const detailsOpen = !!receipt && expandedVersion === receipt.policyVersion;
   const usesOpenRouter = receipt?.recipients.some(({ name }) => name === 'OpenRouter') === true;
-  useEffect(() => { if (!visible) setExpandedVersion(null); }, [visible]);
+  useEffect(() => {
+    if (visible) Keyboard.dismiss();
+    else setExpandedVersion(null);
+  }, [visible]);
   const primaryFill = primaryColors?.accent ?? colors.tint;
   const primaryLabel = primaryColors?.onTint ?? colors.background;
   const action = (label: string, handler: () => void, disabled = busy, showProgress = false, primary = false) => (
@@ -25,14 +32,19 @@ export function IosAiConsentModal({ visible, isDark, primaryColors, receipt, bus
   );
   return (
     <Modal visible={visible} transparent animationType="fade" onDismiss={onDismiss} onRequestClose={busy ? () => {} : onClose}>
-      <View style={styles.overlay}>
-        <View accessibilityViewIsModal style={[styles.card, { backgroundColor: colors.background }]}>
-          <ScrollView contentContainerStyle={styles.content}>
-            <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>AI data sharing</Text>
-            <Text style={{ color: colors.text }}>Choose whether to turn on cloud AI. You can keep using local notes either way.</Text>
+      <View style={[styles.overlay, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 }]}>
+        <View accessibilityViewIsModal style={[styles.card, { backgroundColor: colors.background, maxHeight: maxCardHeight }]}>
+          <ScrollView testID="ios-consent-scroll-content" style={styles.scroll} contentContainerStyle={styles.content}
+            keyboardShouldPersistTaps="handled">
+            <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>{purpose === 'photo' ? 'AI photo sharing' : 'AI data sharing'}</Text>
+            <Text style={{ color: colors.text }}>{purpose === 'photo'
+              ? 'Choose whether to share photos you explicitly attach and send. Your existing text-chat permission does not change if you decline.'
+              : 'Choose whether to turn on cloud AI. You can keep using local notes either way.'}</Text>
             {receipt ? <>
               <Text accessibilityRole="header" style={[styles.sectionTitle, { color: colors.text }]}>What’s shared</Text>
-              <Text style={{ color: colors.text }}>When you send a message to cloud AI, your message and relevant chat history are shared to generate a reply. This can include personal information you’ve entered in the chat.</Text>
+              <Text style={{ color: colors.text }}>{purpose === 'photo'
+                ? 'If you allow this, the photo you choose, the message you send with it, and relevant chat history go to the Expert AI Gateway and OpenRouter so the AI can analyze the photo. Nothing is sent by choosing Allow here.'
+                : "When you send a message to cloud AI, your message and relevant chat history are shared to generate a reply. This can include personal information you've entered in the chat."}</Text>
               {receipt.categories.filter(category => category !== 'Chat messages and conversation context').map((category, i) =>
                 <Text style={{ color: colors.text }} key={i}>{category}</Text>)}
               <Text accessibilityRole="header" style={[styles.sectionTitle, { color: colors.text }]}>How it works</Text>
@@ -51,7 +63,7 @@ export function IosAiConsentModal({ visible, isDark, primaryColors, receipt, bus
               <Pressable accessibilityRole="link" style={styles.action} onPress={() => void openExternalUrl(receipt.policyUrl, 'Privacy Policy')}>
                 <Text style={{ color: colors.text, textDecorationLine: 'underline' }}>Privacy Policy</Text>
               </Pressable>
-              {receipt.cloudArchiveCheckIn ? <View style={styles.checkIn}>
+              {purpose !== 'photo' && receipt.cloudArchiveCheckIn ? <View style={styles.checkIn}>
                 <View style={{ flex: 1 }}>
                   <Text style={{ color: colors.text, fontWeight: '600' }}>Automatic Cloud check-ins</Text>
                   <Text style={{ color: colors.text }}>When you open Agent Cloud, it can read linked archive names and file lists to suggest a next step. It runs an AI turn and can count toward plan usage.</Text>
@@ -72,22 +84,30 @@ export function IosAiConsentModal({ visible, isDark, primaryColors, receipt, bus
                   <Text style={{ fontFamily: Fonts.sansSemiBold }}>{name}: </Text>{purpose}
                 </Text>)}
               </View> : null}
-              {offline ? (pending ? action('Cancel saved choice', onWithdraw, busy, true)
-                : !receipt.accepted ? action('Allow when online', onAccept, busy, true, true) : null)
-                : receipt.accepted ? action('Withdraw permission', onWithdraw, busy, true) : action('Allow AI data sharing and start using AI', onAccept, busy, true, true)}
-            </> : error || information ? (onReauthenticate ? action('Sign in again', onReauthenticate) : onRetry ? action('Try again', onRetry) : null) : null}
-            {action(receipt?.accepted ? 'Done'
-              : pending || (error && !onRetry && !onReauthenticate) ? 'Close' : receipt ? 'Not now, continue with notes only' : 'Keep AI off', onClose)}
+            </> : null}
           </ScrollView>
+          <View testID="ios-consent-pinned-actions" style={[styles.footer, { borderColor: colors.border }]}>
+            {receipt ? (purpose === 'photo'
+              ? (!receipt.accepted && !offline ? action('Allow AI photo sharing', onAccept, busy, true, true) : null)
+              : offline ? (pending ? action('Cancel saved choice', onWithdraw, busy, true)
+                : !receipt.accepted ? action('Allow when online', onAccept, busy, true, true) : null)
+                : receipt.accepted ? action('Withdraw permission', onWithdraw, busy, true) : action('Allow AI data sharing and start using AI', onAccept, busy, true, true))
+              : error || information ? (onReauthenticate ? action('Sign in again', onReauthenticate) : onRetry ? action('Try again', onRetry) : null) : null}
+            {action(receipt?.accepted ? 'Done'
+              : pending || (error && !onRetry && !onReauthenticate) ? 'Close' : purpose === 'photo' ? 'Not now'
+              : receipt ? 'Not now, continue with notes only' : 'Keep AI off', onClose)}
+          </View>
         </View>
       </View>
     </Modal>
   );
 }
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 20 },
-  card: { alignSelf: 'center', width: '100%', maxWidth: 520, maxHeight: '85%', borderRadius: 16 },
-  content: { padding: 18, gap: 12 },
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', paddingHorizontal: 16 },
+  card: { alignSelf: 'center', width: '100%', maxWidth: 520, borderRadius: 16, overflow: 'hidden' },
+  scroll: { flexGrow: 0, flexShrink: 1, minHeight: 0 },
+  content: { padding: 16, gap: 12 },
+  footer: { flexShrink: 0, paddingHorizontal: 14, paddingVertical: 12, gap: 8, borderTopWidth: StyleSheet.hairlineWidth },
   title: { fontFamily: Fonts.sansSemiBold, fontSize: 19 },
   sectionTitle: { fontFamily: Fonts.sansSemiBold, fontSize: 15 },
   dataList: { gap: 5 },

@@ -24,7 +24,7 @@ assert.match(agent,/requireVerifiedIosAgentConsent[\s\S]*?startCloudAgentJob/);
 assert.match(agent,/const send = useCallback[\s\S]*?await requireVerifiedIosAgentConsent[\s\S]*?await persist\(next\)/);
 assert.match(nativePair,/await requireVerifiedIosAgentConsent\(true\);\n        await sendFn/);
 assert.match(freshPair,/await requireVerifiedIosAgentConsent\(true\);\n        const prepared = await ensureSession/);
-assert.match(chat,/onPress=\{handleSignOut\}[\s\S]*?testID="ios-account-delete"[\s\S]*?onPress=\{handleSignOutEverywhere\}/);
+assert.match(chat,/onPress=\{handleSignOut\}[\s\S]*?onPress=\{handleSignOutEverywhere\}[\s\S]*?testID="ios-account-delete"[^\n]*onPress=\{handleDeleteAccountFromHelp\}/);
 assert.match(chat,/handleDeleteAccountFromHelp = useCallback\(\(\) => \{\n    if \(Platform.OS === 'ios'\) \{ setHelpCenterOpen\(false\); setAccountDeletionOpen\(true\); return; \}/);
 assert.match(settings,/handleDeleteAccount = useCallback\(\(\) => \{\n    if \(Platform.OS === 'ios'\) \{[\s\S]*?iosAccountDeletion: '1'[\s\S]*?return;[\s\S]*?\/account\/delete/);
 assert.match(deletion,/Alert\.alert\('Delete Expert AI account\?'[\s\S]*?text: 'Delete Account', style: 'destructive'[\s\S]*?authorizeDeletionFromRecentSession/);

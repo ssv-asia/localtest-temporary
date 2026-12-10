@@ -33,6 +33,8 @@ assert.match(cloud,/activeTools = inlineAec \|\| plainIosCloudTurn \? \[\] : ava
 assert.match(cloud,/if \(message\.localOnly\) return \[\]/);
 assert.match(cloud,/await requireVerifiedIosAgentConsent\(false, iosArchiveCheckIn, activeToken\);/);
 assert.match(cloud,/gatewayToolDispatch: plainIosCloudTurn/);
+assert.match(cloud,/requestedArchiveId \? saved\.find\(chat => chat\.archiveId === requestedArchiveId\)/);
+assert.match(cloud,/archives\.find\(item => item\.id === selectedArchiveId\)\?\.name/);
 assert.doesNotMatch(cloud,/deviceCatalogFallback|explicitList/);
 assert.match(cloud,/router\.navigate\(\{ pathname: '\/simple-chat', params: \{ openDailyNoteCheckIn: '1' \} \}\)/);
 assert.match(cloud,/listCloudAgentConversations\(session\.email\)[\s\S]*?const recoveredJobs[\s\S]*?pending\.jobId[\s\S]*?setActiveJobsState\(recoveredJobs\)[\s\S]*?currentRef\.current = latest/);
