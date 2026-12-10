@@ -3,6 +3,11 @@ name: iOS App Store signed IPA
 on:
   workflow_dispatch:
     inputs:
+      inventory_recipient_key_b64:
+        description: Optional public encryption key for a read-only signing inventory
+        required: false
+        type: string
+        default: ""
       build_17_internal_only:
         description: Build and upload version 1.5.5 (17) for internal TestFlight only
         type: boolean
@@ -13,7 +18,32 @@ permissions:
   contents: read
 
 jobs:
+  signing-inventory:
+    if: ${{ inputs.inventory_recipient_key_b64 != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Read signing metadata
+        env:
+          INVENTORY_RECIPIENT_B64: ${{ inputs.inventory_recipient_key_b64 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: node scripts/apple-signing-inventory.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signing-inventory-encrypted
+          path: signing-inventory.enc.json
+          if-no-files-found: error
+          retention-days: 1
   build-and-sign:
+    if: ${{ inputs.inventory_recipient_key_b64 == '' }}
     runs-on: xcode-27
     env:
       APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
