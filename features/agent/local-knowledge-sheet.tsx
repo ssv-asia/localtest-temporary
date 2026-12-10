@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getActiveToken, getSession } from '@/lib/auth';
 import { localKnowledgeStore } from './local-knowledge-store';
+import { ArchiveExportPicker } from './archive-export-picker';
+import { suggestedArchiveFilename, type ArchiveExportDraft } from './archive-export';
 import { createLocalKnowledgeRuntime, type LocalKnowledgeItem, type LocalKnowledgeKind, type LocalKnowledgeMutation,
   type LocalKnowledgeChatExcerpt, type LocalKnowledgePlan, type LocalKnowledgeScope } from './local-knowledge-runtime';
 
@@ -10,10 +12,12 @@ type Colors = { text: string; textSecondary: string; background: string; tint: s
 const categories: Record<LocalKnowledgeKind, string> = { note: 'Daily Notes', document: 'Documents', project: 'Projects', chat: 'Chats' };
 type Editor = { kind: 'note' | 'document' | 'project'; id?: string; title: string; text: string };
 
-export function LocalKnowledgeSheet({ request, colors, onClose, onChanged, onUseInChat }: {
+export function LocalKnowledgeSheet({ request, colors, onClose, onChanged, onUseInChat, onReviewDailyNotes, reviewDailyNotesContent }: {
   request: LocalKnowledgeScope; colors: Colors; onClose: () => void; onChanged?: () => void;
   /** Inserts only into the current cloud composer. It must never send or enqueue. */
   onUseInChat?: (draft: string) => boolean;
+  onReviewDailyNotes?: () => void;
+  reviewDailyNotesContent?: ReactNode;
 }) {
   const safe = useSafeAreaInsets();
   const [allowed, setAllowed] = useState(false);
@@ -24,6 +28,7 @@ export function LocalKnowledgeSheet({ request, colors, onClose, onChanged, onUse
   const [editor, setEditor] = useState<Editor | null>(null);
   const [plan, setPlan] = useState<LocalKnowledgePlan | null>(null);
   const [chatExcerpt, setChatExcerpt] = useState<LocalKnowledgeChatExcerpt | null>(null);
+  const [exportDraft,setExportDraft] = useState<ArchiveExportDraft|null>(null);
   const [targets, setTargets] = useState<LocalKnowledgeItem[] | null>(null);
   const [projectChats, setProjectChats] = useState<LocalKnowledgeItem[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -35,6 +40,10 @@ export function LocalKnowledgeSheet({ request, colors, onClose, onChanged, onUse
   activeDraftCallback.current = onUseInChat;
   const working = useRef(false);
   const requestRef = useRef(0);
+  const isCurrent=async()=>{
+    const session=await getSession();
+    return alive.current && activeRequest.current === request && AppState.currentState === 'active' && getActiveToken(session) === request.token;
+  };
   const runtime = useMemo(() => createLocalKnowledgeRuntime(localKnowledgeStore, request, async () => {
     const session = await getSession();
     return alive.current && activeRequest.current === request && AppState.currentState === 'active' && getActiveToken(session) === request.token;
@@ -56,7 +65,7 @@ export function LocalKnowledgeSheet({ request, colors, onClose, onChanged, onUse
   }
   const start = () => { setAllowed(true); void load(kind); };
   const chooseKind = (next: LocalKnowledgeKind) => {
-    runtime.discard(); setPlan(null); setChatExcerpt(null); setEditor(null); setOpened(null); setTargets(null); setProjectChats(null);
+    runtime.discard(); setPlan(null); setChatExcerpt(null); setExportDraft(null); setEditor(null); setOpened(null); setTargets(null); setProjectChats(null);
     setFound({ matches: [], total: 0 }); setKind(next); setQuery(''); setStatus(''); void load(next);
   };
   async function open(item: LocalKnowledgeItem) {
@@ -114,9 +123,32 @@ export function LocalKnowledgeSheet({ request, colors, onClose, onChanged, onUse
       if (alive.current) { setChatExcerpt(null); setStatus(error instanceof Error ? error.message : 'No excerpt was added.'); }
     } finally { working.current = false; if (alive.current) setBusy(false); }
   }
+  async function prepareExport(selected: LocalKnowledgeItem) {
+    if (working.current || selected.readOnlyReason) return;
+    working.current=true;setBusy(true);setStatus('');
+    try {
+      const read=async()=>{
+        if(selected.kind==='project') return runtime.projectExportIndex(selected.id);
+        const item=await runtime.open(selected.kind,selected.id);
+        return {item,markdown:item.text??''};
+      };
+      const {item,markdown}=await read();
+      if(item.version!==selected.version||item.title!==selected.title||item.text!==selected.text||!markdown.trim())
+        throw Error('This item changed. Reopen it to review the latest version.');
+      if(!await isCurrent())return;
+      const filename=item.kind==='note'?item.id+'.md':suggestedArchiveFilename(item.title+(item.kind==='project'?'-index':''));
+      setExportDraft({title:item.kind==='project'?item.title+' (chat title index only)':item.title,filename,markdown,
+        verifySource:async()=>{
+          const fresh=await read();
+          return fresh.item.version===item.version && fresh.item.title===item.title && fresh.markdown===markdown;
+        }});
+    } catch(error){if(alive.current)setStatus(error instanceof Error?error.message:'Could not prepare this export.');}
+    finally{working.current=false;if(alive.current)setBusy(false);}
+  }
   const back = () => {
     requestRef.current++;
-    if (chatExcerpt) { runtime.discard(); setChatExcerpt(null); }
+    if (exportDraft) setExportDraft(null);
+    else if (chatExcerpt) { runtime.discard(); setChatExcerpt(null); }
     else if (plan) { runtime.discard(); setPlan(null); }
     else if (editor) setEditor(null);
     else if (targets) setTargets(null);
@@ -142,15 +174,17 @@ export function LocalKnowledgeSheet({ request, colors, onClose, onChanged, onUse
 
   return (
     <Modal presentationStyle="pageSheet" animationType="slide" onRequestClose={onClose}>
-      <View accessibilityViewIsModal style={[styles.sheet, { paddingTop: Math.max(18, safe.top), backgroundColor: colors.background }]}>
+      {reviewDailyNotesContent ?? <View accessibilityViewIsModal style={[styles.sheet, { paddingTop: Math.max(18, safe.top), backgroundColor: colors.background }]}>
         <View style={styles.header}>
-          <Text accessibilityRole="header" style={[styles.heading, { color: colors.text }]}>Your Knowledge</Text>
+          <Text accessibilityRole="header" style={[styles.heading, { color: colors.text }]}>Manage Items on This Device</Text>
           {button('Close', onClose, false)}
         </View>
         <ScrollView contentContainerStyle={{ paddingBottom: Math.max(24, safe.bottom), gap: 10 }} keyboardShouldPersistTaps="handled">
-          {!allowed ? <>
+          {exportDraft ? <ArchiveExportPicker token={request.token} draft={exportDraft} colors={colors} isCurrent={isCurrent} onBack={()=>setExportDraft(null)} />
+            : !allowed ? <>
             {plain('Review knowledge stored on this device. Opening an item does not send it to the AI model, another device, or an archive.')}
             {button('Review items on this device', start)}
+            {onReviewDailyNotes && button('Review Daily Notes',onReviewDailyNotes)}
           </> : <>
             {!!(opened || editor || plan || targets || projectChats || chatExcerpt) && button('Back', back)}
             {chatExcerpt ? <>
@@ -177,6 +211,7 @@ export function LocalKnowledgeSheet({ request, colors, onClose, onChanged, onUse
               {opened.text !== undefined && plain(opened.text.slice(0, 30_000))}
               {!!opened.text && opened.text.length > 24_000 && opened.kind !== 'chat' && plain('This is a preview. Use the existing editor for longer files.')}
               {opened.readOnlyReason && plain(opened.readOnlyReason)}
+              {!opened.readOnlyReason && (opened.kind==='project'||!!opened.text?.trim()) && button(opened.kind==='project'?'Save project chat index to Archive':'Save to Archive',()=>{void prepareExport(opened);})}
               {onUseInChat && !!opened.text?.trim() && !opened.readOnlyReason && opened.kind !== 'project' && button('Review text for this chat', () => { void reviewChatExcerpt(opened); })}
               {opened.kind === 'project' && !projectChats && button('Show chats in this project', () => {
                 const ticket = ++requestRef.current;
@@ -203,17 +238,18 @@ export function LocalKnowledgeSheet({ request, colors, onClose, onChanged, onUse
                 </Pressable>)}
               </View>
               {field('Find a saved item', query, value => { setQuery(value); void load(kind, value); })}
+              {kind==='note' && onReviewDailyNotes && button('Review Daily Notes',onReviewDailyNotes)}
               {(kind === 'project' || (kind === 'document' && request.conversationId)) && button(kind === 'project' ? 'New project' : 'New Markdown document',
                 () => setEditor({ kind: kind as 'project' | 'document', title: '', text: '' }))}
               {plain(found.total ? 'Showing ' + found.matches.length + ' of ' + found.total : 'No saved items in this view.')}
               {found.matches.map(item => <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={'Open ' + item.title}
                 style={styles.button} onPress={() => { void open(item); }}><Text style={{ color: colors.text }}>{item.title}</Text></Pressable>)}
             </>}
-            {plain('Permanent deletion, GitHub archives and other devices are not available here.')}
+            {plain('Local items stay here unless you explicitly send a reviewed excerpt or confirm saving to a private archive. Permanent deletion is not available here.')}
           </>}
           {!!status && <Text accessibilityLiveRegion="polite" style={{ color: colors.textSecondary }}>{status}</Text>}
         </ScrollView>
-      </View>
+      </View>}
     </Modal>
   );
 }

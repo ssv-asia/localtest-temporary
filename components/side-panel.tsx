@@ -51,6 +51,7 @@ export function SidePanel({
   onOpenConversation,
   onNewChatInProject,
   onOpenArchiveFile,
+  onManageLocalKnowledge,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -65,6 +66,7 @@ export function SidePanel({
   onNewChatInProject: (projectId: string) => void;
   /** A file was picked in the GitHub/Archives tab — parent loads it into chat. */
   onOpenArchiveFile: (archive: Archive | ManagedArchive, path: string) => void;
+  onManageLocalKnowledge?: () => void;
 }) {
   const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -322,7 +324,16 @@ export function SidePanel({
           <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: colors.border }} />
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 10 }}>
-          <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 17, color: colors.text }}>{Platform.OS === 'ios' ? 'Your Knowledge' : 'Workspace'}</Text>
+          <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}>
+            <Text accessibilityRole="header" style={{ flexShrink: 1, fontFamily: Fonts.sansSemiBold, fontSize: 17, color: colors.text }}>{Platform.OS === 'ios' ? 'Your Knowledge' : 'Workspace'}</Text>
+            {Platform.OS === 'ios' && onManageLocalKnowledge ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="Manage Items on This Device"
+                onPress={onManageLocalKnowledge}
+                style={({ pressed }) => ({ width: 44, height: 44, justifyContent: 'center', alignItems: 'center', opacity: pressed ? 0.6 : 1 })}>
+                <Ionicons name="information-circle-outline" size={20} color={colors.textSecondary} />
+              </Pressable>
+            ) : null}
+          </View>
           <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close panel">
             <Ionicons name="close" size={24} color={colors.textSecondary} />
           </Pressable>

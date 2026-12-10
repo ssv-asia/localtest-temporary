@@ -107,6 +107,17 @@ export function createLocalKnowledgeRuntime(store: LocalKnowledgeStore, scope: L
     await requireCurrent();
     return result;
   }
+  async function projectExportIndex(id: string) {
+    const item = await open('project', id);
+    const chats = await listProjectChats(id);
+    const markdownTitle = (title: string) => title.slice(0,120).replace(/[\x00-\x1f\x7f]/g, ' ')
+      .replace(/[\\\[\]()<>*`_]/g, '\\$&');
+    const entries = chats.matches.map(chat => '- ' + markdownTitle(chat.title)).join('\n') || 'No saved chats.';
+    const markdown = '# ' + markdownTitle(item.title) + '\n\n## Project chat index\n\n' + entries
+      + '\n\nThis index lists chat titles only, not message contents.'
+      + (chats.total > chats.matches.length ? '\nShowing ' + chats.matches.length + ' of ' + chats.total + ' chats.' : '') + '\n';
+    return {item, markdown};
+  }
   async function prepareChatExcerpt(selected: LocalKnowledgeItem) {
     pendingExcerpt = null;
     if (!scope.conversationId || selected.kind === 'project' || selected.readOnlyReason)
@@ -170,6 +181,6 @@ export function createLocalKnowledgeRuntime(store: LocalKnowledgeStore, scope: L
       writing = false;
     }
   }
-  return { list, listProjectChats, open, preview, confirm, prepareChatExcerpt, takeChatExcerpt,
+  return { list, listProjectChats, open, preview, confirm, projectExportIndex, prepareChatExcerpt, takeChatExcerpt,
     discard: () => { pending = null; pendingExcerpt = null; } };
 }

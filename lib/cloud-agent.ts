@@ -38,10 +38,10 @@ async function readGatewayJson<T>(response: Response): Promise<T> {
   return body as T;
 }
 
-export async function listManagedArchiveCatalog(token: string): Promise<{ archives: ManagedArchive[]; unlinkAvailable: boolean }> {
+export async function listManagedArchiveCatalog(token: string): Promise<{ archives: ManagedArchive[]; unlinkAvailable: boolean; createAvailable: boolean }> {
   const response = await resilientFetch('/v1/archives', { headers: { Authorization: `Bearer ${token}` } });
-  const body = await readGatewayJson<{ archives?: ManagedArchive[]; capabilities?: { unlink?: unknown } }>(response);
-  return { archives: Array.isArray(body.archives) ? body.archives : [], unlinkAvailable: body.capabilities?.unlink === true };
+  const body = await readGatewayJson<{ archives?: ManagedArchive[]; capabilities?: { unlink?: unknown; ownedArchiveCreate?: unknown } }>(response);
+  return { archives: Array.isArray(body.archives) ? body.archives : [], unlinkAvailable: body.capabilities?.unlink === true, createAvailable: body.capabilities?.ownedArchiveCreate === true };
 }
 
 export async function listManagedArchives(token: string): Promise<ManagedArchive[]> {
@@ -86,8 +86,14 @@ export async function createManagedArchive(token: string, name: string, subject 
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ name, subject }),
-  });
-  const body = await readGatewayJson<{ archive: ManagedArchive }>(response);
+  }, { singleAttempt: true, retries: 0, attemptTimeoutMs: 24_000 });
+  const body = await readGatewayJson<{ archive?: ManagedArchive; starterFiles?: string[]; starterFilesVerified?: boolean }>(response);
+  if (response.status !== 201 || !body.archive || !/^[a-f0-9]{20}$/.test(body.archive.id) ||
+      body.archive.name !== name.trim() || body.archive.visibility !== 'private' || body.archive.source !== 'managed' ||
+      body.starterFilesVerified !== true || !Array.isArray(body.starterFiles) || body.starterFiles.length !== 4 ||
+      !['index.md','agents.md','plan.md','soul.md'].every(path => body.starterFiles?.includes(path))) {
+    throw new Error('Archive creation could not be verified. Refresh your archives before trying again.');
+  }
   return body.archive;
 }
 
@@ -108,14 +114,14 @@ export async function deleteManagedArchive(token: string, archiveId: string): Pr
   await readGatewayJson<{ ok: boolean }>(response);
 }
 
-export async function writeManagedArchiveFile(token: string, archiveId: string, path: string, content: string, expectedUpdatedAt?: string): Promise<{ manifestVersion: number; fileUpdatedAt: string }> {
+export async function writeManagedArchiveFile(token: string, archiveId: string, path: string, content: string, expectedUpdatedAt?: string): Promise<{ manifestVersion: number; fileUpdatedAt: string; verified: boolean; path: string }> {
   const response = await resilientFetch(`/v1/archives/${encodeURIComponent(archiveId)}/file?${new URLSearchParams({ path }).toString()}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ content, ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}) }),
   });
-  const body = await readGatewayJson<{ manifestVersion?: number; fileUpdatedAt?: string }>(response);
-  return { manifestVersion: Number(body.manifestVersion) || 0, fileUpdatedAt: String(body.fileUpdatedAt || '') };
+  const body = await readGatewayJson<{ manifestVersion?: number; fileUpdatedAt?: string; verified?: boolean; path?: string }>(response);
+  return { manifestVersion: Number(body.manifestVersion) || 0, fileUpdatedAt: String(body.fileUpdatedAt || ''), verified: body.verified === true, path: typeof body.path === 'string' ? body.path : '' };
 }
 
 export async function deleteManagedArchiveFile(token: string, archiveId: string, path: string): Promise<void> {
@@ -126,15 +132,15 @@ export async function deleteManagedArchiveFile(token: string, archiveId: string,
   await readGatewayJson<{ deleted: string[] }>(response);
 }
 
-export async function renameManagedArchiveFile(token: string, archiveId: string, path: string, newPath: string, expectedUpdatedAt: string): Promise<{ manifestVersion: number; fileUpdatedAt: string }> {
+export async function renameManagedArchiveFile(token: string, archiveId: string, path: string, newPath: string, expectedUpdatedAt: string): Promise<{ manifestVersion: number; fileUpdatedAt: string; verified: boolean; path: string }> {
   const query = new URLSearchParams({ path });
   const response = await resilientFetch(`/v1/archives/${encodeURIComponent(archiveId)}/file?${query.toString()}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ newPath, expectedUpdatedAt }),
   });
-  const body = await readGatewayJson<{ manifestVersion?: number; fileUpdatedAt?: string }>(response);
-  return { manifestVersion: Number(body.manifestVersion) || 0, fileUpdatedAt: String(body.fileUpdatedAt || '') };
+  const body = await readGatewayJson<{ manifestVersion?: number; fileUpdatedAt?: string; verified?: boolean; path?: string }>(response);
+  return { manifestVersion: Number(body.manifestVersion) || 0, fileUpdatedAt: String(body.fileUpdatedAt || ''), verified: body.verified === true, path: typeof body.path === 'string' ? body.path : '' };
 }
 
 export async function listManagedArchiveFiles(token: string, archiveId: string, offset = 0, limit = 100, path = ''): Promise<{ files: ManagedArchiveFile[]; total: number; nextOffset: number | null; manifestVersion: number }> {

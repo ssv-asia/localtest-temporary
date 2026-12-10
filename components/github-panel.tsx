@@ -23,7 +23,9 @@ import { addArchive, listArchives, parseRepoFullName, removeArchive, type Archiv
 import { getSession, getStoredAccountEmail } from '@/lib/auth';
 import { deleteManagedArchive, deleteManagedArchiveFile, disconnectGithubArchives, linkGithubArchive, listManagedArchiveFiles, listManagedArchiveCatalog, unlinkSingleManagedGithubArchive, readManagedArchiveFile, renameManagedArchiveFile, writeManagedArchiveFile, type ManagedArchive, type ManagedArchiveFile } from '@/lib/cloud-agent';
 import { emitCloudArchivesChanged, subscribeCloudArchivesChanged } from '@/features/agent/cloud-agent-controls';
+import { archiveExportPath, saveOwnedArchiveExport } from '@/features/agent/archive-export';
 import { readArchiveSheetHidden, setArchiveSheetHidden } from '@/lib/archive-sheet-visibility';
+import { archiveIcons, readArchiveIcons, setArchiveIcon, type ArchiveIcon, type ArchiveIcons } from '@/lib/archive-sheet-icons';
 import { readManagedArchiveCache, writeManagedArchiveCache } from '@/lib/managed-archive-cache';
 import { listManagedArchiveMetadataCache, readManagedArchiveFileCache, readManagedArchiveFolderCache, writeManagedArchiveFileCache, writeManagedArchiveFolderCache, writeManagedArchiveMetadataCache, listPendingManagedArchiveFiles, removePendingManagedArchiveFile } from '@/lib/managed-archive-offline-store';
 
@@ -161,6 +163,35 @@ export function GithubPanel({
   const [visibility, setVisibility] = useState<{ account: string; keys: string[]; canChange: boolean } | null>(null);
   const visibleAccountRef = useRef<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
+  const [iconPreferences, setIconPreferences] = useState<{ account: string; icons: ArchiveIcons } | null>(null);
+  const chooseArchiveIcon = (key: string, name: string) => {
+    const owner = visibleAccountRef.current;
+    if (Platform.OS !== 'ios' || !owner) return;
+    const change = async (icon: ArchiveIcon | null) => {
+      const actualAccount = (await getSession())?.email ?? await getStoredAccountEmail();
+      if (visibleAccountRef.current !== owner || actualAccount !== owner) return;
+      try {
+        const icons = await setArchiveIcon(owner, key, icon);
+        if (visibleAccountRef.current === owner) setIconPreferences({ account: owner, icons });
+      } catch {
+        if (visibleAccountRef.current === owner) Alert.alert('Could not change archive icon', 'Try again on this device.');
+      }
+    };
+    Alert.alert('Choose an archive icon', name, [
+      ...Object.entries(archiveIcons).map(([icon, label]) => ({ text: label, onPress: () => { void change(icon as ArchiveIcon); } })),
+      { text: 'Use default', onPress: () => { void change(null); } },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  };
+  const archiveIcon = (key: string, name: string, defaultIcon: 'cloud-outline' | 'library-outline') => {
+    const icon = iconPreferences?.account === visibleAccountRef.current ? iconPreferences?.icons[key] : undefined;
+    if (Platform.OS !== 'ios' || !visibleAccountRef.current) return <Ionicons name={defaultIcon} size={18} color={colors.tint} />;
+    return <Pressable accessibilityRole="button" accessibilityLabel={'Change icon for ' + name}
+      onPress={(event) => { event.stopPropagation(); chooseArchiveIcon(key, name); }}
+      style={{ width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
+      <Ionicons name={icon ?? defaultIcon} size={18} color={colors.tint} />
+    </Pressable>;
+  };
   const [catalogRefreshing, setCatalogRefreshing] = useState(false);
   const [managedViewRefreshing, setManagedViewRefreshing] = useState(false);
   const [visibilityPending, setVisibilityPending] = useState(Platform.OS === 'ios');
@@ -182,6 +213,9 @@ export function GithubPanel({
   const [managedFileBusy, setManagedFileBusy] = useState(false);
   const [managedFileError, setManagedFileError] = useState<string | null>(null);
   const managedViewRequestRef = useRef(0);
+  const [pendingManagedChanges, setPendingManagedChanges] = useState<string | null>(null);
+  const [syncingManagedChanges, setSyncingManagedChanges] = useState(false);
+  const pendingManagedSyncLock = useRef(false);
   const managedCatalogRequestRef = useRef(0);
   const browseRequestRef = useRef(0);
   const [deletingManagedArchiveId, setDeletingManagedArchiveId] = useState<string | null>(null);
@@ -276,10 +310,16 @@ export function GithubPanel({
           if (!isCurrent()) return [];
           if (visibleAccountRef.current !== account) {
             setCatalogScope(null);
+            setIconPreferences(null);
             setManagedArchives([]);
             setShowHidden(false);
             setVisibility(null);
             setVisibilityPending(true);
+          }
+          if (visibleAccountRef.current !== account && account) {
+            void readArchiveIcons(account).then(icons => {
+              if (visibleAccountRef.current === account) setIconPreferences({ account, icons });
+            }).catch(() => {});
           }
           visibleAccountRef.current = account;
           setVisibilityError(false);
@@ -426,7 +466,19 @@ export function GithubPanel({
   );
 
   useEffect(() => { refresh(); }, [refresh]);
-  useEffect(() => subscribeCloudArchivesChanged(refresh), [refresh]);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = subscribeCloudArchivesChanged(() => {
+      if (Platform.OS === 'ios') {
+        void listPendingManagedArchiveFiles(session.email, archive.id).then(pending => {
+          if (requestId === managedViewRequestRef.current && pending.length) setPendingManagedChanges(archive.id);
+        }).catch(() => {});
+      } else { void refresh(); return; }
+      // Batch adjacent job receipts without delaying explicit pull-to-refresh.
+      if (timer == null) timer = setTimeout(() => { timer = undefined; void refresh(); }, 50);
+    });
+    return () => { unsubscribe(); if (timer != null) clearTimeout(timer); };
+  }, [refresh]);
 
   const loadDir = useCallback(async (archive: Archive, path: string, force = false, syncPending = true) => {
     const requestId = ++browseRequestRef.current;
@@ -494,6 +546,7 @@ export function GithubPanel({
   const openManagedArchive = useCallback(async (archive: ManagedArchive, path = '') => {
     const requestId = ++managedViewRequestRef.current;
     setScreen({ name: 'managed-browse', archive, path });
+    setPendingManagedChanges(null);
     setManagedFiles([]);
     setManagedFilesNextOffset(null);
     setManagedFilesTotal(0);
@@ -513,26 +566,66 @@ export function GithubPanel({
         if (!cached) setManagedFilesError('This folder is not available offline yet. Open it once while connected to download it. [ARCHIVE-OFFLINE-003]');
         return;
       }
-      const pending = await listPendingManagedArchiveFiles(session.email, archive.id);
-      for (const file of pending) {
-        const synced = await writeManagedArchiveFile(session.token, archive.id, file.path, file.content, file.updatedAt);
-        await removePendingManagedArchiveFile(session.email, archive.id, file.path, synced.fileUpdatedAt);
-        await writeManagedArchiveFileCache(session.email, archive.id, { path: file.path, content: file.content, updatedAt: synced.fileUpdatedAt });
+      if (Platform.OS === 'ios') {
+        void listPendingManagedArchiveFiles(session.email, archive.id).then(pending => {
+          if (requestId === managedViewRequestRef.current && pending.length) setPendingManagedChanges(archive.id);
+        }).catch(() => {});
+      } else {
+        const pending = await listPendingManagedArchiveFiles(session.email, archive.id);
+        for (const file of pending) {
+          const synced = await writeManagedArchiveFile(session.token, archive.id, file.path, file.content, file.updatedAt);
+          await removePendingManagedArchiveFile(session.email, archive.id, file.path, synced.fileUpdatedAt);
+          await writeManagedArchiveFileCache(session.email, archive.id, { path: file.path, content: file.content, updatedAt: synced.fileUpdatedAt });
+        }
+        if (pending.length) emitCloudArchivesChanged();
       }
-      if (pending.length) emitCloudArchivesChanged();
       const result = await listManagedArchiveFiles(session.token, archive.id, 0, 100, path);
-      if (requestId !== managedViewRequestRef.current) return;
+      if (requestId !== managedViewRequestRef.current || (await getSession())?.token !== session.token || requestId !== managedViewRequestRef.current) return;
       setManagedFiles(result.files);
       setManagedFilesTotal(result.total);
       setManagedFilesNextOffset(result.nextOffset);
-      await writeManagedArchiveFolderCache(session.email, archive.id, path, result.files);
-      await writeManagedArchiveMetadataCache(session.email, archive);
-      void mirrorManagedArchiveOffline(session.token, session.email, archive.id).catch((error) => console.warn('[Archive cache] Background sync failed:', error));
+      void Promise.all([
+        writeManagedArchiveFolderCache(session.email, archive.id, path, result.files),
+        writeManagedArchiveMetadataCache(session.email, archive),
+      ]).catch(() => {});
+      if (Platform.OS !== 'ios' || !path) {
+        void mirrorManagedArchiveOffline(session.token, session.email, archive.id).catch(() => {});
+      }
     } catch (error) {
       if (requestId !== managedViewRequestRef.current) return;
       setManagedFilesError(error instanceof Error ? error.message : 'Could not list archive files. [ARCHIVE-502]');
     } finally {
       if (requestId === managedViewRequestRef.current) setManagedFilesBusy(false);
+    }
+  }, []);
+
+  const syncPendingManagedChanges = useCallback(async (archive: ManagedArchive) => {
+    if (pendingManagedSyncLock.current) return;
+    pendingManagedSyncLock.current = true;
+    setSyncingManagedChanges(true);
+    try {
+      const session = await getSession();
+      if (!session) return;
+      const pending = await listPendingManagedArchiveFiles(session.email, archive.id);
+      for (const file of pending) {
+        if ((await getSession())?.token !== session.token) return;
+        const synced = await writeManagedArchiveFile(session.token, archive.id, file.path, file.content, file.updatedAt);
+        if (!synced.verified || synced.path !== file.path || !synced.fileUpdatedAt) throw Error('Could not verify the saved file. Your local draft was kept.');
+        const currentDraft = await readManagedArchiveFileCache(session.email, archive.id, file.path);
+        if (!currentDraft?.pendingSync || currentDraft.content !== file.content || currentDraft.updatedAt !== file.updatedAt) {
+          throw Error('A newer local draft was kept. Reopen it before syncing again.');
+        }
+        await removePendingManagedArchiveFile(session.email, archive.id, file.path, synced.fileUpdatedAt);
+        await writeManagedArchiveFileCache(session.email, archive.id, { path: file.path, content: file.content, updatedAt: synced.fileUpdatedAt });
+      }
+      setPendingManagedChanges(current => current === archive.id ? null : current);
+      if (pending.length) emitCloudArchivesChanged();
+    } catch (error) {
+      Alert.alert('Could not sync all archive edits', error instanceof Error ? error.message : 'Unsynced local drafts were kept. Try again.');
+      emitCloudArchivesChanged();
+    } finally {
+      pendingManagedSyncLock.current = false;
+      setSyncingManagedChanges(false);
     }
   }, []);
 
@@ -727,6 +820,31 @@ export function GithubPanel({
     ]);
   }, [refresh]);
 
+  const applyVerifiedManagedWrite = useCallback(async (
+    session: { token: string; email: string }, archive: ManagedArchive, folder: string,
+    file: ManagedArchiveFile, previous?: string,
+  ) => {
+    if (Platform.OS !== 'ios' || (await getSession())?.token !== session.token) return;
+    const active = screenRef.current;
+    if (active.name !== 'managed-browse' || active.archive.id !== archive.id || active.path !== folder) return;
+    // Discard any earlier cached/list response while showing the read-back-verified commit.
+    ++managedViewRequestRef.current;
+    const prefix = folder ? folder + '/' : '';
+    if (!file.path.startsWith(prefix)) return;
+    const remainder = file.path.slice(prefix.length);
+    const firstSeparator = remainder.indexOf('/');
+    const visible = firstSeparator < 0 ? file : {
+      path: prefix + remainder.slice(0, firstSeparator), size: 0, entryType: 'directory' as const,
+    };
+    setManagedFiles(rows => {
+      const next = [...rows.filter(row => row.path !== visible.path && row.path !== previous), visible];
+      return next.sort((a, b) => a.entryType === b.entryType ? a.path.localeCompare(b.path) : a.entryType === 'directory' ? -1 : 1);
+    });
+    setManagedFilesError(null);
+    setManagedFilesBusy(false);
+    setOutlineRevision(value => value + 1);
+  }, []);
+
   const handleCreateItem = useCallback(async () => {
     if ((screen.name !== 'browse' && screen.name !== 'managed-browse') || !newItemPath.trim()) return;
     const path = screen.name === 'browse'
@@ -741,7 +859,34 @@ export function GithubPanel({
         const filePath = /\.(md|mdx|markdown|txt)$/i.test(path) ? path : `${path}.md`;
         const session = await getSession();
         if (!session) throw new Error('Sign in again before creating a private archive note. [ARCHIVE-401]');
-        await writeManagedArchiveFile(session.token, screen.archive.id, filePath, '# New note\n');
+        const note = '# New note\n';
+        if (Platform.OS === 'ios' && screen.archive.source === 'managed') {
+          const filename = newItemPath.trim().replace(/\.md$/i, '') + '.md';
+          const target = archiveExportPath(screen.path, filename);
+          if (!target) throw Error('Use a Markdown note name in this folder. To save in another folder, open it first.');
+          const isCurrent = async () => {
+            const token = (await getSession())?.token;
+            const active = screenRef.current;
+            return token === session.token && active.name === 'managed-browse' && active.archive.id === screen.archive.id && active.path === screen.path;
+          };
+          const outcome = await saveOwnedArchiveExport({ token: session.token, archive: screen.archive, path: target,
+            supported: true, isCurrent,
+            draft: { title: filename, filename, markdown: note, verifySource: isCurrent } });
+          if (outcome === 'cancelled') return;
+          if (outcome !== 'verified') {
+            if (outcome === 'unverified') emitCloudArchivesChanged();
+            throw Error(outcome === 'conflict' ? 'That note already exists. Open it or choose another name.'
+              : outcome === 'unverified' ? 'Could not verify the new note. Refresh this folder before trying again.'
+              : 'This Gateway does not currently support creating a note in this archive.');
+          }
+          await applyVerifiedManagedWrite(session, screen.archive, screen.path, { path: target, size: note.length, entryType: 'file' });
+        } else {
+          const receipt = await writeManagedArchiveFile(session.token, screen.archive.id, filePath, note);
+          if (receipt.verified && receipt.path === filePath && receipt.fileUpdatedAt) {
+            void writeManagedArchiveFileCache(session.email, screen.archive.id, { path: filePath, content: note, updatedAt: receipt.fileUpdatedAt }).catch(() => {});
+            await applyVerifiedManagedWrite(session, screen.archive, screen.path, { path: filePath, size: note.length, entryType: 'file', updatedAt: receipt.fileUpdatedAt });
+          }
+        }
         emitCloudArchivesChanged();
         setNewItemPath(''); setNewItemType(null);
       } else {
@@ -752,7 +897,7 @@ export function GithubPanel({
     } catch (err) {
       Alert.alert('Could not create item', err instanceof Error ? err.message : 'Sign in with GitHub and confirm you have write access.');
     } finally { setItemBusy(false); }
-  }, [loadDir, newItemPath, newItemType, screen]);
+  }, [applyVerifiedManagedWrite, loadDir, newItemPath, newItemType, screen]);
 
   const handleDeleteManagedFile = useCallback((archive: ManagedArchive, path: string) => {
     Alert.alert('Delete archive file?', `Delete ${path} from ${archive.name}? This creates a Git history entry and can be restored from repository history.`, [
@@ -795,7 +940,10 @@ export function GithubPanel({
       try {
         const session = await getSession();
         if (!session) throw new Error('Sign in again before renaming a private archive file. [ARCHIVE-401]');
-        await renameManagedArchiveFile(session.token, screen.archive.id, renamePath, newPath, file.updatedAt);
+        const receipt = await renameManagedArchiveFile(session.token, screen.archive.id, renamePath, newPath, file.updatedAt);
+        if (receipt.verified && receipt.path === newPath && receipt.fileUpdatedAt) {
+          await applyVerifiedManagedWrite(session, screen.archive, screen.path, { ...file, path: newPath, updatedAt: receipt.fileUpdatedAt }, renamePath);
+        }
         setRenamePath(null); setRenameName(''); emitCloudArchivesChanged();
       } catch (error) { Alert.alert('Could not rename file', error instanceof Error ? error.message : 'Refresh the archive and try again. [ARCHIVE-502]'); }
       finally { setItemBusy(false); }
@@ -811,7 +959,7 @@ export function GithubPanel({
       setRenamePath(null); setRenameName(''); await loadDir(screen.archive, screen.path);
     } catch (err) { Alert.alert('Could not rename file', err instanceof Error ? err.message : 'Sign in with GitHub and confirm write access.'); }
     finally { setItemBusy(false); }
-  }, [loadDir, managedFiles, renameName, renamePath, screen]);
+  }, [applyVerifiedManagedWrite, loadDir, managedFiles, renameName, renamePath, screen]);
 
   // --- Archives list (home) ------------------------------------------------
   if (screen.name === 'archives') {
@@ -930,7 +1078,7 @@ export function GithubPanel({
           </Text>
         ) : shownCloud.map((archive) => (
           <View key={archive.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.background, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: colors.border }}>
-            <Ionicons name="cloud-outline" size={18} color={colors.tint} />
+            {archiveIcon('cloud:' + archive.id, archive.name, 'cloud-outline')}
             <View style={{ flex: 1 }}>
               <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.text }} numberOfLines={1}>{archive.name}</Text>
               <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textSecondary }} numberOfLines={1}>{archive.repoFullName || archive.subject || 'Private Expert AI archive'}</Text>
@@ -968,7 +1116,7 @@ export function GithubPanel({
               onPress={() => setScreen({ name: 'browse', archive: a, path: '' })}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.background, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: colors.border }}
             >
-              <Ionicons name="library-outline" size={18} color={colors.tint} />
+              {archiveIcon('local:' + a.id, a.name, 'library-outline')}
               <View style={{ flex: 1 }}>
                 <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.text }} numberOfLines={1}>{a.name}</Text>
                 <Text style={{ fontFamily: Fonts.sans, fontSize: 11, color: colors.textSecondary }} numberOfLines={1}>{a.repoFullName}</Text>
@@ -1060,9 +1208,19 @@ export function GithubPanel({
           <Pressable onPress={() => { setNewItemType('file'); setNewItemPath(''); }} accessibilityRole="button" accessibilityLabel="Create note in private archive" style={{ padding: 7 }}><Ionicons name="add-circle-outline" size={21} color={colors.tint} /></Pressable>
           <Pressable onPress={() => router.push({ pathname: '/agent-chat', params: { runtime: 'cloud', archiveId: screen.archive.id, returnTo: 'archive' } })} style={{ paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, backgroundColor: colors.tint }}><Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 11, color: colors.onTint }}>Open agent</Text></Pressable>
         </View>
+        {Platform.OS === 'ios' && pendingManagedChanges === screen.archive.id ? (
+          <Pressable accessibilityRole="button" accessibilityState={{ disabled: syncingManagedChanges }} disabled={syncingManagedChanges}
+            onPress={() => { void syncPendingManagedChanges(screen.archive); }}
+            style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 }}>
+            <Text style={{ color: colors.tint, fontFamily: Fonts.sansSemiBold }}>{syncingManagedChanges ? 'Syncing archive edits…' : 'Sync pending archive edits'}</Text>
+          </Pressable>
+        ) : null}
         {!!managedFilesError && <Text accessibilityLiveRegion="polite" style={{ padding: 12, color: colors.textTertiary ?? colors.textSecondary, fontFamily: Fonts.sans, fontSize: 12 }}>{managedFilesError}</Text>}
         <ScrollView contentContainerStyle={{ padding: 12, gap: 6 }} refreshControl={<RefreshControl refreshing={managedViewRefreshing} onRefresh={manualRefreshManagedView} tintColor={colors.tint} />}>
-          {newItemType === 'file' ? <View style={{ flexDirection: 'row', gap: 7, padding: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 10 }}><TextInput value={newItemPath} onChangeText={setNewItemPath} autoCapitalize="none" placeholder={screen.path ? 'Note name.md' : 'Folder/name.md'} placeholderTextColor={colors.textTertiary} style={{ flex: 1, color: colors.text, fontFamily: Fonts.sans, fontSize: 12, paddingHorizontal: 8 }} /><Pressable onPress={() => void handleCreateItem()} disabled={itemBusy || !newItemPath.trim()} style={{ paddingHorizontal: 11, justifyContent: 'center', borderRadius: 7, backgroundColor: colors.tint, opacity: newItemPath.trim() ? 1 : 0.5 }}><Text style={{ color: colors.onTint, fontFamily: Fonts.sansSemiBold, fontSize: 11 }}>{itemBusy ? 'Creating…' : 'Create'}</Text></Pressable><Pressable onPress={() => { setNewItemType(null); setNewItemPath(''); }} style={{ justifyContent: 'center', paddingHorizontal: 5 }}><Ionicons name="close" size={17} color={colors.textSecondary} /></Pressable></View> : null}
+          {Platform.OS === 'ios' && newItemType === 'file' && screen.archive.source === 'managed' && !screen.path ? (
+            <Text style={{ color: colors.textSecondary, fontFamily: Fonts.sans, fontSize: 12 }}>To add a note to a folder, open that folder first. Empty folders aren’t supported here.</Text>
+          ) : null}
+          {newItemType === 'file' ? <View style={{ flexDirection: 'row', gap: 7, padding: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 10 }}><TextInput value={newItemPath} onChangeText={setNewItemPath} autoCapitalize="none" placeholder={Platform.OS === 'ios' && screen.archive.source === 'managed' ? 'Note name.md' : screen.path ? 'Note name.md' : 'Folder/name.md'} placeholderTextColor={colors.textTertiary} style={{ flex: 1, color: colors.text, fontFamily: Fonts.sans, fontSize: 12, paddingHorizontal: 8 }} /><Pressable onPress={() => void handleCreateItem()} disabled={itemBusy || !newItemPath.trim()} style={{ paddingHorizontal: 11, justifyContent: 'center', borderRadius: 7, backgroundColor: colors.tint, opacity: newItemPath.trim() ? 1 : 0.5 }}><Text style={{ color: colors.onTint, fontFamily: Fonts.sansSemiBold, fontSize: 11 }}>{itemBusy ? 'Creating…' : 'Create'}</Text></Pressable><Pressable onPress={() => { setNewItemType(null); setNewItemPath(''); }} style={{ justifyContent: 'center', paddingHorizontal: 5 }}><Ionicons name="close" size={17} color={colors.textSecondary} /></Pressable></View> : null}
           {managedFilesBusy && managedFiles.length === 0 ? <ActivityIndicator color={colors.tint} style={{ marginTop: 24 }} /> : null}
           {!managedFilesBusy && !managedFilesError && managedFiles.length === 0 ? <Text style={{ padding: 14, color: colors.textSecondary, fontFamily: Fonts.sans }}>No Markdown or text files yet. Ask Expert AI Agent to create your starter notes.</Text> : null}
           {outlineToggle}

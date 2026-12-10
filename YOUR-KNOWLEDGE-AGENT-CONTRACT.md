@@ -16,6 +16,11 @@ Status: implementation contract, not a production capability claim. Keep recurri
 3. For an eventual direct save, explicitly confirm the exact private account archive and folder and show the planned paths. Copy, never move. Do not create a link or destination silently. Use verified create-only behavior; leave existing files untouched, stop when the account or target changes, and report each saved, skipped, denied or uncertain result separately. If verified create-only is unavailable, offer manual copy, not a hidden fallback write.
 4. Test cancellation, duplicate names and lost responses. After saving, read back exact content using only the authorized first-party path. No promise of a backup without that evidence.
 
+## Explicit archive export
+
+- Open an exact device item or a reviewed Daily Notes selection. Choose a supported owned private archive and a verified existing folder, review the exact Markdown and destination, then confirm a single new file. Project index export includes chat titles only; leave chat text to individual reviewed exports. Chat exports are labeled excerpts, not unlimited history.
+- Guard the export by the same active account and unchanged source, never overwrite, never use the model, and never auto-send or retry. Limit the request to 24,000 UTF-8 bytes; do not silently split. Require the exact create-only response and read the stored file back before claiming verified. An uncertain response offers a read-only check.
+
 ## Mutation and release requirements
 
 - Create is distinct from edit. Edits preview exact targets and expected revisions; mixed or stale state is a conflict, not permission to overwrite.

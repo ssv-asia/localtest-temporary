@@ -29,7 +29,10 @@ assert.equal(review(Array.from({length:50},(_,i)=>({...scratch,id:'2026-12-'+Str
 assert.throws(()=>review([], -1), /threshold/);
 
 const sheet = read('features/agent/local-note-review-sheet.tsx');
-assert.equal((sheet.match(/listDailyNotes\(/g)??[]).length,1);
+assert.equal((sheet.match(/listDailyNotes\(/g)??[]).length,2);
+assert.match(sheet,/verifySource:async\(\)=>\{\s*const fresh=await listDailyNotes\(\);\s*return notes.every/);
+assert.match(sheet,/embedded \? body : <Modal/);
+assert.match(sheet,/More than how many words/);
 assert.match(sheet,/if \(!await isCurrent\(\)\)[\s\S]*?await listDailyNotes\(\)[\s\S]*?if \(!await isCurrent\(\)\)/);
 assert.match(sheet,/Review notes on this device[\s\S]*?void reveal\(\)/);
 assert.match(sheet,/!preview \|\| !markdown\) return;[\s\S]*?await Clipboard.setStringAsync\(markdown\)/);
@@ -40,4 +43,4 @@ const simple = read('app/simple-chat.tsx');
 assert.match(agent,/const noteReview = parseLocalNoteReview\(text\);[\s\S]*?setLocalNoteReview\(\{ token, chat: chat.id, threshold: noteReview.threshold \}\);\s*return;/);
 assert.match(simple,/const noteReview = Platform.OS === 'ios' \? parseLocalNoteReview\(raw\)[\s\S]*?setLocalNoteReview[\s\S]*?return;\s*\}\s*flushArchiveEditor\(\)/);
 assert.match(simple,/localNoteReview && taskViewFocused && appLockChecked && !isLocked/);
-console.log('PASS local Daily Notes review: iOS Simple/Agent entry, strict word-count filter, exact selected copy, no model or archive dispatch.');
+console.log('PASS local Daily Notes review: iOS Simple/Agent entry, strict word-count filter, exact selected copy, explicitly confirmed private export, no model or automatic upload.');

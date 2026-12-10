@@ -4394,8 +4394,22 @@ export default function SimpleChatScreen() {
   const lookupIosVault = vaultLookup.lookup;
   const [connectionScope, setConnectionScope] = useState<ConnectionScope | null>(null);
   const closeConnections = useCallback(() => setConnectionScope(null), []);
-  const [localKnowledge, setLocalKnowledge] = useState<LocalKnowledgeScope | null>(null);
+  const [localKnowledge, setLocalKnowledge] = useState<(LocalKnowledgeScope & { reviewingDailyNotes?: boolean }) | null>(null);
+  const backToLocalKnowledge = useCallback(() => {
+    setLocalKnowledge(scope => scope ? { ...scope, reviewingDailyNotes: false } : null);
+  }, []);
   const closeLocalKnowledge = useCallback(() => setLocalKnowledge(null), []);
+  const openLocalKnowledgeFromPanel = () => {
+    if (Platform.OS !== 'ios' || !sidePanelOpen || !taskViewFocused || !appLockChecked || isLocked || onboardingOpen || isIncognito || AppState.currentState !== 'active') return;
+    const activeToken = getActiveToken(session);
+    if (!activeToken || activeToken !== token) {
+      setSidePanelOpen(false);
+      setSignInOpen(true);
+      return;
+    }
+    Keyboard.dismiss();
+    setLocalKnowledge({ token: activeToken, conversationId, protectedConversationId: conversationId });
+  };
   const [localNoteReview, setLocalNoteReview] = useState<{ token: string; chat: string; threshold: number } | null>(null);
   const closeLocalNoteReview = useCallback(() => setLocalNoteReview(null), []);
 
@@ -6613,6 +6627,12 @@ export default function SimpleChatScreen() {
         localKnowledge.conversationId === conversationId && localKnowledge.token === token
         ? <LocalKnowledgeSheet request={localKnowledge} colors={{ ...colors, tint: colors.tint ?? colors.accent }}
             onClose={closeLocalKnowledge} onChanged={() => { void refreshHistory(); }}
+            onReviewDailyNotes={() => setLocalKnowledge(scope => scope ? { ...scope, reviewingDailyNotes: true } : null)}
+            reviewDailyNotesContent={localKnowledge.reviewingDailyNotes
+              ? <LocalNoteReviewSheet embedded request={{ token: localKnowledge.token, threshold: 100 }}
+                  archive={activeDocument?.archiveName} colors={{ ...colors, tint: colors.tint ?? colors.accent }}
+                  onClose={backToLocalKnowledge} />
+              : undefined}
             onUseInChat={(draftText) => {
               const currentDraft = liveIosDraft.current;
               if (!taskViewFocused || AppState.currentState !== 'active' || currentDraft.conversationId !== conversationId
@@ -9350,6 +9370,7 @@ export default function SimpleChatScreen() {
         onOpenConversation={handleOpenConversationId}
         onNewChatInProject={handleNewChatInProject}
         onOpenArchiveFile={handleOpenArchiveFile}
+        onManageLocalKnowledge={openLocalKnowledgeFromPanel}
       /> : null}
 
       {Platform.OS === 'ios' ? <IosAiConsentModal

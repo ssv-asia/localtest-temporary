@@ -86,6 +86,10 @@ async function test() {
   const move=await api.preview({operation:'organize',kind:'chat',id:chat.id,projectId:project.id});
   assert.equal(writes,0);
   assert.equal(await api.confirm(move),'verified'); assert.equal((await api.listProjectChats(project.id)).total,1);
+  const projectIndex=await api.projectExportIndex(project.id);
+  assert.match(projectIndex.markdown,/Fixture chat/);
+  assert.match(projectIndex.markdown,/not message contents/);
+  assert.doesNotMatch(projectIndex.markdown,/Private local transcript/);
   await assert.rejects(api.confirm(move),/fresh preview/);
   const variants=[
     {operation:'organize',kind:'chat',id:chat.id,projectId:null},
