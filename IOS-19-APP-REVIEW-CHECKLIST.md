@@ -13,4 +13,11 @@ This is an evidence checklist, not an approval claim. No App Review submission m
 | Android baseline | Confirm the deployed APK works against the production Gateway: list, read, create/edit and verified readback in a disposable archive. Check automatic photo routing separately from an actually exhausted quota or a deliberately selected model. No Android build is part of this release. |
 | Gateway ownership | Remote tools and server-routed actions can evolve within existing scope; OAuth/app authorization, newly disclosed recipients, and native permission/UI changes still need the appropriate approval and may require another app build. No blanket parity or future regression-free guarantee. |
 
+## Account and archive UI checks
+- Verify both chat entry points lead to Account controls. The final order is Sign Out, Sign Out of All Devices, Delete Account and Data, with consistent row typography.
+- Verify consent buttons stay accessible on a small device and with larger text while disclosure details scroll.
+- From Hidden Archives, explicitly unlink a disposable linked repo. Test that the repo still exists on GitHub and is absent from the sheet and both chat catalogs until the user links it again. Hiding without unlink stays local.
+- From the archive sheet, Agent must restore or create a chat scoped to the chosen archive and show its verified name. Test the Folder/File and Outline views and one-device refresh after a change.
+- The staged three-recipient iOS profile disables direct Tavily web search; do not claim we verified iOS web search parity under that profile.
+
 Official references: [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/) and [In-app account deletion](https://developer.apple.com/help/app-review/guideline-reference/5-1-1-account-deletion/).
