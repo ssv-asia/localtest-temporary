@@ -26,6 +26,11 @@ on:
         type: boolean
         default: false
 
+      attach_20_existing_internal:
+        description: Enable Build 20 for the existing Build 19 internal group only
+        type: boolean
+        default: false
+
 permissions:
   contents: read
   actions: read
@@ -45,6 +50,7 @@ jobs:
           node-version: 22
       - name: Read Build 20 processing and internal groups
         env:
+          ATTACH_INTERNAL: ${{ inputs.attach_20_existing_internal }}
           ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
@@ -57,6 +63,7 @@ jobs:
           trap 'rm -f -- "$ASC_KEY_PATH"; rmdir -- "$private"' EXIT
           printf '%s\n' "$ASC_PRIVATE_KEY" > "$ASC_KEY_PATH"
           unset ASC_PRIVATE_KEY
+          if [ "$ATTACH_INTERNAL" = "true" ]; then node scripts/check-asc-build20.mjs attach-existing-internal; fi
           node scripts/check-asc-build20.mjs status-only
   upload-verified-build20:
     if: ${{ github.ref == 'refs/heads/codex/ios-build19-native-knowledge-20261210' && inputs.upload_20_testflight_artifact && !inputs.check_20_testflight && inputs.inventory_recipient_key_b64 == '' && !inputs.build_17_internal_only }}
@@ -141,7 +148,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
   build-and-sign:
-    if: ${{ github.ref == 'refs/heads/codex/ios-build19-native-knowledge-20261210' && inputs.inventory_recipient_key_b64 == '' && !inputs.build_17_internal_only && !inputs.upload_20_testflight_artifact && !inputs.check_20_testflight }}
+    if: ${{ github.ref == 'refs/heads/codex/ios-build19-native-knowledge-20261210' && inputs.inventory_recipient_key_b64 == '' && !inputs.build_17_internal_only && !inputs.upload_20_testflight_artifact && !inputs.check_20_testflight && !inputs.attach_20_existing_internal }}
     runs-on: xcode-27
     environment: ios-build19-signing
     env:

@@ -4,32 +4,53 @@ import { sign } from "node:crypto";
 
 const mode = process.argv[2];
 const keyId = process.env.ASC_KEY_ID, issuer = process.env.ASC_ISSUER_ID;
-if (!["assert-missing","verify-when-visible","status-only"].includes(mode) || !/^[A-Z0-9]{10}$/.test(keyId || "") || !/^[0-9a-f-]{36}$/i.test(issuer || "")) {
+if (!["assert-missing","verify-when-visible","status-only","attach-existing-internal"].includes(mode) || !/^[A-Z0-9]{10}$/.test(keyId || "") || !/^[0-9a-f-]{36}$/i.test(issuer || "")) {
   throw new Error("App Store Connect upload validation configuration is missing.");
 }
 const key = readFileSync(process.env.ASC_KEY_PATH, "utf8");
 const b64 = v => Buffer.from(JSON.stringify(v)).toString("base64url");
-async function get(path, params) {
+async function get(path, params, body) {
   const t = Math.floor(Date.now() / 1000);
   const signing = b64({ alg:"ES256", kid:keyId, typ:"JWT" }) + "." + b64({ iss:issuer, iat:t, exp:t+240, aud:"appstoreconnect-v1" });
   const jwt = signing + "." + sign("sha256", Buffer.from(signing), {key,dsaEncoding:"ieee-p1363"}).toString("base64url");
   const url = new URL("https://api.appstoreconnect.apple.com/v1/" + path);
   for (const [k,v] of Object.entries(params)) url.searchParams.set(k,v);
-  const r = await fetch(url,{ headers:{ Authorization:"Bearer " + jwt }, signal:AbortSignal.timeout(20000) });
-  if (!r.ok) throw new Error("App Store Connect read failed (" + r.status + ").");
+  const r = await fetch(url,{ method:body ? "POST" : "GET", headers:{ Authorization:"Bearer " + jwt, ...(body ? {"Content-Type":"application/json"} : {}) }, body:body && JSON.stringify(body), signal:AbortSignal.timeout(20000) });
+  if (!r.ok) throw new Error("App Store Connect request failed (" + r.status + ").");
+  if (r.status === 204) return null;
   return r.json();
 }
 const apps = await get("apps",{"filter[bundleId]":"com.ssvasia.expertai",limit:"2"});
 if (apps.data?.length !== 1) throw new Error("The exact Expert AI bundle ID could not be confirmed in App Store Connect.");
 const appId = apps.data[0].id;
-async function exactBuild() {
-  const result = await get("builds",{"filter[app]":appId,"filter[version]":"20","include":"preReleaseVersion","limit":"30"});
+async function exactBuild(number="20") {
+  const result = await get("builds",{"filter[app]":appId,"filter[version]":number,"include":"preReleaseVersion","limit":"30"});
   if (result.links?.next) throw new Error("Build number lookup requires manual disambiguation.");
-  return (result.data || []).find(({attributes,relationships}) => attributes.version === "20" && (result.included||[])
+  return (result.data || []).find(({attributes,relationships}) => attributes.version === number && (result.included||[])
     .some(v => v.type === "preReleaseVersions" && v.id === relationships?.preReleaseVersion?.data?.id && v.attributes?.version === "1.5.5" && v.attributes?.platform === "IOS"));
 }
 
-if (mode === "status-only") {
+if (mode === "attach-existing-internal") {
+  const [previous,target] = await Promise.all([exactBuild("19"),exactBuild()]);
+  if (!previous || !target || target.id===previous.id || target.attributes.processingState!=="VALID" || target.attributes.expired) throw new Error("Cannot confirm exact valid Build 20 and reference Build 19.");
+  async function internalGroups(build) {
+    const groups = await get("builds/"+encodeURIComponent(build.id)+"/betaGroups",{limit:"100"});
+    if (groups.links?.next || !Array.isArray(groups.data)) throw new Error("Could not resolve all groups safely.");
+    return groups.data.filter(g=>g.type==="betaGroups" && g.attributes?.isInternalGroup===true);
+  }
+  const source = await internalGroups(previous);
+  if(source.length!==1) throw new Error("Build 19 does not have exactly one identifiable internal group; no group changed.");
+  const intended=source[0];
+  const contains=async()=> (await internalGroups(target)).some(g=>g.id===intended.id);
+  if (!await contains()) {
+    await get("betaGroups/"+encodeURIComponent(intended.id)+"/relationships/builds",{}, {data:[{type:"builds",id:target.id}]});
+  }
+  for(let i=0;i<6;i++) {
+    if(await contains()) { console.log("Build 20 verified in the existing Build 19 internal TestFlight group."); break; }
+    if(i===5) throw new Error("Build 20 internal group linkage was not yet visible.");
+    await new Promise(r=>setTimeout(r,3000));
+  }
+} else if (mode === "status-only") {
   const b = await exactBuild();
   if (!b) {
     console.log("App Store Connect has not returned iOS 1.5.5 Build 20 yet.");
