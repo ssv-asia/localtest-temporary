@@ -14,14 +14,14 @@ on:
         required: false
         default: false
 
-      upload_19_testflight_artifact:
-        description: Upload the verified existing Build 19 IPA; do not rebuild or submit for review
+      upload_20_testflight_artifact:
+        description: Upload the verified existing Build 20 IPA; do not rebuild or submit for review
         required: false
         type: boolean
         default: false
 
-      check_19_testflight:
-        description: Read the status of the exact Build 19 in App Store Connect
+      check_20_testflight:
+        description: Read the status of the exact Build 20 in App Store Connect
         required: false
         type: boolean
         default: false
@@ -31,8 +31,8 @@ permissions:
   actions: read
 
 jobs:
-  check-testflight-build19:
-    if: ${{ github.ref == 'refs/heads/codex/ios-build19-native-knowledge-20261210' && inputs.check_19_testflight && !inputs.upload_19_testflight_artifact && inputs.inventory_recipient_key_b64 == '' && !inputs.build_17_internal_only }}
+  check-testflight-build20:
+    if: ${{ github.ref == 'refs/heads/codex/ios-build19-native-knowledge-20261210' && inputs.check_20_testflight && !inputs.upload_20_testflight_artifact && inputs.inventory_recipient_key_b64 == '' && !inputs.build_17_internal_only }}
     runs-on: ubuntu-latest
     environment: ios-build19-signing
     timeout-minutes: 6
@@ -43,7 +43,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Read Build 19 processing and internal groups
+      - name: Read Build 20 processing and internal groups
         env:
           ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -52,19 +52,19 @@ jobs:
           set +x
           set -euo pipefail
           umask 077
-          private="$(mktemp -d "$RUNNER_TEMP/asc19-status.XXXXXXXX")"
+          private="$(mktemp -d "$RUNNER_TEMP/asc20-status.XXXXXXXX")"
           export ASC_KEY_PATH="$private/AuthKey_$ASC_KEY_ID.p8"
           trap 'rm -f -- "$ASC_KEY_PATH"; rmdir -- "$private"' EXIT
           printf '%s\n' "$ASC_PRIVATE_KEY" > "$ASC_KEY_PATH"
           unset ASC_PRIVATE_KEY
-          node scripts/check-asc-build19.mjs status-only
-  upload-verified-build19:
-    if: ${{ github.ref == 'refs/heads/codex/ios-build19-native-knowledge-20261210' && inputs.upload_19_testflight_artifact && !inputs.check_19_testflight && inputs.inventory_recipient_key_b64 == '' && !inputs.build_17_internal_only }}
+          node scripts/check-asc-build20.mjs status-only
+  upload-verified-build20:
+    if: ${{ github.ref == 'refs/heads/codex/ios-build19-native-knowledge-20261210' && inputs.upload_20_testflight_artifact && !inputs.check_20_testflight && inputs.inventory_recipient_key_b64 == '' && !inputs.build_17_internal_only }}
     runs-on: xcode-27
     environment: ios-build19-signing
     timeout-minutes: 24
     concurrency:
-      group: ios-app-store-connect-upload-build19
+      group: ios-app-store-connect-upload-build20
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -79,13 +79,13 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          mkdir -p "$RUNNER_TEMP/build19-upload"
-          cd "$RUNNER_TEMP/build19-upload"
+          mkdir -p "$RUNNER_TEMP/build20-upload"
+          cd "$RUNNER_TEMP/build20-upload"
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
             -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-            'https://api.github.com/repos/ssv-asia/localtest-temporary/actions/artifacts/16458460278/zip' \
+            'https://api.github.com/repos/ssv-asia/localtest-temporary/actions/artifacts/16509635773/zip' \
             --output signed.zip
-          printf '%s  signed.zip\n' be9475ff77d1764c353807b1833a077e4ed412f017d3c91fd8960290340855fd | shasum -a 256 -c -
+          printf '%s  signed.zip\n' 884d26ca7857e7fb1b17b62e1bc37b3a2e08a5593660fc35e320471576ef8d58 | shasum -a 256 -c -
           mkdir -p release
           unzip -p signed.zip ExpertAI-App-Store.ipa > release/ExpertAI-App-Store.ipa
           unzip -p signed.zip ExpertAI-App-Store.ipa.sha256 > release/ExpertAI-App-Store.ipa.sha256
@@ -93,8 +93,8 @@ jobs:
           unzip -p release/ExpertAI-App-Store.ipa Payload/ExpertAI.app/Info.plist > Info.plist
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Info.plist)" = com.ssvasia.expertai
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)" = 1.5.5
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Info.plist)" = 19
-      - name: Upload signed Build 19 without submitting it for review
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Info.plist)" = 20
+      - name: Upload signed Build 20 without submitting it for review
         env:
           ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -104,19 +104,20 @@ jobs:
           set -euo pipefail
           umask 077
           test -n "$ASC_KEY_ID" && test -n "$ASC_ISSUER_ID" && test -n "$ASC_PRIVATE_KEY"
-          export API_PRIVATE_KEYS_DIR="$(mktemp -d "$RUNNER_TEMP/asc19-keys.XXXXXXXX")"
+          export API_PRIVATE_KEYS_DIR="$(mktemp -d "$RUNNER_TEMP/asc20-keys.XXXXXXXX")"
           export ASC_KEY_PATH="$API_PRIVATE_KEYS_DIR/AuthKey_$ASC_KEY_ID.p8"
           trap 'rm -f -- "$ASC_KEY_PATH"; rmdir -- "$API_PRIVATE_KEYS_DIR"' EXIT
           printf '%s\n' "$ASC_PRIVATE_KEY" > "$ASC_KEY_PATH"
           unset ASC_PRIVATE_KEY
-          node scripts/check-asc-build19.mjs assert-missing
+          node scripts/check-asc-build20.mjs assert-missing
           xcrun altool --upload-app --type ios \
-            --file "$RUNNER_TEMP/build19-upload/release/ExpertAI-App-Store.ipa" \
+            --file "$RUNNER_TEMP/build20-upload/release/ExpertAI-App-Store.ipa" \
             --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" --output-format json
-          echo 'Standard Build 19 upload accepted. No App Review or external testing submission was made.' >> "$GITHUB_STEP_SUMMARY"
-          node scripts/check-asc-build19.mjs verify-when-visible
+          echo 'Standard Build 20 upload accepted. No App Review or external testing submission was made.' >> "$GITHUB_STEP_SUMMARY"
+          node scripts/check-asc-build20.mjs verify-when-visible
+          node scripts/check-asc-build20.mjs status-only
   signing-inventory:
-    if: ${{ inputs.inventory_recipient_key_b64 != '' && !inputs.upload_19_testflight_artifact && !inputs.check_19_testflight }}
+    if: ${{ inputs.inventory_recipient_key_b64 != '' && !inputs.upload_20_testflight_artifact && !inputs.check_20_testflight }}
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -140,7 +141,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
   build-and-sign:
-    if: ${{ github.ref == 'refs/heads/codex/ios-build19-native-knowledge-20261210' && inputs.inventory_recipient_key_b64 == '' && !inputs.build_17_internal_only && !inputs.upload_19_testflight_artifact && !inputs.check_19_testflight }}
+    if: ${{ github.ref == 'refs/heads/codex/ios-build19-native-knowledge-20261210' && inputs.inventory_recipient_key_b64 == '' && !inputs.build_17_internal_only && !inputs.upload_20_testflight_artifact && !inputs.check_20_testflight }}
     runs-on: xcode-27
     environment: ios-build19-signing
     env:
@@ -398,7 +399,7 @@ jobs:
           printf 'Build 17 uploaded with TestFlight Internal Only. App Review not submitted.\n' >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
-        if: ${{ !inputs.build_17_internal_only && !inputs.upload_19_testflight_artifact && !inputs.check_19_testflight }}
+        if: ${{ !inputs.build_17_internal_only && !inputs.upload_20_testflight_artifact && !inputs.check_20_testflight }}
         with:
           name: ExpertAI-App-Store-signed
           path: release/
