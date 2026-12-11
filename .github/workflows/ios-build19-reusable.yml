@@ -1,4 +1,4 @@
-name: iOS Build 19 reusable signing
+name: iOS Build 20 reusable signing
 
 on:
   workflow_dispatch:
@@ -190,11 +190,13 @@ jobs:
           corepack enable
           yarn install --immutable
 
-      - name: Verify Build 19 photo consent and request wiring
+      - name: Verify Build 20 picker and existing photo request wiring
         run: |
           set -euo pipefail
-          node -e 'const config=require("./app.json").expo;if(config.version!=="1.5.5"||String(config.ios.buildNumber)!=="19") throw Error("Expected Expert AI 1.5.5 (19)");'
+          node -e 'const config=require("./app.json").expo;if(config.version!=="1.5.5"||String(config.ios.buildNumber)!=="20") throw Error("Expected Expert AI 1.5.5 (20)");'
           node scripts/test-ios-agent-photo-turn.cjs
+          node scripts/test-agent-model-catalog.cjs
+          node scripts/test-ios-ipad-model-sheet.cjs
 
       - name: Verify offline editor equation rendering
         run: |
@@ -370,6 +372,8 @@ jobs:
           test "$EXT" = "com.ssvasia.expertai.share-extension"
           VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")
           BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")
+          test "$VERSION" = "1.5.5"
+          test "$BUILD" = "20"
           printf 'Signing: App Store distribution\nBundle: %s\nShare Extension: %s\nVersion/build: %s (%s)\n' "$BUNDLE" "$EXT" "$VERSION" "$BUILD" > release/BUILD-INFO.txt
 
       - name: Upload Build 17 for internal TestFlight only
