@@ -66,6 +66,8 @@ function ToolbarComponent({
   // config is passed in from PromptInput (shared instance)
   const models = config.models;
   const isGateway = config.source === "gateway";
+  // On iPad a popover search opens the keyboard, which unmounts this toolbar.
+  const useWideModelPopover = isWideScreen && !(Platform.OS === 'ios' && isGateway);
   const reloadModels = config.reload;
   const agentState = config.state;
   const configError = config.error;
@@ -318,7 +320,7 @@ function ToolbarComponent({
     return (
       <View style={styles.wrap}>
         <View style={[styles.toolbar, { backgroundColor: theme.toolbarBg, borderColor: theme.toolbarBorder }]}>
-          <Pressable onPress={() => { Keyboard.dismiss(); if (!isWideScreen) onOpenMobileSheet('model'); }} accessibilityRole="button" accessibilityLabel="Choose model" style={styles.button}>
+          <Pressable onPress={() => { Keyboard.dismiss(); if (!useWideModelPopover) onOpenMobileSheet('model'); }} accessibilityRole="button" accessibilityLabel="Choose model" style={styles.button}>
             <Text style={{ color: theme.textPrimary, fontFamily: Fonts.sansMedium, fontSize: 12 }}>Expert AI</Text>
             <ChevronDown size={12} color={theme.textMuted} />
           </Pressable>
@@ -341,7 +343,7 @@ function ToolbarComponent({
           <Pressable
             onPress={() => {
               Keyboard.dismiss();
-              if (isWideScreen) toggleDropdown('model');
+              if (useWideModelPopover) toggleDropdown('model');
               else onOpenMobileSheet('model');
             }}
             disabled={toolbarDisabled}
@@ -357,7 +359,7 @@ function ToolbarComponent({
             <ChevronDown size={14} color={theme.textMuted} strokeWidth={1.8} />
           </Pressable>
 
-          {isWideScreen && activeDropdown === 'model' && (
+          {useWideModelPopover && activeDropdown === 'model' && (
             <Animated.View
               accessibilityRole="menu"
               accessibilityLabel="Model selection"
