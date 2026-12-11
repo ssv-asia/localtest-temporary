@@ -1,5 +1,5 @@
 import { memo, useRef, useState, useEffect } from 'react';
-import { ActivityIndicator, Animated, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Animated, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Check, X } from 'lucide-react-native';
 
 import { Fonts } from '@/constants/theme';
@@ -26,23 +26,26 @@ function MobileModelSheetComponent({
   const theme = usePromptTheme();
   const searchRef = useRef<TextInput>(null);
   const [search, setSearch] = useState('');
-  const slideAnim = useRef(new Animated.Value(300)).current;
-  const overlayAnim = useRef(new Animated.Value(0)).current;
+  const isGateway = config.source === 'gateway';
+  // The iOS Cloud composer mounts this sheet on open. Show its first frame
+  // immediately, while the normal account-scoped catalog refresh runs.
+  const instantPresentation = Platform.OS === 'ios' && isGateway;
+  const slideAnim = useRef(new Animated.Value(instantPresentation ? 0 : 300)).current;
+  const overlayAnim = useRef(new Animated.Value(instantPresentation ? 1 : 0)).current;
 
   const models = config.models;
-  const isGateway = config.source === 'gateway';
   const reloadModels = config.reload;
   useEffect(() => { if (visible && isGateway) void reloadModels(); }, [visible, isGateway, reloadModels]);
   const currentModel = config.state?.model;
 
   useEffect(() => {
-    if (visible) {
+    if (visible && !instantPresentation) {
       Animated.parallel([
         Animated.timing(overlayAnim, { toValue: 1, duration: 250, useNativeDriver: true }),
         Animated.spring(slideAnim, { toValue: 0, tension: 120, friction: 14, useNativeDriver: true }),
       ]).start();
     }
-  }, [overlayAnim, slideAnim, visible]);
+  }, [instantPresentation, overlayAnim, slideAnim, visible]);
 
   const animateClose = (cb: () => void) => {
     Animated.parallel([
