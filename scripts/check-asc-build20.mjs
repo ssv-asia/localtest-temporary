@@ -34,9 +34,13 @@ if (mode === "attach-existing-internal") {
   const [previous,target] = await Promise.all([exactBuild("19"),exactBuild()]);
   if (!previous || !target || target.id===previous.id || target.attributes.processingState!=="VALID" || target.attributes.expired) throw new Error("Cannot confirm exact valid Build 20 and reference Build 19.");
   async function internalGroups(build) {
-    const groups = await get("builds/"+encodeURIComponent(build.id)+"/betaGroups",{limit:"100"});
-    if (groups.links?.next || !Array.isArray(groups.data)) throw new Error("Could not resolve all groups safely.");
-    return groups.data.filter(g=>g.type==="betaGroups" && g.attributes?.isInternalGroup===true);
+    const detail = await get("builds/"+encodeURIComponent(build.id),{include:"betaGroups"});
+    const relation=detail.data?.relationships?.betaGroups;
+    if (relation?.links?.next || !Array.isArray(relation?.data)) throw new Error("Could not resolve all groups safely.");
+    const related=new Set(relation.data.map(g=>g.id));
+    const groups=(detail.included||[]).filter(g=>g.type==="betaGroups" && related.has(g.id));
+    if(groups.length!==related.size) throw new Error("Apple did not supply all tester-group metadata.");
+    return groups.filter(g=>g.attributes?.isInternalGroup===true);
   }
   const source = await internalGroups(previous);
   if(source.length!==1) throw new Error("Build 19 does not have exactly one identifiable internal group; no group changed.");
